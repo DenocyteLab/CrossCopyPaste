@@ -1,0 +1,2613 @@
+// The Cross Copy Paste window (Windows), as in the approved mock-ups: sign in
+// to Cross Copy Paste Cloud (or create an account), or set up this PC with a
+// setup code from your own server; then Send / Receive, this PC, the account,
+// options and hotkeys.
+// Everything it shows is set from Rust (src/win/window.rs); every change it
+// makes goes back through a callback.
+
+// Colours from the app icon, as in the web UI and the phone apps.
+export global Theme {
+    in property <bool> dark: true;
+    in property <string> font: "Segoe UI";
+    in property <string> mono: "Consolas";
+    out property <brush> window-bg: dark ? @linear-gradient(180deg, #0F0D0A 0%, #1A140B 100%) : @linear-gradient(180deg, #FFFBF3 0%, #FFF4DF 100%);
+    out property <color> glow: dark ? #FEA00129 : #FEA00124;
+    out property <color> surface: dark ? #1E1912B8 : #FFFFFF;
+    out property <color> popup: dark ? #221C13 : #FFFFFF;
+    out property <color> border: dark ? #FEE27B33 : #F0E0BE;
+    out property <color> divider: dark ? #FEE27B1F : #F4EAD6;
+    out property <color> field: dark ? #14110C : #FFFAF0;
+    out property <color> field-border: dark ? #3A3020 : #E9D7B2;
+    out property <color> text: dark ? #F8F2E7 : #231E17;
+    out property <color> text2: dark ? #ADA291 : #6F6556;
+    out property <color> accent: #FEA001;
+    out property <color> accent-text: dark ? #FFC04D : #A35C00;
+    out property <color> on-accent: #2A2117;
+    out property <color> chip: dark ? #2B2314 : #FFF1C9;
+    out property <color> button-border: dark ? #FEE27B4D : #E9D7B2;
+    out property <color> hover: dark ? #FEE27B14 : #FFF6E3;
+    out property <color> ok: dark ? #3DDC84 : #0E7A41;
+    out property <color> ok-soft: dark ? #12291B : #E3F5EA;
+    out property <color> bad: dark ? #FF6B5E : #B42318;
+    out property <color> bad-soft: dark ? #2E1714 : #FDECEA;
+    out property <color> warn-soft: dark ? #2A2214 : #FFF6E0;
+    out property <color> warn-border: dark ? #5A4520 : #F0D9A6;
+    out property <color> warn-text: dark ? #F8E3B8 : #5A4520;
+    out property <color> track-off: dark ? #3A3020 : #E9D7B2;
+    out property <color> thumb-off: dark ? #ADA291 : #8A7F6E;
+    // The local / web badge on this PC's icon; its ring is the card's colour.
+    out property <color> local: dark ? #3DDC84 : #157A43;
+    out property <color> local-soft: dark ? #173B26 : #D9F3E3;
+    out property <color> web: dark ? #7DB4FF : #2563C9;
+    out property <color> web-soft: dark ? #16304F : #DCE9FB;
+    out property <color> ring: dark ? #1B1610 : #FFFFFF;
+    out property <brush> accent-fill: @linear-gradient(90deg, #FEA001 0%, #FFC53D 100%);
+}
+
+// Icons (24-unit outlines, as in the mock-ups).
+export global Icons {
+    out property <string> send: "M7 17L17 7M8 7h9v9";
+    out property <string> receive: "M17 7L7 17M16 17H7V8";
+    out property <string> edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z";
+    out property <string> pc: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 20h8M12 16v4";
+    out property <string> lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2ZM8 11V7a4 4 0 0 1 8 0v4";
+    out property <string> paste: "M8 4h8a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4V3h6v1M9 11h6M9 15h4";
+    out property <string> cross: "M6 6l12 12M18 6L6 18";
+    out property <string> shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z";
+    out property <string> chevron: "M6 9l6 6 6-6";
+    out property <string> warn: "M12 9v4M11.75 17a.25.25 0 1 0 .5 0a.25.25 0 1 0-.5 0ZM10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z";
+    out property <string> globe: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18ZM3 12h18M12 3a14 14 0 0 1 3.6 9A14 14 0 0 1 12 21a14 14 0 0 1-3.6-9A14 14 0 0 1 12 3Z";
+    out property <string> wifi: "M3 9.2a12.73 12.73 0 0 1 18 0M6.5 12.7a7.78 7.78 0 0 1 11 0M11.75 18.2a.25.25 0 1 0 .5 0a.25.25 0 1 0-.5 0Z";
+    out property <string> check: "M5 12l5 5L20 7";
+    // Dots are tiny circles: the software renderer draws nothing for a zero-length stroke.
+    out property <string> more: "M3.8 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0ZM10.8 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0ZM17.8 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0Z";
+    out property <string> external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5";
+    out property <string> sign-out: "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11";
+    out property <string> trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M9 7V4h6v3";
+    out property <string> key: "M12 15a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM11 12l9-9M17 6l3 3";
+    out property <string> star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z";
+    out property <string> eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z";
+    out property <string> eye-off: "M3 3l18 18M10.6 5.1A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-2.6 3.6M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2";
+}
+
+component Icon inherits Path {
+    in property <string> d;
+    in property <length> size: 20px;
+    commands: d;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    width: size;
+    height: size;
+    fill: transparent;
+    stroke-width: 2px;
+    stroke-line-cap: round;
+    accessible-role: none;
+}
+
+// A focus ring for keyboard users, drawn around its parent.
+component FocusRing inherits Rectangle {
+    in property <bool> show;
+    in property <length> radius;
+    in property <length> w;
+    in property <length> h;
+    x: -3px;
+    y: -3px;
+    width: w + 6px;
+    height: h + 6px;
+    border-radius: radius + 3px;
+    border-width: show ? 2px : 0px;
+    border-color: Theme.accent;
+}
+
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    min-width: label.preferred-width + 44px;
+    border-radius: 22px;
+    background: Theme.accent-fill;
+    opacity: !enabled ? 0.55 : touch.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    FocusRing { show: focus.has-focus; radius: 22px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: Theme.on-accent;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component OutlineButton inherits Rectangle {
+    in property <string> text;
+    in property <length> h: 36px;
+    callback clicked;
+    height: h;
+    min-width: label.preferred-width + 34px;
+    border-radius: h / 2;
+    border-width: 1.5px;
+    border-color: Theme.accent;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { clicked(); }
+    FocusRing { show: focus.has-focus; radius: h / 2; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: Theme.accent-text;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LinkText inherits Text {
+    callback clicked;
+    color: Theme.accent-text;
+    font-weight: 500;
+    accessible-role: button;
+    accessible-action-default => { clicked(); }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A link that opens a web page, marked ↗.
+component WebLink inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width + 20px;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { clicked(); }
+    label := Text {
+        x: 0;
+        height: parent.height;
+        text: root.text;
+        color: Theme.accent-text;
+        font-weight: 500;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Icon {
+        x: label.preferred-width + 6px;
+        y: (parent.height - self.height) / 2;
+        d: Icons.external;
+        size: 14px;
+        stroke: Theme.accent-text;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A smaller filled button with an icon, for a row (Go Premium).
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    callback clicked;
+    height: 34px;
+    width: label.preferred-width + 12px + 15px + 6px + 12px;
+    border-radius: 17px;
+    background: Theme.accent-fill;
+    opacity: touch.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { clicked(); }
+    FocusRing { show: focus.has-focus; radius: 17px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Icon {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        d: root.icon;
+        size: 15px;
+        // Thin, so that a star this small still has its points.
+        stroke-width: 1.4px;
+        stroke: Theme.on-accent;
+    }
+    label := Text {
+        x: 12px + 15px + 6px;
+        height: parent.height;
+        text: root.text;
+        color: Theme.on-accent;
+        font-size: 13px;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A wide secondary button with an icon: "Sign in with a passkey".
+component WideButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    border-radius: 22px;
+    border-width: 1.5px;
+    border-color: Theme.button-border;
+    background: touch.has-hover && enabled ? Theme.hover : transparent;
+    opacity: enabled ? 1 : 0.55;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    FocusRing { show: focus.has-focus; radius: 22px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Icon {
+        x: (parent.width - 18px - 8px - label.preferred-width) / 2;
+        y: (parent.height - self.height) / 2;
+        d: root.icon;
+        size: 18px;
+        stroke: Theme.text;
+    }
+    label := Text {
+        x: (parent.width - 18px - 8px - self.preferred-width) / 2 + 18px + 8px;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> d;
+    in property <string> label;
+    in property <color> tint: Theme.accent-text;
+    in property <length> icon-size: 20px;
+    in property <length> weight: 2px;
+    in property <brush> fill: transparent;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? Theme.hover : fill;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { clicked(); }
+    FocusRing { show: focus.has-focus; radius: root.height / 2; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Icon {
+        d: root.d;
+        size: root.icon-size;
+        stroke: root.tint;
+        stroke-width: root.weight;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <length> pad-x: 20px;
+    border-radius: 20px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+component Heading inherits Text {
+    color: Theme.accent-text;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 1.9px;
+    accessible-role: text;
+}
+
+component Switch inherits Rectangle {
+    in-out property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: on ? Theme.accent-fill : Theme.track-off;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-label: label;
+    accessible-action-default => { on = !on; toggled(on); }
+    FocusRing { show: focus.has-focus; radius: 12px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.on = !root.on; root.toggled(root.on); return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        y: 3px;
+        x: root.on ? root.width - self.width - 3px : 3px;
+        border-radius: 9px;
+        background: root.on ? Theme.on-accent : Theme.thumb-off;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.on = !root.on; root.toggled(root.on); }
+    }
+}
+
+component Select inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <string> label;
+    callback selected(int);
+    width: 120px;
+    height: 36px;
+    border-radius: 10px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: focus.has-focus ? Theme.accent : Theme.field-border;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: options[current];
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.UpArrow && root.current > 0 { root.current -= 1; root.selected(root.current); return accept; }
+            if e.text == Key.DownArrow && root.current < root.options.length - 1 { root.current += 1; root.selected(root.current); return accept; }
+            if e.text == " " || e.text == Key.Return { popup.show(); return accept; }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        Text {
+            text: root.options[root.current];
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        Icon {
+            d: Icons.chevron;
+            size: 16px;
+            stroke: Theme.text2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.field-border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000059;
+            drop-shadow-offset-y: 6px;
+            VerticalLayout {
+                padding: 4px;
+                for option[i] in root.options: Rectangle {
+                    height: 32px;
+                    border-radius: 6px;
+                    background: option-touch.has-hover || i == root.current ? Theme.chip : transparent;
+                    Text {
+                        x: 10px;
+                        text: option;
+                        color: Theme.text;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+                    option-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.current = i; root.selected(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One option: a title (and a line of detail) with a control on the right.
+component OptionRow inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    min-height: 56px;
+    HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: Theme.text2;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// A hotkey box: click it, then press the keys. Backspace turns it off.
+component HotkeyBox inherits Rectangle {
+    in property <[string]> keys;
+    in property <string> label;
+    callback focus-changed(bool);
+    callback key(string, bool, bool, bool, bool);
+    width: 168px;
+    height: 36px;
+    border-radius: 10px;
+    background: Theme.field;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent : Theme.field-border;
+    accessible-role: text-input;
+    accessible-label: label;
+    accessible-value: keys.length == 0 ? "None" : "set";
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.Escape { return reject; }
+            root.key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+            return accept;
+        }
+        changed has-focus => { root.focus-changed(self.has-focus); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: start;
+        if root.keys.length == 0: Text {
+            text: focus.has-focus ? "Press the keys" : "None";
+            color: Theme.text2;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        for k in root.keys: Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 22px;
+            width: cap.preferred-width + 14px;
+            border-radius: 6px;
+            background: Theme.chip;
+            border-width: 1px;
+            border-color: Theme.field-border;
+            cap := Text {
+                text: k;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); }
+    }
+}
+
+export struct HotkeyRow {
+    title: string,
+    detail: string,
+    keys: [string],
+}
+
+component HotkeyCell inherits Rectangle {
+    in property <HotkeyRow> item;
+    callback focus-changed(bool);
+    callback key(string, bool, bool, bool, bool);
+    min-height: 58px;
+    HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 500;
+            }
+            Text {
+                text: root.item.detail;
+                color: Theme.text2;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HotkeyBox {
+                keys: root.item.keys;
+                label: root.item.title;
+                focus-changed(f) => { root.focus-changed(f); }
+                key(t, c, a, s, m) => { root.key(t, c, a, s, m); }
+            }
+        }
+    }
+}
+
+// A faint ring with a turning arc, while something is under way (as in the
+// other apps). The arc's ends follow the animation clock; nothing turns, so
+// the software renderer draws it as it is.
+component Spinner inherits Rectangle {
+    in property <length> size: 22px;
+    in property <color> tint: Theme.on-accent;
+    width: size;
+    height: size;
+    property <float> turn: Math.mod(animation-tick() / 1ms * 0.4, 360);
+    Path {
+        x: 0;
+        y: 0;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18Z";
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: 2.4px;
+        opacity: 0.25;
+    }
+    Path {
+        x: 0;
+        y: 0;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M" + (12 + 9 * Math.cos(root.turn * 1deg)) + " " + (12 + 9 * Math.sin(root.turn * 1deg))
+            + "A9 9 0 0 1 " + (12 + 9 * Math.cos((root.turn + 100) * 1deg)) + " " + (12 + 9 * Math.sin((root.turn + 100) * 1deg));
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: 2.4px;
+        stroke-line-cap: round;
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> hotkey;
+    in property <string> d;
+    in property <bool> busy;
+    // Under the title while busy: "Sending…".
+    in property <string> busy-detail;
+    in property <brush> fill;
+    in property <color> detail-color;
+    in property <color> bubble;
+    callback clicked;
+    height: 150px;
+    border-radius: 22px;
+    background: fill;
+    opacity: touch.pressed && !busy ? 0.88 : 1;
+    accessible-role: button;
+    accessible-label: title;
+    accessible-description: busy ? busy-detail : detail;
+    accessible-action-default => { clicked(); }
+    FocusRing { show: focus.has-focus; radius: 22px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        padding-right: 18px;
+        HorizontalLayout {
+            Rectangle {
+                width: 46px;
+                height: 46px;
+                border-radius: 23px;
+                background: root.bubble;
+                if !root.busy: Icon {
+                    d: root.d;
+                    size: 24px;
+                    stroke: Theme.on-accent;
+                    stroke-width: 2.2px;
+                }
+                if root.busy: Spinner { }
+            }
+            Rectangle { }
+            if root.hotkey != "": Rectangle {
+                y: (46px - self.height) / 2;
+                height: 22px;
+                width: chip.preferred-width + 18px;
+                border-radius: 8px;
+                background: #FFFFFF61;
+                chip := Text {
+                    text: root.hotkey;
+                    color: #3A2C12;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle { }
+        Text {
+            text: root.title;
+            color: Theme.on-accent;
+            font-size: 22px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.busy ? root.busy-detail : root.detail;
+            color: root.detail-color;
+            font-size: 13px;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Step inherits HorizontalLayout {
+    in property <string> number;
+    in property <string> text;
+    spacing: 14px;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: Theme.chip;
+        Text {
+            text: root.number;
+            color: Theme.accent-text;
+            font-size: 13px;
+            font-weight: 700;
+        }
+    }
+    VerticalLayout {
+        padding-top: 4px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Header inherits HorizontalLayout {
+    in property <image> logo;
+    spacing: 14px;
+    Image {
+        source: root.logo;
+        width: 44px;
+        height: 44px;
+        accessible-role: none;
+    }
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: "Cross Copy Paste";
+            color: Theme.text;
+            font-size: 24px;
+            font-weight: 600;
+            accessible-role: text;
+        }
+        Text {
+            text: "Your clipboard, on every device";
+            color: Theme.text2;
+            font-size: 13px;
+        }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    @children
+}
+
+// ---- Cross Copy Paste Cloud ----
+
+// A labelled text field (a password's dots when `password`).
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> password;
+    in-out property <string> text;
+    // Showing the password; hidden again once the field is cleared.
+    property <bool> reveal;
+    callback accepted;
+    callback edited(string);
+    spacing: 8px;
+    changed text => { if root.text == "" { root.reveal = false; } }
+    Text {
+        text: root.label;
+        color: Theme.accent-text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    Rectangle {
+        height: 44px;
+        border-radius: 12px;
+        border-width: input.has-focus ? 2px : 1.5px;
+        border-color: input.has-focus ? Theme.accent : Theme.field-border;
+        background: Theme.field;
+        clip: true;
+        if root.text == "": Text {
+            x: 14px;
+            height: parent.height;
+            text: root.placeholder;
+            color: Theme.text2;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        input := TextInput {
+            x: 14px;
+            width: parent.width - (root.password ? 58px : 28px);
+            height: parent.height;
+            text <=> root.text;
+            single-line: true;
+            input-type: root.password && !root.reveal ? InputType.password : InputType.text;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            accessible-label: root.label;
+            accepted => { root.accepted(); }
+            edited => { root.edited(self.text); }
+        }
+        if root.password: IconButton {
+            x: parent.width - 40px;
+            y: 4px;
+            width: 36px;
+            height: 36px;
+            d: root.reveal ? Icons.eye-off : Icons.eye;
+            label: root.reveal ? "Hide password" : "Show password";
+            tint: Theme.text2;
+            icon-size: 18px;
+            clicked => { root.reveal = !root.reveal; }
+        }
+    }
+    public function focus-input() {
+        input.focus();
+    }
+}
+
+// "● ● ━ Step 2 of 3"
+component StepDots inherits HorizontalLayout {
+    in property <int> current;
+    spacing: 10px;
+    alignment: end;
+    for i in 3: Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: i + 1 == root.current ? 22px : 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: i < root.current ? Theme.accent : Theme.track-off;
+    }
+    Text {
+        text: "Step " + root.current + " of 3";
+        color: Theme.text2;
+        font-size: 13px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// One of a password's rules, ticked off once it's met.
+component RuleItem inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> met;
+    spacing: 8px;
+    horizontal-stretch: 1;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text + (root.met ? ": done" : ": not yet");
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.met ? Theme.ok : transparent;
+        border-width: root.met ? 0px : 1.5px;
+        border-color: Theme.text2;
+        if root.met: Icon {
+            d: Icons.check;
+            size: 12px;
+            stroke: #FFFFFF;
+            stroke-width: 1.6px;
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.met ? Theme.text : Theme.text2;
+        font-size: 13px;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+}
+
+// A button for what can't be undone.
+component DangerButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 36px;
+    min-width: label.preferred-width + 34px;
+    border-radius: 18px;
+    background: Theme.bad;
+    opacity: !enabled ? 0.55 : touch.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    FocusRing { show: focus.has-focus; radius: 18px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: #FFFFFF;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row of the account's ⋯ menu.
+// The account: its initial, in a circle.
+component AvatarButton inherits Rectangle {
+    in property <string> initial;
+    in property <string> label;
+    callback clicked;
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.accent;
+    opacity: touch.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { clicked(); }
+    FocusRing { show: focus.has-focus || touch.has-hover; radius: 18px; w: root.width; h: root.height; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Text {
+        text: root.initial;
+        color: #231E17;
+        font-size: 15px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> d;
+    in property <bool> danger;
+    callback clicked;
+    height: 36px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.chip : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { clicked(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Icon {
+            d: root.d;
+            size: 16px;
+            stroke: root.danger ? Theme.bad : Theme.text2;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: root.danger ? Theme.bad : Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text2;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One line of "Join this account?". The value is shown whole: the start of a
+// long address can look like another's.
+component JoinRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    padding: 12px;
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 12px;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+    Text {
+        width: 110px;
+        text: root.label;
+        color: Theme.text2;
+        font-size: 14px;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+        wrap: char-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+export enum Screen { setup, trust, join, home }
+
+export component AppWindow inherits Window {
+    title: "Cross Copy Paste";
+    icon: root.logo;
+    default-font-family: Theme.font;
+    preferred-width: 920px;
+    preferred-height: 800px;
+    // Narrower, and the Send and Receive tiles would run into the options.
+    min-width: 880px;
+    min-height: 480px;
+    background: Theme.dark ? #0F0D0A : #FFFBF3;
+
+    in property <image> logo;
+    in property <Screen> screen: Screen.setup;
+    in property <string> version;
+
+    // Setting up.
+    in-out property <string> setup-code;
+    in property <string> setup-hint;
+    in property <bool> setup-hint-is-error;
+    in property <string> setup-notice;
+    in property <bool> connecting;
+    callback paste-code();
+    callback connect();
+    // Connected: whose account is it?
+    in property <string> join-account;
+    in property <string> join-host;
+    in property <string> join-leaves;
+    callback join();
+    callback join-cancel();
+    // Trusting the server's own certificate (directly on your network).
+    in property <string> trust-host;
+    in property <string> fingerprint;
+    callback trust();
+    callback choose-ca();
+    callback trust-back();
+
+    // Cross Copy Paste Cloud: signing in (step 0), or creating an account:
+    // the email (1), the emailed code (2), a password (3).
+    in property <bool> own-server;
+    in property <int> cloud-step;
+    in-out property <string> email;
+    in-out property <string> password;
+    in-out property <string> code;
+    in-out property <string> new-password;
+    in property <string> cloud-error;
+    // Signing in on a full plan: what to do.
+    in property <string> plan-full;
+    in property <bool> plan-full-premium;
+    in property <bool> cloud-busy;
+    // "No email? Send a new one in 0:42", or "" when it may be asked for.
+    in property <string> resend-wait;
+    in property <bool> rule-length;
+    in property <bool> rule-upper;
+    in property <bool> rule-lower;
+    in property <bool> rule-digit;
+    in property <int> rules-met;
+    callback sign-in();
+    callback cloud-go(int);
+    callback send-code();
+    callback check-code();
+    callback resend-code();
+    callback create-account();
+    callback password-edited(string);
+    callback use-own-server(bool);
+    // Setting up again: this PC works as it is, so it can be left.
+    in property <bool> can-cancel;
+    callback cancel-setup();
+    callback go-premium();
+    // Passkeys (Windows' own window: Windows Hello, a phone, a security key).
+    in property <bool> passkeys;
+    in property <bool> passkey-busy;
+    callback sign-in-passkey();
+    // Step 4: signed in with a passkey that can't unlock; the password does.
+    in property <string> unlock-email;
+    callback unlock();
+    callback unlock-sign-out();
+
+    // Home.
+    in property <bool> ready;
+    in property <string> status-text;
+    in property <string> host;
+    in property <string> problem-title;
+    in property <string> problem-detail;
+    in property <string> problem-action;
+    callback problem-clicked();
+    callback retry();
+    in property <string> send-hotkey;
+    in property <string> receive-hotkey;
+    in property <bool> sending;
+    in property <bool> receiving;
+    callback send();
+    callback receive();
+    in property <string> device-name;
+    // How this PC reaches the server: "local", "web" or "" (not known yet).
+    in property <string> via;
+    in-out property <bool> renaming;
+    in-out property <string> name-draft;
+    callback rename(string);
+    in property <bool> has-last;
+    in property <bool> last-sent;
+    in property <string> last-name;
+    in property <string> last-app;
+    in property <string> last-detail;
+    callback set-up-again();
+
+    // The Cloud account.
+    in property <bool> cloud;
+    in property <string> account-email;
+    in property <string> account-initial;
+    // "Free plan · 2 of 3 devices", or on Premium "3 of 24 devices".
+    in property <string> account-plan;
+    in property <bool> premium-offer;
+    in property <bool> premium;
+    callback manage-account();
+    callback sign-out();
+    in-out property <bool> deleting;
+    in-out property <string> delete-password;
+    in property <string> delete-error;
+    in property <bool> delete-busy;
+    callback delete-account(string);
+
+    // Options.
+    in-out property <bool> notify;
+    in-out property <int> hide-after;
+    in property <[string]> hide-after-options: ["2 seconds", "3 seconds", "5 seconds", "10 seconds"];
+    in-out property <bool> right-click-menu;
+    in property <string> right-click-label: "Ctrl+right-click menu";
+    in-out property <bool> autostart;
+    in-out property <bool> history;
+    in-out property <int> clear-after;
+    in property <[string]> clear-after-options: ["Never", "After 30 seconds", "After 1 minute", "After 2 minutes", "After 5 minutes", "After 10 minutes"];
+    callback option-changed(string);
+    in property <[HotkeyRow]> hotkeys;
+    in property <string> hotkey-hint: "Click a box and press the keys you want. Backspace turns it off.";
+    callback hotkey-focus(int, bool);
+    callback hotkey-key(int, string, bool, bool, bool, bool);
+    callback edit-config();
+    callback open-link(string);
+
+    Rectangle {
+        background: Theme.window-bg;
+    }
+    Rectangle {
+        x: root.width - self.width * 0.6;
+        y: -self.height * 0.45;
+        width: 760px;
+        height: 760px;
+        background: @radial-gradient(circle, Theme.glow 0%, transparent 70%);
+    }
+
+    flick := Flickable {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        content-width: self.width;
+        content-height: max(self.height, page.preferred-height);
+        page := VerticalLayout {
+            width: flick.width;
+            alignment: start;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 22px;
+            padding-bottom: 18px;
+            spacing: 18px;
+
+            if root.screen != Screen.home: VerticalLayout {
+                alignment: start;
+                spacing: 20px;
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        width: min(560px, root.width - 48px);
+                        spacing: 20px;
+                        Header { logo: root.logo; }
+
+                        if root.screen == Screen.setup && !root.own-server: Card {
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 16px;
+
+                                if root.cloud-step == 0: VerticalLayout {
+                                    spacing: 16px;
+                                    Text {
+                                        text: "Sign in";
+                                        color: Theme.text;
+                                        font-size: 22px;
+                                        font-weight: 600;
+                                        accessible-role: text;
+                                    }
+                                    sign-in-email := Field {
+                                        label: "Email";
+                                        placeholder: "you@example.com";
+                                        text <=> root.email;
+                                        accepted => { sign-in-password.focus-input(); }
+                                    }
+                                    sign-in-password := Field {
+                                        label: "Password";
+                                        password: true;
+                                        text <=> root.password;
+                                        accepted => { root.sign-in(); }
+                                    }
+                                    if root.plan-full != "": Rectangle {
+                                        border-radius: 12px;
+                                        background: Theme.chip;
+                                        VerticalLayout {
+                                            padding: 14px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: root.plan-full;
+                                                color: Theme.text;
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                alignment: start;
+                                                if !root.plan-full-premium: LinkText {
+                                                    text: "Go Premium";
+                                                    font-size: 13px;
+                                                    clicked => { root.go-premium(); }
+                                                }
+                                                LinkText {
+                                                    text: "Manage devices";
+                                                    font-size: 13px;
+                                                    clicked => { root.open-link("https://crosscopypaste.com/app"); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.cloud-error != "": Text {
+                                        text: root.cloud-error;
+                                        color: Theme.bad;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        PrimaryButton {
+                                            text: root.cloud-busy && !root.passkey-busy ? "Signing in…" : "Sign in";
+                                            enabled: !root.cloud-busy;
+                                            clicked => { root.sign-in(); }
+                                        }
+                                        WebLink {
+                                            text: "Forgot password?";
+                                            clicked => { root.open-link("https://crosscopypaste.com/reset"); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text {
+                                            text: "New here?";
+                                            color: Theme.text2;
+                                            vertical-alignment: center;
+                                        }
+                                        LinkText {
+                                            text: "Create an account";
+                                            vertical-alignment: center;
+                                            clicked => { root.cloud-go(1); }
+                                        }
+                                    }
+                                    if root.passkeys: HorizontalLayout {
+                                        spacing: 12px;
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            Rectangle { y: parent.height / 2; height: 1px; background: Theme.divider; }
+                                        }
+                                        Text {
+                                            text: "or";
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                        }
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            Rectangle { y: parent.height / 2; height: 1px; background: Theme.divider; }
+                                        }
+                                    }
+                                    if root.passkeys: WideButton {
+                                        text: root.passkey-busy ? "Waiting for your passkey…" : "Sign in with a passkey";
+                                        icon: Icons.key;
+                                        enabled: !root.cloud-busy;
+                                        clicked => { root.sign-in-passkey(); }
+                                    }
+                                    init => { sign-in-email.focus-input(); }
+                                }
+
+                                if root.cloud-step == 4: VerticalLayout {
+                                    spacing: 16px;
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: "Unlock your clips";
+                                            color: Theme.text;
+                                            font-size: 22px;
+                                            font-weight: 600;
+                                            accessible-role: text;
+                                        }
+                                        Text {
+                                            text: root.unlock-email;
+                                            color: Theme.text2;
+                                            font-size: 14px;
+                                        }
+                                    }
+                                    Rectangle {
+                                        border-radius: 12px;
+                                        background: Theme.chip;
+                                        HorizontalLayout {
+                                            padding: 14px;
+                                            spacing: 12px;
+                                            Icon {
+                                                d: Icons.key;
+                                                size: 18px;
+                                                stroke: Theme.accent-text;
+                                            }
+                                            Text {
+                                                text: "Your passkey signed you in, but it can’t unlock your clips. Enter your password once on this PC.";
+                                                color: Theme.text;
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                    }
+                                    unlock-password := Field {
+                                        label: "Password";
+                                        password: true;
+                                        text <=> root.password;
+                                        accepted => { root.unlock(); }
+                                    }
+                                    if root.cloud-error != "": Text {
+                                        text: root.cloud-error;
+                                        color: Theme.bad;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        PrimaryButton {
+                                            text: root.cloud-busy ? "Unlocking…" : "Unlock";
+                                            enabled: !root.cloud-busy;
+                                            clicked => { root.unlock(); }
+                                        }
+                                        WebLink {
+                                            text: "Forgot password?";
+                                            clicked => { root.open-link("https://crosscopypaste.com/reset"); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        LinkText {
+                                            text: "Sign out";
+                                            vertical-alignment: center;
+                                            clicked => { root.unlock-sign-out(); }
+                                        }
+                                    }
+                                    init => { unlock-password.focus-input(); }
+                                }
+
+                                if root.cloud-step == 1: VerticalLayout {
+                                    spacing: 16px;
+                                    HorizontalLayout {
+                                        Text {
+                                            text: "Create an account";
+                                            color: Theme.text;
+                                            font-size: 22px;
+                                            font-weight: 600;
+                                            horizontal-stretch: 1;
+                                            accessible-role: text;
+                                        }
+                                        StepDots { current: 1; }
+                                    }
+                                    Text {
+                                        text: "A 6-digit code is sent to your email, to check it's yours.";
+                                        color: Theme.text2;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    sign-up-email := Field {
+                                        label: "Email";
+                                        placeholder: "you@example.com";
+                                        text <=> root.email;
+                                        accepted => { root.send-code(); }
+                                    }
+                                    if root.cloud-error != "": Text {
+                                        text: root.cloud-error;
+                                        color: Theme.bad;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        PrimaryButton {
+                                            text: root.cloud-busy ? "Sending…" : "Continue";
+                                            enabled: !root.cloud-busy;
+                                            clicked => { root.send-code(); }
+                                        }
+                                        LinkText {
+                                            text: "Back";
+                                            vertical-alignment: center;
+                                            clicked => { root.cloud-go(0); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    init => { sign-up-email.focus-input(); }
+                                }
+
+                                if root.cloud-step == 2: VerticalLayout {
+                                    spacing: 16px;
+                                    HorizontalLayout {
+                                        Text {
+                                            text: "Check your email";
+                                            color: Theme.text;
+                                            font-size: 22px;
+                                            font-weight: 600;
+                                            horizontal-stretch: 1;
+                                            accessible-role: text;
+                                        }
+                                        StepDots { current: 2; }
+                                    }
+                                    Text {
+                                        text: "Enter the 6-digit code sent to " + root.email + ". It works for 15 minutes.";
+                                        color: Theme.text2;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    code-field := Field {
+                                        label: "Code";
+                                        placeholder: "123456";
+                                        text <=> root.code;
+                                        accepted => { root.check-code(); }
+                                    }
+                                    if root.cloud-error != "": Text {
+                                        text: root.cloud-error;
+                                        color: Theme.bad;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        PrimaryButton {
+                                            text: "Continue";
+                                            clicked => { root.check-code(); }
+                                        }
+                                        LinkText {
+                                            text: "Use a different address";
+                                            vertical-alignment: center;
+                                            clicked => { root.cloud-go(1); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        if root.resend-wait != "": Text {
+                                            text: root.resend-wait;
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                        }
+                                        if root.resend-wait == "": LinkText {
+                                            text: root.cloud-busy ? "Sending…" : "Send a new code";
+                                            vertical-alignment: center;
+                                            clicked => { root.resend-code(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Not there? Check the spam folder.";
+                                        color: Theme.text2;
+                                        font-size: 13px;
+                                    }
+                                    init => { code-field.focus-input(); }
+                                }
+
+                                if root.cloud-step == 3: VerticalLayout {
+                                    spacing: 16px;
+                                    HorizontalLayout {
+                                        Text {
+                                            text: "Choose a password";
+                                            color: Theme.text;
+                                            font-size: 22px;
+                                            font-weight: 600;
+                                            horizontal-stretch: 1;
+                                            accessible-role: text;
+                                        }
+                                        StepDots { current: 3; }
+                                    }
+                                    Text {
+                                        text: "For " + root.email;
+                                        color: Theme.text2;
+                                        font-size: 14px;
+                                    }
+                                    new-password-field := Field {
+                                        label: "Password";
+                                        password: true;
+                                        text <=> root.new-password;
+                                        accepted => { root.create-account(); }
+                                        edited(t) => { root.password-edited(t); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        for i in 4: Rectangle {
+                                            height: 6px;
+                                            border-radius: 3px;
+                                            horizontal-stretch: 1;
+                                            background: i < root.rules-met ? Theme.accent : Theme.track-off;
+                                        }
+                                    }
+                                    // Two even columns.
+                                    Rectangle {
+                                        height: 47px;
+                                        RuleItem { x: 0; y: 0; width: (parent.width - 12px) / 2; height: 20px; text: "At least 10 characters"; met: root.rule-length; }
+                                        RuleItem { x: (parent.width + 12px) / 2; y: 0; width: (parent.width - 12px) / 2; height: 20px; text: "An uppercase letter"; met: root.rule-upper; }
+                                        RuleItem { x: 0; y: 27px; width: (parent.width - 12px) / 2; height: 20px; text: "A lowercase letter"; met: root.rule-lower; }
+                                        RuleItem { x: (parent.width + 12px) / 2; y: 27px; width: (parent.width - 12px) / 2; height: 20px; text: "A number"; met: root.rule-digit; }
+                                    }
+                                    Rectangle {
+                                        border-radius: 12px;
+                                        background: Theme.chip;
+                                        HorizontalLayout {
+                                            padding: 14px;
+                                            spacing: 12px;
+                                            Icon {
+                                                d: Icons.key;
+                                                size: 18px;
+                                                stroke: Theme.accent-text;
+                                            }
+                                            StyledText {
+                                                text: @markdown("**Keep it somewhere safe,** like a password manager. Only your password opens the key to your clips, so nobody can recover it. Forget it, and a reset by email makes a new key: your devices sign in again.");
+                                                default-color: Theme.text;
+                                                default-font-size: 13px;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                    }
+                                    if root.cloud-error != "": Text {
+                                        text: root.cloud-error;
+                                        color: Theme.bad;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        PrimaryButton {
+                                            text: root.cloud-busy ? "Creating your account…" : "Create account";
+                                            enabled: !root.cloud-busy;
+                                            clicked => { root.create-account(); }
+                                        }
+                                        LinkText {
+                                            text: "Back";
+                                            vertical-alignment: center;
+                                            clicked => { root.cloud-go(2); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    init => { new-password-field.focus-input(); }
+                                }
+                            }
+                        }
+
+                        if root.screen == Screen.setup && root.own-server: Card {
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 16px;
+                                Text {
+                                    text: "Set up this PC";
+                                    color: Theme.text;
+                                    font-size: 22px;
+                                    font-weight: 600;
+                                    accessible-role: text;
+                                }
+                                Text {
+                                    text: "It takes a minute, and you only do it once.";
+                                    color: Theme.text2;
+                                    font-size: 14px;
+                                }
+                                if root.setup-notice != "": Text {
+                                    text: root.setup-notice;
+                                    color: Theme.accent-text;
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                                Step { number: "1"; text: "On any device, open your server's web UI and choose Add device."; }
+                                Step { number: "2"; text: "Name this PC, choose Copy next to its setup code, and paste it here."; }
+                                Text {
+                                    text: "Setup code";
+                                    color: Theme.accent-text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Rectangle {
+                                    height: 48px;
+                                    border-radius: 14px;
+                                    border-width: 2px;
+                                    border-color: code-input.has-focus ? Theme.accent : Theme.field-border;
+                                    background: Theme.field;
+                                    clip: true;
+                                    if root.setup-code == "": Text {
+                                        x: 14px;
+                                        height: parent.height;
+                                        text: "Paste the code from the web UI's Add device window";
+                                        color: Theme.text2;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                    code-input := TextInput {
+                                        x: 14px;
+                                        width: parent.width - 66px;
+                                        height: parent.height;
+                                        text <=> root.setup-code;
+                                        single-line: true;
+                                        font-family: Theme.mono;
+                                        font-size: 13px;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        accessible-label: "Setup code";
+                                        accepted => { root.connect(); }
+                                    }
+                                    IconButton {
+                                        x: parent.width - self.width - 4px;
+                                        y: 4px;
+                                        d: Icons.paste;
+                                        label: "Paste";
+                                        clicked => { root.paste-code(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    PrimaryButton {
+                                        text: root.connecting ? "Connecting…" : "Connect";
+                                        enabled: !root.connecting && root.setup-code != "";
+                                        clicked => { root.connect(); }
+                                    }
+                                    Text {
+                                        text: root.setup-hint;
+                                        color: root.setup-hint-is-error ? Theme.bad : Theme.text2;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.screen == Screen.join: Card {
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 16px;
+                                Text {
+                                    text: "Join this account?";
+                                    color: Theme.text;
+                                    font-size: 22px;
+                                    font-weight: 600;
+                                    accessible-role: text;
+                                }
+                                Rectangle {
+                                    border-radius: 14px;
+                                    background: Theme.field;
+                                    border-width: 1px;
+                                    border-color: Theme.field-border;
+                                    VerticalLayout {
+                                        JoinRow { label: "Account"; value: root.join-account; }
+                                        Divider { }
+                                        JoinRow { label: "On"; value: root.join-host; }
+                                        if root.join-leaves != "": Divider { }
+                                        if root.join-leaves != "": JoinRow { label: "This PC leaves"; value: root.join-leaves; }
+                                    }
+                                }
+                                Rectangle {
+                                    border-radius: 16px;
+                                    background: Theme.warn-soft;
+                                    border-width: 1px;
+                                    border-color: Theme.warn-border;
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            alignment: start;
+                                            Icon { d: Icons.warn; stroke: Theme.accent-text; }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 2px;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: "Only continue if you just chose Add device yourself.";
+                                                color: Theme.warn-text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                                wrap: word-wrap;
+                                            }
+                                            Text {
+                                                text: "Whoever made this code can read what this PC sends.";
+                                                color: Theme.warn-text;
+                                                font-size: 14px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 20px;
+                                    alignment: start;
+                                    PrimaryButton {
+                                        text: "Join this account";
+                                        clicked => { root.join(); }
+                                    }
+                                    LinkText {
+                                        text: "Cancel";
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                        clicked => { root.join-cancel(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.screen == Screen.trust: Card {
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 16px;
+                                Text {
+                                    text: "Trust your server's certificate?";
+                                    color: Theme.text;
+                                    font-size: 22px;
+                                    font-weight: 600;
+                                    accessible-role: text;
+                                }
+                                Text {
+                                    text: "You're reaching " + root.trust-host + " directly on your network, where it uses its own certificate. Check that this fingerprint matches the one in the server log:";
+                                    color: Theme.text2;
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                                Rectangle {
+                                    border-radius: 14px;
+                                    background: Theme.field;
+                                    border-width: 1px;
+                                    border-color: Theme.field-border;
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        padding-left: 16px;
+                                        spacing: 12px;
+                                        Icon {
+                                            d: Icons.shield;
+                                            stroke: Theme.accent-text;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                        Text {
+                                            text: root.fingerprint;
+                                            color: Theme.text;
+                                            font-family: Theme.mono;
+                                            font-size: 13px;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Through a Cloudflare Tunnel this isn't needed.";
+                                    color: Theme.text2;
+                                    font-size: 13px;
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    PrimaryButton {
+                                        text: root.connecting ? "Connecting…" : "Trust and connect";
+                                        enabled: !root.connecting;
+                                        clicked => { root.trust(); }
+                                    }
+                                    OutlineButton {
+                                        h: 44px;
+                                        text: "Choose ca.crt…";
+                                        clicked => { root.choose-ca(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    LinkText {
+                                        text: "Back";
+                                        vertical-alignment: center;
+                                        clicked => { root.trust-back(); }
+                                    }
+                                }
+                                if root.setup-hint != "": Text {
+                                    text: root.setup-hint;
+                                    color: root.setup-hint-is-error ? Theme.bad : Theme.text2;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Icon {
+                                d: Icons.lock;
+                                size: 16px;
+                                stroke: Theme.accent-text;
+                            }
+                            Text {
+                                text: root.own-server || root.screen == Screen.trust || root.screen == Screen.join
+                                    ? "Clips are encrypted on your devices. The server, and anything in between, only ever sees scrambled data."
+                                    : "Your password never leaves this PC. Clips are encrypted here, so nobody else can read them.";
+                                color: Theme.text2;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        if root.screen != Screen.join && (root.own-server || root.screen == Screen.trust || root.cloud-step != 4): Divider { }
+                        if root.screen != Screen.join && (root.own-server || root.screen == Screen.trust): HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            if !root.can-cancel: Text {
+                                text: "No server yet?";
+                                color: Theme.text2;
+                                font-size: 13px;
+                            }
+                            if !root.can-cancel: LinkText {
+                                text: "Setup guide";
+                                font-size: 13px;
+                                clicked => { root.open-link("https://crosscopypaste.com/guides/self-host"); }
+                            }
+                            if !root.can-cancel: Text {
+                                text: "·";
+                                color: Theme.text2;
+                                font-size: 13px;
+                            }
+                            LinkText {
+                                text: root.can-cancel ? "Use Cross Copy Paste Cloud" : "Back to Cross Copy Paste Cloud";
+                                font-size: 13px;
+                                clicked => { root.use-own-server(false); }
+                            }
+                            if root.can-cancel: Text {
+                                text: "·";
+                                color: Theme.text2;
+                                font-size: 13px;
+                            }
+                            if root.can-cancel: LinkText {
+                                text: "Cancel";
+                                font-size: 13px;
+                                clicked => { root.cancel-setup(); }
+                            }
+                        }
+                        if !root.own-server && root.screen == Screen.setup && root.cloud-step != 4: HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: "Self-hosting?";
+                                color: Theme.text2;
+                                font-size: 14px;
+                            }
+                            LinkText {
+                                text: "Use your own server";
+                                font-size: 14px;
+                                clicked => { root.use-own-server(true); }
+                            }
+                            if root.can-cancel: Text {
+                                text: "·";
+                                color: Theme.text2;
+                                font-size: 14px;
+                            }
+                            if root.can-cancel: LinkText {
+                                text: "Cancel";
+                                font-size: 14px;
+                                clicked => { root.cancel-setup(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.screen == Screen.home: VerticalLayout {
+                spacing: 18px;
+                Header {
+                    logo: root.logo;
+                    spacing: 12px;
+                    if root.cloud && root.ready && root.premium-offer: SmallButton {
+                        y: (parent.height - self.height) / 2;
+                        text: "Go Premium";
+                        icon: Icons.star;
+                        clicked => { root.go-premium(); }
+                    }
+                    if root.cloud && root.ready && root.premium: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 34px;
+                        width: badge-row.preferred-width + 28px;
+                        border-radius: 17px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        accessible-role: text;
+                        accessible-label: "Premium";
+                        badge-row := HorizontalLayout {
+                            x: 14px;
+                            spacing: 7px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                d: Icons.star;
+                                size: 15px;
+                                stroke-width: 1.4px;
+                                stroke: Theme.accent-text;
+                            }
+                            Text {
+                                text: "Premium";
+                                color: Theme.accent-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                        }
+                    }
+                    if root.problem-title == "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 34px;
+                        width: status-row.preferred-width + 28px;
+                        border-radius: 17px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        accessible-role: text;
+                        accessible-label: root.status-text + " " + root.host;
+                        status-row := HorizontalLayout {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            spacing: 8px;
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 9px;
+                                height: 9px;
+                                border-radius: 4.5px;
+                                background: root.ready ? Theme.ok : Theme.bad;
+                            }
+                            Text {
+                                text: root.status-text;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.host;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            if !root.ready: LinkText {
+                                text: "Try again";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                clicked => { root.retry(); }
+                            }
+                        }
+                    }
+                    if root.cloud: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 36px;
+                        height: 36px;
+                        AvatarButton {
+                            initial: root.account-initial;
+                            label: "Account: " + root.account-email;
+                            clicked => { account-menu.show(); }
+                        }
+                        account-menu := PopupWindow {
+                            x: 36px - 310px;
+                            y: 46px;
+                            width: 310px;
+                            Rectangle {
+                                background: Theme.popup;
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: Theme.field-border;
+                                drop-shadow-blur: 16px;
+                                drop-shadow-color: #00000059;
+                                drop-shadow-offset-y: 6px;
+                                VerticalLayout {
+                                    padding: 5px;
+                                    VerticalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 9px;
+                                        padding-bottom: 10px;
+                                        spacing: 1px;
+                                        Text {
+                                            text: root.account-email;
+                                            color: Theme.text;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        if root.account-plan != "": Text {
+                                            text: root.account-plan;
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    Rectangle {
+                                        height: 6px;
+                                        Rectangle {
+                                            x: 6px;
+                                            y: 0px;
+                                            width: parent.width - 12px;
+                                            height: 1px;
+                                            background: Theme.divider;
+                                        }
+                                    }
+                                    MenuItem {
+                                        text: "Manage account";
+                                        hint: "Password, devices";
+                                        d: Icons.external;
+                                        clicked => { root.manage-account(); }
+                                    }
+                                    MenuItem {
+                                        text: "Sign out";
+                                        hint: "Frees this PC’s place";
+                                        d: Icons.sign-out;
+                                        clicked => { root.sign-out(); }
+                                    }
+                                    Rectangle {
+                                        height: 11px;
+                                        Rectangle {
+                                            x: 6px;
+                                            width: parent.width - 12px;
+                                            height: 1px;
+                                            background: Theme.divider;
+                                        }
+                                    }
+                                    MenuItem {
+                                        text: "Delete account…";
+                                        d: Icons.trash;
+                                        danger: true;
+                                        clicked => {
+                                            root.delete-password = "";
+                                            root.deleting = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 20px;
+                    // Left: Send and Receive (or what's wrong), and this PC.
+                    VerticalLayout {
+                        width: (page.width - 48px - 20px) / 2;
+                        alignment: start;
+                        spacing: 14px;
+                        if root.problem-title == "": HorizontalLayout {
+                            spacing: 12px;
+                            Tile {
+                                horizontal-stretch: 1;
+                                title: "Send";
+                                detail: "Clipboard to your devices";
+                                hotkey: root.send-hotkey;
+                                d: Icons.send;
+                                busy: root.sending;
+                                busy-detail: "Sending…";
+                                fill: @linear-gradient(135deg, #FFB31A 0%, #F08A00 100%);
+                                detail-color: #4A3512;
+                                bubble: #FFFFFF52;
+                                clicked => { root.send(); }
+                            }
+                            Tile {
+                                horizontal-stretch: 1;
+                                title: "Receive";
+                                detail: "Latest clip to clipboard";
+                                hotkey: root.receive-hotkey;
+                                d: Icons.receive;
+                                busy: root.receiving;
+                                busy-detail: "Receiving…";
+                                fill: @linear-gradient(135deg, #FFF1B8 0%, #FDD24A 100%);
+                                detail-color: #5A4520;
+                                bubble: #FFFFFF80;
+                                clicked => { root.receive(); }
+                            }
+                        }
+                        if root.problem-title != "": Rectangle {
+                            border-radius: 20px;
+                            background: Theme.bad-soft;
+                            border-width: 1px;
+                            border-color: Theme.bad;
+                            accessible-role: text;
+                            HorizontalLayout {
+                                padding: 18px;
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                spacing: 14px;
+                                // Level with the title, inside the card's padding.
+                                VerticalLayout {
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: Theme.bad;
+                                        Icon {
+                                            d: Icons.cross;
+                                            stroke: #231E17;
+                                            stroke-width: 2.4px;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text {
+                                        text: root.problem-title;
+                                        color: Theme.text;
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: root.problem-detail;
+                                        color: Theme.text2;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.problem-action != "": HorizontalLayout {
+                                        padding-top: 8px;
+                                        alignment: start;
+                                        PrimaryButton {
+                                            text: root.problem-action;
+                                            clicked => { root.problem-clicked(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Heading { text: "LAST CLIP"; }
+                        Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 14px;
+                                    accessible-role: text;
+                                    Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: root.last-sent ? Theme.chip : Theme.ok-soft;
+                                        Icon {
+                                            d: root.last-sent ? Icons.send : Icons.receive;
+                                            stroke: root.last-sent ? Theme.accent-text : Theme.ok;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        HorizontalLayout {
+                                            Text {
+                                                text: root.has-last ? root.last-name : "No clips yet";
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                                horizontal-stretch: 0;
+                                                max-width: self.preferred-width;
+                                            }
+                                            if root.last-app != "": Text {
+                                                text: " · " + root.last-app;
+                                                color: Theme.text2;
+                                                font-size: 14px;
+                                                horizontal-stretch: 0;
+                                                min-width: self.preferred-width;
+                                            }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                        Text {
+                                            text: root.has-last ? root.last-detail : "Send or receive one to see it here.";
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Heading { text: "THIS PC"; }
+                        Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                if !root.renaming: HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 14px;
+                                    Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: Theme.chip;
+                                        Icon { d: Icons.pc; stroke: Theme.accent-text; }
+                                        // Local (Wi-Fi) or web (globe), on the icon's corner.
+                                        if root.via == "local" || root.via == "web": Rectangle {
+                                            x: parent.width - self.width + 8px;
+                                            y: parent.height - self.height + 8px;
+                                            width: 24px;
+                                            height: 24px;
+                                            border-radius: 12px;
+                                            background: Theme.ring;
+                                            accessible-role: image;
+                                            accessible-label: root.via == "local"
+                                                ? "Local: connects at " + root.host + ", only on your home network"
+                                                : "Web: connects through " + root.host + ", from anywhere";
+                                            Rectangle {
+                                                width: 20px;
+                                                height: 20px;
+                                                border-radius: 10px;
+                                                background: root.via == "local" ? Theme.local-soft : Theme.web-soft;
+                                                Icon {
+                                                    d: root.via == "local" ? Icons.wifi : Icons.globe;
+                                                    size: 12px;
+                                                    stroke: root.via == "local" ? Theme.local : Theme.web;
+                                                    // Pixels, not icon units: 2.4 units at this size.
+                                                    stroke-width: 1.3px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: root.device-name;
+                                            color: Theme.text;
+                                            font-size: 17px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            Icon {
+                                                d: Icons.lock;
+                                                size: 13px;
+                                                stroke: Theme.text2;
+                                                stroke-width: 2.2px;
+                                                y: (parent.height - self.height) / 2;
+                                            }
+                                            Text {
+                                                text: "Encryption · End-to-end";
+                                                color: Theme.text2;
+                                                font-size: 13px;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                    }
+                                    IconButton {
+                                        y: (parent.height - self.height) / 2;
+                                        d: Icons.edit;
+                                        label: "Rename this PC";
+                                        clicked => {
+                                            root.name-draft = root.device-name;
+                                            root.renaming = true;
+                                        }
+                                    }
+                                }
+                                if root.renaming: VerticalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: "Name";
+                                        color: Theme.accent-text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                    }
+                                    Rectangle {
+                                        height: 44px;
+                                        border-radius: 12px;
+                                        border-width: 2px;
+                                        border-color: Theme.accent;
+                                        background: Theme.field;
+                                        clip: true;
+                                        name-input := TextInput {
+                                            x: 12px;
+                                            width: parent.width - 24px;
+                                            height: parent.height;
+                                            text <=> root.name-draft;
+                                            single-line: true;
+                                            color: Theme.text;
+                                            font-size: 15px;
+                                            vertical-alignment: center;
+                                            accessible-label: "Name";
+                                            init => { self.focus(); self.select-all(); }
+                                            accepted => { root.rename(root.name-draft); }
+                                            key-pressed(e) => {
+                                                if e.text == Key.Escape { root.renaming = false; return accept; }
+                                                return reject;
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        spacing: 8px;
+                                        OutlineButton {
+                                            text: "Cancel";
+                                            clicked => { root.renaming = false; }
+                                        }
+                                        PrimaryButton {
+                                            height: 36px;
+                                            text: "Save";
+                                            clicked => { root.rename(root.name-draft); }
+                                        }
+                                    }
+                                }
+                                if !root.cloud: Divider { }
+                                if !root.cloud: HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 12px;
+                                    Text {
+                                        text: "To remove this PC, use the web UI.";
+                                        color: Theme.text2;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    OutlineButton {
+                                        text: "Set up again";
+                                        clicked => { root.set-up-again(); }
+                                    }
+                                }
+                            }
+                        }
+
+                    }
+
+                    // Right: options.
+                    VerticalLayout {
+                        width: (page.width - 48px - 20px) / 2;
+                        alignment: start;
+                        spacing: 14px;
+                        Heading { text: "OPTIONS"; }
+                        Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                OptionRow {
+                                    title: "Notify after sending and receiving";
+                                    Switch {
+                                        on <=> root.notify;
+                                        label: "Notify after sending and receiving";
+                                        toggled => { root.option-changed("notifications"); }
+                                    }
+                                }
+                                Divider { }
+                                OptionRow {
+                                    title: "Hide notifications after";
+                                    Select {
+                                        options: root.hide-after-options;
+                                        current <=> root.hide-after;
+                                        label: "Hide notifications after";
+                                        selected => { root.option-changed("hide_notifications_after"); }
+                                    }
+                                }
+                                Divider { }
+                                OptionRow {
+                                    title: root.right-click-label;
+                                    detail: "Opens Cross Copy Paste where you click";
+                                    Switch {
+                                        on <=> root.right-click-menu;
+                                        label: root.right-click-label;
+                                        toggled => { root.option-changed("right_click_menu"); }
+                                    }
+                                }
+                                Divider { }
+                                OptionRow {
+                                    title: "Start with Windows";
+                                    Switch {
+                                        on <=> root.autostart;
+                                        label: "Start with Windows";
+                                        toggled => { root.option-changed("autostart"); }
+                                    }
+                                }
+                                Divider { }
+                                OptionRow {
+                                    title: "Allow Clipboard History and cloud sync";
+                                    detail: "Off: received clips stay out of Win+V";
+                                    Switch {
+                                        on <=> root.history;
+                                        label: "Allow Clipboard History and cloud sync";
+                                        toggled => { root.option-changed("allow_clipboard_history"); }
+                                    }
+                                }
+                                Divider { }
+                                OptionRow {
+                                    title: "Clear the clipboard after receiving";
+                                    Select {
+                                        options: root.clear-after-options;
+                                        current <=> root.clear-after;
+                                        label: "Clear the clipboard after receiving";
+                                        selected => { root.option-changed("clear_clipboard_after"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+
+                Heading { text: "HOTKEYS"; }
+                Card {
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-bottom: 12px;
+                        GridLayout {
+                            spacing-horizontal: 40px;
+                            Row {
+                                HotkeyCell {
+                                    item: root.hotkeys[0];
+                                    focus-changed(f) => { root.hotkey-focus(0, f); }
+                                    key(t, c, a, s, m) => { root.hotkey-key(0, t, c, a, s, m); }
+                                }
+                                HotkeyCell {
+                                    item: root.hotkeys[1];
+                                    focus-changed(f) => { root.hotkey-focus(1, f); }
+                                    key(t, c, a, s, m) => { root.hotkey-key(1, t, c, a, s, m); }
+                                }
+                            }
+                            Row {
+                                Divider { colspan: 2; }
+                            }
+                            Row {
+                                HotkeyCell {
+                                    item: root.hotkeys[2];
+                                    focus-changed(f) => { root.hotkey-focus(2, f); }
+                                    key(t, c, a, s, m) => { root.hotkey-key(2, t, c, a, s, m); }
+                                }
+                                HotkeyCell {
+                                    item: root.hotkeys[3];
+                                    focus-changed(f) => { root.hotkey-focus(3, f); }
+                                    key(t, c, a, s, m) => { root.hotkey-key(3, t, c, a, s, m); }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.hotkey-hint;
+                            color: Theme.text2;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Text {
+                        text: (root.cloud ? "Cloud" : "Self-hosted") + " · v" + root.version + " ·";
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
+                    LinkText {
+                        text: "Edit config.ini";
+                        font-size: 12px;
+                        clicked => { root.edit-config(); }
+                    }
+                    Text {
+                        text: "·";
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
+                    LinkText {
+                        text: "Credits";
+                        font-size: 12px;
+                        color: Theme.text2;
+                        clicked => { root.open-link("https://crosscopypaste.com/credits"); }
+                    }
+                    Text {
+                        text: "·";
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
+                    LinkText {
+                        text: "Privacy";
+                        font-size: 12px;
+                        color: Theme.text2;
+                        clicked => { root.open-link("https://crosscopypaste.com/privacy"); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Deleting the account asks for the password, which signs a fresh challenge.
+    if root.deleting: Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+        TouchArea { }
+        Rectangle {
+            width: min(440px, root.width - 48px);
+            height: dialog.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            dialog := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text {
+                    text: "Delete your account?";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 600;
+                    accessible-role: text;
+                }
+                Text {
+                    text: "Your account goes at once, with its devices. It can’t be undone. Enter your password to confirm.";
+                    color: Theme.text2;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+                delete-field := Field {
+                    label: "Password";
+                    password: true;
+                    text <=> root.delete-password;
+                    accepted => { root.delete-account(root.delete-password); }
+                }
+                if root.delete-error != "": Text {
+                    text: root.delete-error;
+                    color: Theme.bad;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    OutlineButton {
+                        text: "Cancel";
+                        clicked => { root.deleting = false; }
+                    }
+                    DangerButton {
+                        text: root.delete-busy ? "Deleting…" : "Delete account";
+                        enabled: !root.delete-busy && root.delete-password != "";
+                        clicked => { root.delete-account(root.delete-password); }
+                    }
+                }
+                init => { delete-field.focus-input(); }
+            }
+        }
+    }
+
+    // A thin scroll indicator when the window is too small for everything.
+    if flick.content-height > flick.height + 1px: Rectangle {
+        property <length> thumb: max(32px, flick.height * flick.height / flick.content-height);
+        x: root.width - 8px;
+        y: 4px + (-flick.content-y) * (flick.height - 8px - self.thumb) / (flick.content-height - flick.height);
+        width: 4px;
+        height: self.thumb;
+        border-radius: 2px;
+        background: Theme.text2;
+        opacity: 0.5;
+    }
+}

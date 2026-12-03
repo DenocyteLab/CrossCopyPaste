@@ -1,0 +1,12 @@
+{{define "title"}}Guides · Cross Copy Paste{{end}}
+{{define "description"}}How to set up Cross Copy Paste on each device, or host it yourself.{{end}}
+{{define "main"}}
+<section class="page-head wrap">
+  <h1>Guides</h1>
+  <p class="lead">Set up each device, or host it yourself.</p>
+</section>
+<section class="wrap downloads">
+  {{range .Guides}}<a class="card guide-card" href="/guides/{{.Slug}}"><span class="chip chip-big">{{icon .Icon}}</span><span><b>{{.Title}}</b><span>{{.About}}</span></span></a>
+  {{end}}
+</section>
+{{end}}

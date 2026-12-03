@@ -1,0 +1,49 @@
+{{define "title"}}Download · Cross Copy Paste{{end}}
+{{define "description"}}Cross Copy Paste for iPhone, iPad, Android, Mac, Windows, Linux and any browser. Every app is free.{{end}}
+{{define "main"}}
+<section class="page-head wrap">
+  <h1>Get Cross Copy Paste</h1>
+  <p class="lead">Install it on each device you use, then sign in with the same account. Every app is free; Premium is one purchase for all of them.</p>
+  <p class="dl-version">Version {{.Version}} · <a href="{{.SourceURL}}/releases/latest">What’s new</a> · <a href="{{.SourceURL}}/releases/latest/download/SHA256SUMS.txt">Check a download</a></p>
+</section>
+<section class="wrap downloads">
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "iphone"}}</span><div><h3>iPhone and iPad</h3><span>iOS 18 or later</span></div></div>
+    <p>Quick Access from Control Center, the Action button and Back Tap; the share sheet; Shortcuts.</p>
+    <div class="dl-actions"><span class="soon">App Store<em>Coming soon</em></span></div>
+  </div>
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "android"}}</span><div><h3>Android</h3><span>Android 10 or later</span></div></div>
+    <p>A tile in Quick Settings, the share sheet, and a notification to send or receive.</p>
+    <div class="dl-actions"><span class="soon">Google Play<em>Coming soon</em></span><a class="btn btn-secondary btn-small" href="{{.SourceURL}}/releases/latest/download/CrossCopyPaste.apk">{{icon "download"}}Download for Android</a></div>
+  </div>
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "laptop"}}</span><div><h3>Mac</h3><span>macOS 15 or later</span></div></div>
+    <p>Lives in the menu bar, with shortcuts that work in any app.</p>
+    <div class="dl-actions"><span class="soon">Mac App Store<em>Coming soon</em></span></div>
+  </div>
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "monitor"}}</span><div><h3>Windows</h3><span>Windows 10 and 11</span></div></div>
+    <p>Lives in the tray, with shortcuts to send what you’ve selected and paste what you receive.</p>
+    <div class="dl-actions"><a class="btn btn-primary btn-small" href="{{.SourceURL}}/releases/latest/download/CrossCopyPaste-Setup.exe">{{icon "download"}}Download for Windows</a><a class="dl-link" href="{{.SourceURL}}/releases/latest/download/crosscopypaste.exe">Portable version</a></div>
+  </div>
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "terminal"}}</span><div><h3>Linux and the terminal</h3><span>Linux and macOS, Intel and Arm</span></div></div>
+    <p>One small program, <code>ccopy</code>: send and receive from any terminal, even over SSH.</p>
+    <pre class="shell"><span>$</span> curl -fsSL -o ~/.local/bin/ccopy \
+    {{.SourceURL}}/releases/latest/download/ccopy-linux-amd64
+<span>$</span> chmod +x ~/.local/bin/ccopy &amp;&amp; ccopy setup</pre>
+    <div class="dl-actions"><a class="btn btn-secondary btn-small" href="/guides/linux">See how to install</a></div>
+  </div>
+  <div class="card dl">
+    <div class="dl-head"><span class="chip chip-big">{{icon "globe"}}</span><div><h3>Any browser</h3><span>Nothing to install</span></div></div>
+    <p>Send and receive, and manage your devices and account.</p>
+    <div class="dl-actions"><a class="btn btn-primary btn-small" href="/login">Open the web app</a></div>
+  </div>
+</section>
+<section class="wrap"><div class="selfhost">
+  <span class="chip chip-big">{{icon "server"}}</span>
+  <div><h3>Rather use your own server?</h3><p>Every app also works with a server you run yourself. In the app, choose “Self-hosted” instead of signing in.</p></div>
+  <a class="btn btn-secondary" href="/guides/self-host">Self-hosting guide</a>
+</div></section>
+{{end}}

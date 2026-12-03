@@ -1,0 +1,119 @@
+# The Xcode project, for XcodeGen: run `xcodegen` here to make
+# CrossCopyPaste.xcodeproj (it isn't committed). It has the iPhone app (with
+# its extensions) and the Mac app, which share the bundle ID com.crosscopypaste.
+# See docs/ios.md and docs/mac.md.
+name: CrossCopyPaste
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Project.xcconfig
+  Release: Config/Project.xcconfig
+settings:
+  base:
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: $(CCOPY_TEAM_ID)
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_ENTITLEMENTS: Config/CrossCopyPaste.entitlements
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+packages:
+  CrossCopyPasteCore:
+    path: Core
+targets:
+  CrossCopyPaste:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    dependencies:
+      - package: CrossCopyPasteCore
+      - target: ControlsExtension
+      - target: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  # Control Center buttons (also for the Action button and the Lock Screen).
+  ControlsExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - path: Shared
+        excludes: [Theme.swift, CloudActions.swift, Joining.swift]
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID).controls
+        INFOPLIST_FILE: Widgets/Info.plist
+        SKIP_INSTALL: YES
+  # "Cross Copy Paste" in the share sheet.
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - path: Shared
+        excludes: [Intents.swift, CloudActions.swift, Joining.swift]
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID).share
+        INFOPLIST_FILE: Share/Info.plist
+        SKIP_INSTALL: YES
+  # The Mac app: a menu bar app (Mac/Info.plist has LSUIElement), not
+  # sandboxed, because it presses ⌘C and ⌘V for its shortcuts.
+  CrossCopyPasteMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac
+      - Shared/Store.swift
+      - Shared/ClipActions.swift
+      - Shared/CloudActions.swift
+      - Shared/Joining.swift
+      - Shared/Theme.swift
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_NAME: Cross Copy Paste
+        PRODUCT_MODULE_NAME: CrossCopyPasteMac
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID)
+        INFOPLIST_FILE: Mac/Info.plist
+        # No Keychain group: the Mac app keeps its secrets in its own Keychain item.
+        CODE_SIGN_ENTITLEMENTS: ""
+        # Other programs can't load code into the app, and so can't use what
+        # it's been allowed (Accessibility, its Keychain item).
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        COMBINE_HIDPI_IMAGES: YES
+schemes:
+  CrossCopyPaste:
+    build:
+      targets:
+        CrossCopyPaste: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  CrossCopyPasteMac:
+    build:
+      targets:
+        CrossCopyPasteMac: all
+    run:
+      config: Debug
+    archive:
+      config: Release

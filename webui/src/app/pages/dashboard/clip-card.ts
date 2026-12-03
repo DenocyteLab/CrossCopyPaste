@@ -1,0 +1,214 @@
+import { Dialog } from '@angular/cdk/dialog';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  Injector,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { Api, ApiError, ClipEnvelope } from '../../core/api';
+import { ClipboardService } from '../../core/clipboard';
+import { DeviceKind, ago, appInfo, chars, duration } from '../../core/format';
+import { countChars, decryptClip, encryptClip } from '../../core/keys';
+import { poll, ticker } from '../../core/poll';
+import { Session } from '../../core/session';
+import { clipWords } from '../../core/words';
+import { unlocked } from '../../dialogs/open-unlock';
+import { Icon } from '../../ui/icon';
+import { DevicesStore } from './devices-store';
+
+const HIDE_KEY = 'ccopy-hide-clip';
+
+/** The current clip, decrypted here, and a box to send one. */
+@Component({
+  selector: 'ccopy-clip-card',
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styleUrl: './clip-card.css',
+  templateUrl: './clip-card.html',
+})
+export class ClipCard {
+  private readonly api = inject(Api);
+  private readonly session = inject(Session);
+  private readonly store = inject(DevicesStore);
+  protected readonly clipboard = inject(ClipboardService);
+  private readonly dialog = inject(Dialog);
+  private readonly injector = inject(Injector);
+  protected readonly locked = this.session.locked;
+
+  private readonly envelope = signal<ClipEnvelope | null>(null);
+  private readonly fetchedAt = signal(Date.now());
+  protected readonly loaded = signal(false);
+  protected readonly text = signal<string | null>(null);
+  protected readonly decryptError = signal('');
+  protected readonly hidden = signal(readHidden());
+  protected readonly copied = signal(false);
+  protected readonly draft = signal('');
+  protected readonly sending = signal(false);
+  protected readonly error = signal('');
+  protected readonly notice = signal('');
+  private readonly now = signal(Date.now());
+  private readonly refresh: () => void;
+  private copyTimer?: ReturnType<typeof setTimeout>;
+  private noticeTimer?: ReturnType<typeof setTimeout>;
+
+  protected readonly hasClip = computed(() => this.envelope() !== null);
+  /** Cloud: how much a clip may hold, in words. */
+  protected readonly sizeNote = computed(() => {
+    const bytes = this.session.status()?.limits?.clipBytes;
+    return this.session.cloud && bytes ? ` Up to ${clipWords(bytes)}.` : '';
+  });
+  protected readonly from = computed(() => this.envelope()?.from ?? 'an unknown device');
+  protected readonly fromKind = computed<DeviceKind>(() => {
+    const env = this.envelope();
+    if (!env?.fromId) return 'desktop';
+    return appInfo(this.store.find(env.fromId)?.app).kind;
+  });
+  protected readonly sentAgo = computed(() => {
+    const env = this.envelope();
+    if (!env) return '';
+    return ago(this.fetchedAt() - env.age * 1000, this.now());
+  });
+  protected readonly size = computed(() => {
+    const env = this.envelope();
+    const text = this.text();
+    return chars(env?.chars || (text === null ? 0 : countChars(text)));
+  });
+  protected readonly expires = computed(() => {
+    const left = this.envelope()?.expiresIn;
+    if (left === undefined) return '';
+    return `Expires in ${duration(left * 1000 - (this.now() - this.fetchedAt()))}`;
+  });
+  protected readonly canSend = computed(() => this.draft().trim().length > 0 && !this.sending());
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    this.refresh = poll(() => this.load(), 5000, destroyRef);
+    ticker(15_000, destroyRef, (t) => this.now.set(t));
+    destroyRef.onDestroy(() => {
+      clearTimeout(this.copyTimer);
+      clearTimeout(this.noticeTimer);
+    });
+  }
+
+  private async load(): Promise<void> {
+    if (this.locked()) return;
+    try {
+      const env = await this.session.authed(() => this.api.clip());
+      this.fetchedAt.set(Date.now());
+      this.now.set(Date.now());
+      const prev = this.envelope();
+      this.envelope.set(env);
+      this.loaded.set(true);
+      if (!env) {
+        this.text.set(null);
+        this.decryptError.set('');
+        return;
+      }
+      if (prev?.iv === env.iv && prev.data === env.data && (this.text() !== null || this.decryptError())) return;
+      try {
+        this.text.set(await decryptClip(this.session.contentKey, env.iv, env.data));
+        this.decryptError.set('');
+      } catch (e) {
+        this.text.set(null);
+        this.decryptError.set(e instanceof Error ? e.message : String(e));
+      }
+      this.error.set('');
+    } catch (e) {
+      this.error.set(message(e));
+    }
+  }
+
+  protected async unlock(): Promise<void> {
+    if (await unlocked(this.session, this.dialog, this.injector)) this.refresh();
+  }
+
+  protected toggleHidden(): void {
+    this.hidden.set(!this.hidden());
+    try {
+      localStorage.setItem(HIDE_KEY, this.hidden() ? '1' : '0');
+    } catch {
+      // storage blocked
+    }
+  }
+
+  protected async copy(): Promise<void> {
+    const text = this.text();
+    if (text === null) return;
+    if (await this.clipboard.copy(text)) {
+      this.copied.set(true);
+      clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => this.copied.set(false), 1600);
+    } else {
+      this.error.set("Couldn't copy. Select the text and copy it yourself.");
+    }
+  }
+
+  protected async clear(): Promise<void> {
+    try {
+      await this.session.authed(() => this.api.clearClip());
+      this.envelope.set(null);
+      this.text.set(null);
+      this.decryptError.set('');
+      this.refresh();
+    } catch (e) {
+      this.error.set(message(e));
+    }
+  }
+
+  protected async paste(): Promise<void> {
+    const text = await this.clipboard.paste();
+    if (text) this.draft.set(text);
+  }
+
+  protected onKey(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void this.send();
+    }
+  }
+
+  protected async send(event?: Event): Promise<void> {
+    event?.preventDefault();
+    const text = this.draft();
+    if (!text.trim() || this.sending()) return;
+    this.sending.set(true);
+    this.error.set('');
+    try {
+      const sealed = await encryptClip(this.session.contentKey, text);
+      await this.session.authed(() => this.api.putClip(sealed));
+      this.draft.set('');
+      this.show(`Sent ${chars(sealed.chars)}.`);
+      this.refresh();
+    } catch (e) {
+      const bytes = this.session.status()?.limits?.clipBytes;
+      this.error.set(
+        e instanceof ApiError && e.status === 413 && bytes
+          ? `That’s too long: clips can be up to ${clipWords(bytes)}${this.session.status()?.plan === 'free' ? ' on the free plan' : ''}.`
+          : message(e),
+      );
+    } finally {
+      this.sending.set(false);
+    }
+  }
+
+  private show(text: string): void {
+    this.notice.set(text);
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => this.notice.set(''), 4000);
+  }
+}
+
+function readHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

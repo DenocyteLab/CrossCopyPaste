@@ -1,0 +1,382 @@
+package main
+
+// Cross Copy Paste Cloud from a terminal: `ccopy login`, `ccopy logout` and
+// `ccopy signup` (docs/protocol.md, "Signing in"). The password makes the unlock
+// key here, with Argon2id; the server only sees a signature, and gives back
+// the content key wrapped, which only that unlock key opens.
+
+import (
+	"bufio"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/text/unicode/norm"
+)
+
+const cloudAddress = "https://crosscopypaste.com"
+
+// cloudURL is Cross Copy Paste Cloud. CCOPY_CLOUD_URL points ccopy at another
+// one, for testing.
+func cloudURL() string {
+	if u := os.Getenv("CCOPY_CLOUD_URL"); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return cloudAddress
+}
+
+// kdfParams is an account's password hashing, from /api/login/start.
+type kdfParams struct {
+	Type string `json:"type"`
+	Salt string `json:"salt"`
+	M    uint32 `json:"m"`
+	T    uint32 `json:"t"`
+	P    uint32 `json:"p"`
+}
+
+var errUnsafeKDF = errors.New("the server asked for weaker (or far slower) password hashing than Cross Copy Paste uses, so ccopy stopped")
+
+// unlockKey is Argon2id of the password (in Unicode NFC, so any keyboard
+// gives the same key). Parameters outside the protocol's bounds are refused,
+// so a server can't weaken the key or stall this machine.
+func unlockKey(password string, k kdfParams) ([]byte, error) {
+	if k.Type != "argon2id" {
+		return nil, fmt.Errorf("the server signs in with %q, which this ccopy doesn't know. Update it: ccopy update", k.Type)
+	}
+	salt, err := unb64(k.Salt)
+	if err != nil || len(salt) < 16 || len(salt) > 64 ||
+		k.M < 65536 || k.M > 262144 || k.T < 3 || k.T > 4 || k.P < 4 || k.P > 16 {
+		return nil, errUnsafeKDF
+	}
+	return argon2.IDKey([]byte(norm.NFC.String(password)), salt, k.T, k.M, uint8(k.P), 32), nil
+}
+
+const (
+	hkdfSalt    = "CrossCopyPaste"
+	loginPrefix = "ccopy v2 login:"
+)
+
+var wrapAAD = []byte("ccopy v2 wrap")
+
+// signInKeys derives the sign-in key (Ed25519) and the wrap key (AES-256-GCM)
+// from the unlock key.
+func signInKeys(unlock []byte) (ed25519.PrivateKey, []byte, error) {
+	seed, err := hkdf.Key(sha256.New, unlock, []byte(hkdfSalt), "ccopy v2 login", 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	wrap, err := hkdf.Key(sha256.New, unlock, []byte(hkdfSalt), "ccopy v2 wrap", 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ed25519.NewKeyFromSeed(seed), wrap, nil
+}
+
+// unwrapKey opens the wrapped content key: a 12-byte IV, then the key sealed
+// with AES-256-GCM.
+func unwrapKey(wrapKey []byte, wrapped string) ([]byte, error) {
+	w, err := unb64(wrapped)
+	if err != nil || len(w) != 12+keyBytes+16 {
+		return nil, errors.New("the server's wrapped key isn't one. Is ccopy up to date? ccopy update")
+	}
+	aead, err := gcm(wrapKey)
+	if err != nil {
+		return nil, err
+	}
+	key, err := aead.Open(nil, w[:12], w[12:], wrapAAD)
+	if err != nil {
+		return nil, errors.New("your password didn't open the key to your clips. If you reset your password just now, try again")
+	}
+	return key, nil
+}
+
+// cloudSelf is what GET /device says about this device and its account.
+type cloudSelf struct {
+	Name   string `json:"name"`
+	Plan   string `json:"plan"`
+	Email  string `json:"email"`
+	Count  int    `json:"deviceCount"`
+	Limits struct {
+		ClipBytes int64 `json:"clipBytes"`
+		Devices   int   `json:"devices"`
+	} `json:"limits"`
+}
+
+// login signs this computer in to the Cloud as a new device:
+// `ccopy login [email]`. The email and password are asked for (the password
+// hidden), or read from stdin, a line each, when it's piped.
+func (a *app) login(args []string) error {
+	var email string
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return fmt.Errorf("unknown option %s. Usage: ccopy login [email]", arg)
+		}
+		email = arg
+	}
+	if cfg, err := loadConfig(a.config); err == nil {
+		return fmt.Errorf("this computer is already set up, on %s. To sign in again, first: ccopy logout", strings.TrimPrefix(cfg.URL, "https://"))
+	}
+	base := cloudURL()
+	c, err := newClient(base, "", nil, nil)
+	if err != nil {
+		return err
+	}
+	c.cloud = true
+	if a.stdinTTY {
+		fmt.Fprintln(a.stderr, "Cross Copy Paste Cloud. (For your own server: ccopy setup)")
+	}
+	if email == "" {
+		if email, err = a.ask("Email: ", false); err != nil {
+			return errors.New("no email address given")
+		}
+	}
+	password, err := a.ask("Password: ", true)
+	if err != nil || password == "" {
+		return errors.New("no password given")
+	}
+
+	var start struct {
+		Challenge string    `json:"challenge"`
+		KDF       kdfParams `json:"kdf"`
+	}
+	if err := c.callJSON(http.MethodPost, "/api/login/start", map[string]string{"email": email}, &start); err != nil {
+		return err
+	}
+	unlock, err := unlockKey(password, start.KDF)
+	if err != nil {
+		return err
+	}
+	signKey, wrapKey, err := signInKeys(unlock)
+	if err != nil {
+		return err
+	}
+	resp, data, err := c.do(http.MethodPost, "/api/login", map[string]any{
+		"challenge": start.Challenge,
+		"signature": b64(ed25519.Sign(signKey, []byte(loginPrefix+start.Challenge))),
+		"device":    map[string]string{"name": deviceName()},
+	})
+	if err != nil {
+		return err
+	}
+	switch resp.StatusCode {
+	case http.StatusCreated:
+	case http.StatusUnauthorized:
+		return errors.New("wrong email or password")
+	case http.StatusForbidden:
+		return planFull(data, base)
+	default:
+		return c.failure(resp, data)
+	}
+	var me struct {
+		Name       string `json:"name"`
+		Token      string `json:"token"`
+		WrappedKey string `json:"wrappedKey"`
+	}
+	if err := json.Unmarshal(data, &me); err != nil || me.Token == "" {
+		return errors.New("the server's answer wasn't a sign-in. Is ccopy up to date? ccopy update")
+	}
+	key, err := unwrapKey(wrapKey, me.WrappedKey)
+	if err != nil {
+		// Don't leave a device behind that can't read anything.
+		c.token = me.Token
+		c.call(http.MethodDelete, "/device", nil) //nolint:errcheck // best effort
+		return err
+	}
+	cfg := config{URL: base, Token: me.Token, Key: b64(key)}
+	if err := cfg.save(a.config); err != nil {
+		return fmt.Errorf("couldn't save %s: %v", a.config, err)
+	}
+
+	c.token = me.Token
+	var self cloudSelf
+	if err := c.callJSON(http.MethodGet, "/device", nil, &self); err != nil || self.Email == "" {
+		fmt.Fprintf(a.stdout, "Signed in. This computer is “%s”.\n", me.Name)
+		return nil
+	}
+	fmt.Fprintf(a.stdout, "Signed in as %s. This computer is “%s”.\n%s\n", self.Email, self.Name, describePlan(self))
+	return nil
+}
+
+// describePlan: "Free plan: 2 of 3 devices, clips up to about 2,500 words."
+func describePlan(s cloudSelf) string {
+	plan := "Free plan"
+	if s.Plan == "premium" {
+		plan = "Premium"
+	}
+	devices := fmt.Sprintf("%d devices", s.Count)
+	if s.Limits.Devices > 0 {
+		devices = fmt.Sprintf("%d of %d devices", s.Count, s.Limits.Devices)
+	}
+	return fmt.Sprintf("%s: %s, clips up to %s.", plan, devices, clipWords(s.Limits.ClipBytes))
+}
+
+// planFull explains a 403 from signing in: every place on the plan is taken.
+func planFull(data []byte, base string) error {
+	var full struct {
+		Error string `json:"error"`
+		Plan  string `json:"plan"`
+		Limit int    `json:"limit"`
+	}
+	if json.Unmarshal(data, &full) != nil || full.Limit == 0 {
+		return errors.New("the server refused this sign-in (HTTP 403)")
+	}
+	switch full.Plan {
+	case "free":
+		return fmt.Errorf("your free plan has room for %d devices, and they’re all in use.\nRemove one at %s/app, or go Premium", full.Limit, base)
+	case "premium":
+		return fmt.Errorf("your Premium plan has room for %d devices, and they’re all in use.\nRemove one at %s/app", full.Limit, base)
+	}
+	return errors.New(full.Error)
+}
+
+// deviceName is this computer's name, as the device list shows it: its host
+// name without the domain.
+func deviceName() string {
+	h, _ := os.Hostname()
+	h, _, _ = strings.Cut(h, ".")
+	if h == "" || h == "localhost" {
+		if runtime.GOOS == "darwin" {
+			return "Mac"
+		}
+		return "Linux computer"
+	}
+	return h
+}
+
+// logout removes this computer from its devices (on the Cloud, that frees its
+// place on the plan) and forgets its settings.
+func (a *app) logout() error {
+	cfg, err := loadConfig(a.config)
+	if err != nil {
+		return errors.New("this computer isn't signed in")
+	}
+	c, err := cfg.client()
+	if err != nil {
+		return err
+	}
+	_, err = c.call(http.MethodDelete, "/device", nil)
+	var unknown errUnknownRequest
+	switch {
+	case err == nil, errors.Is(err, errRemoved), errors.Is(err, errSignedOut):
+		err = nil
+	case errors.As(err, &unknown):
+		// A server from before signing out: forget the settings anyway.
+		fmt.Fprintf(a.stdout, "Forgot this computer’s settings. %s doesn't let devices remove themselves yet: remove it in the web UI too.\n", c.host)
+		return a.forget(cfg)
+	default:
+		return fmt.Errorf("%v. Nothing changed: try again when you're online", err)
+	}
+	if err := a.forget(cfg); err != nil {
+		return err
+	}
+	fmt.Fprintln(a.stdout, "Signed out, and removed this computer from your devices.")
+	return nil
+}
+
+// forget deletes the settings, and the server's own certificate if ccopy kept one.
+func (a *app) forget(cfg config) error {
+	if cfg.CA != "" && filepath.Dir(cfg.CA) == filepath.Dir(a.config) {
+		os.Remove(cfg.CA)
+	}
+	if err := os.Remove(a.config); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// signup opens the Cloud's sign-up page: accounts are made there (or in the
+// apps), then `ccopy login` signs this computer in.
+func (a *app) signup() error {
+	u := cloudURL() + "/signup"
+	if openBrowser(u) == nil {
+		fmt.Fprintf(a.stdout, "Opening %s in your browser…\nThen sign in here: ccopy login\n", u)
+		return nil
+	}
+	fmt.Fprintf(a.stdout, "Create your account at %s\nThen sign in here: ccopy login\n", u)
+	return nil
+}
+
+// openBrowser opens a link in the desktop's browser, if there's a desktop.
+func openBrowser(u string) error {
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "darwin":
+		cmd = exec.Command("open", u)
+	case os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "":
+		cmd = exec.Command("xdg-open", u)
+	default:
+		return errors.New("no desktop")
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() //nolint:errcheck // the browser carries on without us
+	return nil
+}
+
+// ask reads a line: typed (hidden for a password), or piped in.
+func (a *app) ask(prompt string, hidden bool) (string, error) {
+	if !a.stdinTTY {
+		// One reader for every line: each would otherwise buffer the rest.
+		if a.lines == nil {
+			a.lines = bufio.NewReader(a.stdin)
+		}
+		line, err := a.lines.ReadString('\n')
+		if err != nil && line == "" {
+			return "", err
+		}
+		return strings.TrimSpace(line), nil
+	}
+	fmt.Fprint(a.stderr, prompt)
+	var line string
+	var err error
+	if hidden {
+		line, err = readHidden(a.stdin)
+	} else {
+		line, err = readLine(a.stdin)
+	}
+	return strings.TrimSpace(line), err
+}
+
+// clipWords is how much text a clip size holds, in words people understand:
+// "about 2,500 words" (round figures, rounded down, as the website says it).
+func clipWords(bytes int64) string {
+	return "about " + thousands(roundDown(float64(bytes)/6)) + " words"
+}
+
+// roundDown is the largest round figure (1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5 or 8
+// times a power of ten) that isn't more than n.
+func roundDown(n float64) int64 {
+	if n < 1 {
+		return 0
+	}
+	mag := int64(1)
+	for float64(mag*10) <= n {
+		mag *= 10
+	}
+	best := int64(0)
+	for _, f := range []float64{1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8} {
+		if v := int64(f * float64(mag)); float64(v) <= n && v > best {
+			best = v
+		}
+	}
+	return best
+}
+
+func thousands(n int64) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}

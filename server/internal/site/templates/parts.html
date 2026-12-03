@@ -1,0 +1,92 @@
+{{define "nav"}}
+<header class="nav">
+  <div class="wrap nav-row">
+    <a class="brand" href="/">{{logo}}<span>Cross Copy Paste</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/#pricing">Pricing</a>
+      <a href="/download"{{if eq .Path "/download"}} aria-current="page"{{end}}>Download</a>
+      <a href="/guides/self-host">Self-host</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="nav-signin" href="/login">Sign in</a>
+      <a class="btn btn-primary btn-small" href="/signup">Get started</a>
+    </div>
+    <details class="menu">
+      <summary aria-label="Menu">{{icon "menu"}}</summary>
+      <div class="menu-panel">
+        <a href="/#features">Features</a>
+        <a href="/#pricing">Pricing</a>
+        <a href="/download">Download</a>
+        <a href="/guides/self-host">Self-host</a>
+        <a href="/login">Sign in</a>
+        <a class="menu-start" href="/signup">Get started</a>
+      </div>
+    </details>
+  </div>
+</header>
+{{end}}
+
+{{define "footer"}}
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-row">
+      <div class="footer-about">
+        <a class="brand brand-small" href="/">{{logo}}<span>Cross Copy Paste</span></a>
+        <p>Your clipboard, between your devices. End-to-end encrypted, and open source.</p>
+      </div>
+      <div class="footer-cols">
+        <div><b>Product</b><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/download">Download</a><a href="/guides">Guides</a><a href="/login">Web app</a></div>
+        <div><b>Open source</b><a href="/guides/self-host">Self-host</a><a href="/guides/encryption">How the encryption works</a><a href="{{.SourceURL}}">Source code (GitHub)</a></div>
+        <div><b>About</b><a href="/privacy">Privacy policy</a><a href="/terms">Terms</a><a href="/credits">Credits</a><a href="{{if .Contact}}mailto:{{.Contact}}{{else}}{{.SourceURL}}/issues{{end}}">Contact</a></div>
+      </div>
+    </div>
+    <div class="footer-bottom"><span>© {{.Year}} Cross Copy Paste</span><span>Hosted in Frankfurt, Germany (EU)</span></div>
+  </div>
+</footer>
+{{end}}
+
+{{define "devices"}}{{if eq . 0}}Any number of devices{{else if eq . 1}}1 device{{else}}{{.}} devices{{end}}{{end}}
+
+{{define "plans"}}
+<div class="plans">
+  <div class="plan">
+    <div class="plan-head"><b>Free</b></div>
+    <div class="plan-price"><span>$0</span></div>
+    <p class="plan-note">For trying it out and everyday snippets.</p>
+    <ul>
+      <li>{{icon "check"}}<span>Clips up to {{words .Free.ClipBytes}}</span></li>
+      <li>{{icon "check"}}<span>{{template "devices" .Free.Devices}}</span></li>
+      <li>{{icon "check"}}<span>Every app, and the web app</span></li>
+      <li>{{icon "check"}}<span>End-to-end encryption</span></li>
+    </ul>
+    <a class="btn btn-secondary" href="/signup">Get started</a>
+  </div>
+  <div class="plan plan-premium">
+    <div class="plan-head"><b>Premium</b><span class="plan-tag">Coming soon</span></div>
+    <div class="plan-price"><span>{{.Price}}</span><em>once</em></div>
+    <p class="plan-note">Pay once and it’s yours for good, on every device.</p>
+    <div class="promises"><span>{{icon "check"}}One-time payment</span><span>{{icon "check"}}No subscription</span></div>
+    <ul>
+      <li>{{icon "check"}}<span>Clips up to {{words .Premium.ClipBytes}}</span></li>
+      <li>{{icon "check"}}<span>{{template "devices" .Premium.Devices}}</span></li>
+      <li>{{icon "check"}}<span>One purchase covers all your devices: iPhone, iPad, Android, Mac, Windows, Linux and the web</span></li>
+    </ul>
+    <a class="btn btn-primary" href="/login?upgrade=1">Go Premium</a>
+  </div>
+  <div class="plan">
+    <div class="plan-head"><b>Self-hosted</b></div>
+    <div class="plan-price"><span>Free</span><em>on your hardware</em></div>
+    <p class="plan-note">Host the open-source version yourself.</p>
+    <ul>
+      <li>{{icon "check"}}<span>Docker, Unraid, Synology…</span></li>
+      <li>{{icon "check"}}<span>As much as Premium, or set your own limits</span></li>
+      <li>{{icon "check"}}<span>No account: one secret of your own</span></li>
+      <li>{{icon "check"}}<span>Works with every app</span></li>
+    </ul>
+    <a class="btn btn-secondary" href="/guides/self-host">Setup guide</a>
+  </div>
+</div>
+{{end}}
+
+{{define "operator"}}{{if .Operator}}{{.Operator}}{{else}}<mark>[who runs the service]</mark>{{end}}{{end}}

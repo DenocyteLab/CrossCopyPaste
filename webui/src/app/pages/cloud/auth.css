@@ -1,0 +1,177 @@
+/* The Cloud's sign-in, sign-up and reset pages (designs: the design canvas's "Web app (Cloud)" page). */
+main {
+  max-width: 420px;
+  gap: 22px;
+}
+
+.title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+h1 {
+  font-size: 28px;
+}
+
+.title p {
+  margin-top: 6px;
+  font-size: 15px;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.label-row a {
+  font-size: 14px;
+}
+
+.input {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  background: var(--field);
+}
+
+.input:focus-within {
+  border-color: var(--accent);
+}
+
+.input.invalid {
+  border-color: var(--bad);
+}
+
+.input input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 15px;
+}
+
+.input input:focus {
+  outline: none;
+}
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.or::before,
+.or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--divider);
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.steps .dots {
+  display: flex;
+  gap: 5px;
+}
+
+.steps .dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--border);
+}
+
+.steps .dots span.done {
+  background: var(--accent);
+}
+
+.steps .dots span.now {
+  width: 22px;
+  background: var(--accent);
+}
+
+.callout {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--chip);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.callout > ccopy-icon {
+  margin-top: 1px;
+  color: var(--accent-text);
+}
+
+/* A warning, not an error. */
+.callout.warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.callout.warn > ccopy-icon {
+  color: var(--warn-text);
+}
+
+.sent-to {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sent-to .icon-chip {
+  flex: none;
+}
+
+.center {
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.footnote {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.footnote ccopy-icon {
+  margin-top: 2px;
+}
+
+.small {
+  font-size: 13px;
+}

@@ -1,0 +1,16 @@
+# Each Dockerfile has its own <Dockerfile>.dockerignore; this is a fallback.
+.git
+**/node_modules
+**/target
+dist
+data
+private
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.key
+*.p8
+*.p12
+keystore.properties

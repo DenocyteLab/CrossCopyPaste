@@ -1,0 +1,166 @@
+<header>
+  <div class="bar">
+    <a routerLink="/" class="brand-link"><ccopy-logo /> <span>Cross Copy Paste</span></a>
+    <ccopy-theme-toggle />
+    <a [routerLink]="setUp() ? '/' : '/setup'" class="btn back">
+      <ccopy-icon name="arrow-left" />
+      {{ setUp() ? 'Back' : 'Back to setup' }}
+    </a>
+  </div>
+</header>
+
+<div class="layout">
+  <nav aria-label="On this page">
+    <span class="nav-title">On this page</span>
+    <a routerLink="/guide" fragment="install">1. Install the server</a>
+    <a routerLink="/guide" fragment="setup-code">2. Find your setup code</a>
+    <a routerLink="/guide" fragment="online">3. Put it online</a>
+    <a routerLink="/guide" fragment="devices">4. Add your devices</a>
+    <a routerLink="/guide" fragment="help">Troubleshooting</a>
+  </nav>
+
+  <main>
+    <div class="intro">
+      <h1>Setup guide</h1>
+      <p class="muted">
+        Install the server, claim it with the setup code from its log, then add your devices. The steps below change
+        with your system.
+      </p>
+    </div>
+
+    <div class="stack">
+      <span id="system-label" class="field-label">Your system</span>
+      <div class="systems" role="group" aria-labelledby="system-label">
+        @for (p of platforms; track p.id) {
+          <button
+            type="button"
+            class="btn"
+            [class.btn-primary]="p.id === selected()"
+            [attr.aria-pressed]="p.id === selected()"
+            (click)="selected.set(p.id)"
+          >
+            {{ p.label }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <section id="install" class="card" aria-labelledby="install-title">
+      <h2 id="install-title"><span class="num" aria-hidden="true">1</span>Install the server on {{ platform().label }}</h2>
+      <ol>
+        @for (s of platform().install; track $index) {
+          <li>
+            {{ s.text }}
+            @if (s.code) {
+              <ccopy-code-box class="code" [text]="s.code" what="command" [multiline]="true" />
+            }
+          </li>
+        }
+      </ol>
+      <p class="muted small">
+        There's nothing to fill in. The server makes its own certificate and keeps your device list in its data folder,
+        so it survives restarts and updates.
+      </p>
+    </section>
+
+    <section id="setup-code" class="card" aria-labelledby="code-title">
+      <h2 id="code-title"><span class="num" aria-hidden="true">2</span>Find your setup code</h2>
+      <ol>
+        @for (s of platform().logs; track $index) {
+          <li>
+            {{ s.text }}
+            @if (s.code) {
+              <ccopy-code-box class="code" [text]="s.code" what="command" [multiline]="true" />
+            }
+          </li>
+        }
+      </ol>
+      <div class="stack">
+        <span class="muted small">Look for this line, then enter the code on the setup screen:</span>
+        <pre class="sample"><code>Setup code: 4829-1376 (open https://…:8443, or the server's public address, to finish setup)</code></pre>
+        <span class="muted small">It's shown at every start until setup is done. After 5 wrong tries a new one is printed.</span>
+      </div>
+    </section>
+
+    <section id="online" class="card" aria-labelledby="online-title">
+      <div class="stack">
+        <h2 id="online-title">
+          <span class="num" aria-hidden="true">3</span>Put it online <span class="optional">Optional</span>
+        </h2>
+        <p class="muted">To use it away from home, publish it through a Cloudflare Tunnel you already run.</p>
+      </div>
+      <ol>
+        <li>In the Cloudflare dashboard, open <strong>Zero Trust › Networks › Tunnels</strong> and choose your tunnel.</li>
+        <li>
+          Add a public hostname: subdomain <code>ccopy</code>, your domain, service type <strong>HTTPS</strong>, URL
+          <code>your-server-ip:8443</code>.
+        </li>
+        <li>
+          Under <strong>Additional application settings › TLS</strong>, turn on <strong>No TLS Verify</strong>. The server
+          uses its own certificate, which Cloudflare can't check.
+        </li>
+        <li>Save, then open <code>https://clips.your-domain.com</code> to finish setup there.</li>
+      </ol>
+      <p class="note">
+        <ccopy-icon name="lock" class="note-icon" />
+        <span>
+          Clips are encrypted on your devices before they leave, so Cloudflare only relays scrambled data. Prefer a VPN?
+          Tailscale or WireGuard work too: use the server's VPN address instead.
+        </span>
+      </p>
+    </section>
+
+    <section id="devices" class="card" aria-labelledby="devices-title">
+      <div class="stack">
+        <h2 id="devices-title"><span class="num" aria-hidden="true">4</span>Add your devices</h2>
+        <p class="muted">In the dashboard, choose <strong>Add device</strong> and give it a name. Then:</p>
+      </div>
+      <div class="device-grid">
+        @for (d of devices; track d.name) {
+          <div class="device">
+            <span class="icon-chip"><ccopy-icon [name]="d.icon" [size]="20" /></span>
+            <div>
+              <strong>{{ d.name }}</strong>
+              <p class="muted small">{{ d.text }}</p>
+            </div>
+          </div>
+        }
+      </div>
+      <p class="muted small">
+        Each code works once and expires after 10 minutes. App downloads:
+        <a href="https://crosscopypaste.com/download" rel="noopener">latest release</a>.
+      </p>
+    </section>
+
+    <section id="help" class="help" aria-labelledby="help-title">
+      <h2 id="help-title">Troubleshooting</h2>
+      <details>
+        <summary>There's no setup code in the log</summary>
+        <p class="muted">
+          Restart the container and look again: the code is printed at every start until setup is finished. If setup was
+          already finished, use the sign-in page instead.
+        </p>
+      </details>
+      <details>
+        <summary>I lost my secret</summary>
+        <p class="muted">
+          Nobody can recover it. To start over, stop the container, delete the <code>ccopy.db</code> files from its data folder
+          and start it again. You'll get a new setup code, and every device has to be added again.
+        </p>
+      </details>
+      <details>
+        <summary>The page doesn't load through Cloudflare</summary>
+        <p class="muted">
+          Check that the tunnel shows Healthy and that No TLS Verify is on. A 502 error usually means the server's address
+          or port in the public hostname is wrong.
+        </p>
+      </details>
+    </section>
+  </main>
+</div>
+
+<footer>
+  Self-hosted ·
+  <a href="https://github.com/DenocyteLab/CrossCopyPaste" rel="noopener">Source on GitHub</a> ·
+  <a href="https://crosscopypaste.com/credits" rel="noopener">Credits</a>
+</footer>

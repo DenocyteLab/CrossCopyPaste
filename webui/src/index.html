@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>Cross Copy Paste</title>
+    <base href="/" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0F0D0A" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <!-- Applies the saved light/dark choice before the app starts, so the page doesn't flash. -->
+    <script src="theme.js"></script>
+  </head>
+  <body>
+    <!-- The server swaps CCOPY_CSP_NONCE for a fresh nonce on every page load (server/internal/relay/webui.go). -->
+    <ccopy-root ngCspNonce="CCOPY_CSP_NONCE"></ccopy-root>
+  </body>
+</html>

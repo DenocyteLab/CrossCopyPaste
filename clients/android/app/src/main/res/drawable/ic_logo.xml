@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon (assets/icon-512.png) on its 512-unit grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path android:fillColor="@color/icon_orange" android:pathData="M54.3 102.1L234.7 73.5A64.4 64.4 0 0 1 308.3 127L351.9 401.8A64.4 64.4 0 0 1 298.4 475.4L117.9 504A64.4 64.4 0 0 1 44.3 450.5L0.8 175.7A64.4 64.4 0 0 1 54.3 102.1Z" />
+    <path android:pathData="M85.3 271.7L202.2 253.1" android:strokeColor="@color/icon_ink" android:strokeLineCap="round" android:strokeWidth="35.3" />
+    <path android:pathData="M99.9 363.9L216.8 345.4" android:strokeColor="@color/icon_ink" android:strokeLineCap="round" android:strokeWidth="35.3" />
+    <path android:fillColor="@color/icon_yellow" android:pathData="M261.1 7.5L415.9 23.8L512 142.5L486.2 388.2A64.4 64.4 0 0 1 415.4 445.4L217.2 424.6A64.4 64.4 0 0 1 160 353.9L190.3 64.8A64.4 64.4 0 0 1 261.1 7.5Z" />
+    <path android:fillColor="@color/icon_orange" android:pathData="M415.9 23.8L512 142.5L449.7 135.9A45.3 45.3 0 0 1 409.4 86.1Z" />
+    <path android:pathData="M248.1 210.8L427.7 229.6" android:strokeColor="@color/icon_ink" android:strokeLineCap="round" android:strokeWidth="35.3" />
+    <path android:pathData="M238.3 303.7L353.9 315.8" android:strokeColor="@color/icon_ink" android:strokeLineCap="round" android:strokeWidth="35.3" />
+</vector>

@@ -1,0 +1,9 @@
+# Made by `xcodegen` from project.yml.
+*.xcodeproj/
+# Your team ID and bundle ID prefix.
+Config/Signing.xcconfig
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+Package.resolved

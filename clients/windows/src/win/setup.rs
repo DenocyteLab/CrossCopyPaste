@@ -1,0 +1,202 @@
+//! Locating, creating, loading and saving config.ini (and state.ini, the last clip).
+
+use super::{dpapi, util};
+use crate::client::Client;
+use crate::cloud::KeptPasskey;
+use crate::config::{self, Secret, Settings};
+use crate::proto;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub struct Loaded {
+    pub settings: Settings,
+    /// None until this PC is set up.
+    pub client: Option<Client>,
+    pub warnings: Vec<String>,
+}
+
+/// `config.ini` next to the exe (portable mode) if present, else %APPDATA%\CrossCopyPaste.
+pub fn config_dir() -> PathBuf {
+    let exe = util::exe_path();
+    if let Some(dir) = exe.parent()
+        && dir.join(config::FILE_NAME).is_file()
+    {
+        return dir.to_path_buf();
+    }
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    appdata.join(util::APP_NAME)
+}
+
+/// Writes the commented template if there is no config yet. Returns true if it did.
+pub fn ensure_template(dir: &Path) -> std::io::Result<bool> {
+    let path = dir.join(config::FILE_NAME);
+    if path.exists() {
+        return Ok(false);
+    }
+    fs::create_dir_all(dir)?;
+    fs::write(&path, config::TEMPLATE.replace('\n', "\r\n"))?;
+    Ok(true)
+}
+
+/// Reads config.ini, encrypting a plain-text token or key in place, and
+/// builds a client if this PC is set up.
+pub fn load(dir: &Path) -> Result<Loaded, String> {
+    let path = dir.join(config::FILE_NAME);
+    let mut text = fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let settings = config::parse(&text, dir).map_err(|errs| errs.join("\n"))?;
+    let mut warnings = Vec::new();
+    let Some(server) = &settings.server else {
+        return Ok(Loaded { settings, client: None, warnings });
+    };
+    let token = reveal(&path, &mut text, "token", &server.token, &mut warnings)?;
+    let key = reveal(&path, &mut text, "key", &server.key, &mut warnings)?;
+    let key = proto::unb64url(&key).filter(|k| k.len() == proto::KEY_BYTES).ok_or("The key in config.ini is damaged: set this PC up again.")?;
+    let ca = match &server.ca_file {
+        Some(p) => Some(fs::read(p).map_err(|_| format!("Can't find the server's certificate at {}. Set this PC up again.", p.display()))?),
+        None => None,
+    };
+    let client = Client::new(&server.url, &token, &key, ca.as_deref()).map_err(|e| e.message)?;
+    Ok(Loaded { settings, client: Some(client), warnings })
+}
+
+/// A secret's value; a plain one is encrypted in config.ini on the way.
+fn reveal(path: &Path, text: &mut String, name: &str, secret: &Secret, warnings: &mut Vec<String>) -> Result<String, String> {
+    match secret {
+        Secret::Plain(value) => {
+            match protect(value).map(|b64| config::replace_with_protected(text, name, &b64)) {
+                Ok(updated) => match write_file(path, updated.as_bytes()) {
+                    Ok(()) => *text = updated,
+                    Err(e) => warnings.push(format!("Couldn't save the encrypted {name} ({e}). It stays in plain text in config.ini.")),
+                },
+                Err(e) => warnings.push(format!("{e} The {name} stays in plain text in config.ini.")),
+            }
+            Ok(value.clone())
+        }
+        Secret::Protected(blob) => {
+            String::from_utf8(dpapi::unprotect(blob)?).map_err(|_| format!("The {name} in config.ini is damaged: set this PC up again."))
+        }
+    }
+}
+
+/// DPAPI-encrypts a secret for config.ini, checking it decrypts again.
+fn protect(value: &str) -> Result<String, String> {
+    let blob = dpapi::protect(value.as_bytes())?;
+    if dpapi::unprotect(&blob)? != value.as_bytes() {
+        return Err("Encryption didn't round-trip.".into());
+    }
+    Ok(crate::b64::encode(&blob))
+}
+
+/// Saves a completed setup: the server, this PC's own token and the content
+/// key (both DPAPI-encrypted), and the server's own CA if it needs one.
+/// Leaves every other setting as it was.
+pub fn save_setup(dir: &Path, url: &str, token: &str, key: &[u8], ca_pem: Option<&[u8]>) -> Result<(), String> {
+    let path = dir.join(config::FILE_NAME);
+    let text = fs::read_to_string(&path).unwrap_or_else(|_| config::TEMPLATE.replace('\n', "\r\n"));
+    let mut text = config::remove_values(&text, &["token", "key", "device_name"]);
+    if let Some(pem) = ca_pem {
+        write_file(&dir.join("ca.crt"), pem).map_err(|e| format!("Couldn't save the server's certificate: {e}"))?;
+    }
+    for (k, v) in [
+        ("server_url", url.to_string()),
+        ("token_protected", protect(token)?),
+        ("key_protected", protect(&proto::b64url(key))?),
+        ("ca_file", if ca_pem.is_some() { "ca.crt".into() } else { String::new() }),
+    ] {
+        text = config::set_value(&text, k, &v);
+    }
+    write_file(&path, text.as_bytes()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
+/// Forgets this PC's setup (signed out, or the account deleted): the server,
+/// its token and key, and the server's own certificate. Every other setting
+/// stays.
+pub fn forget_setup(dir: &Path) -> Result<(), String> {
+    let path = dir.join(config::FILE_NAME);
+    let text = fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let mut text = config::remove_values(&text, &["token", "key", "device_name"]);
+    for k in ["server_url", "token_protected", "key_protected", "ca_file"] {
+        text = config::set_value(&text, k, "");
+    }
+    let _ = fs::remove_file(dir.join("ca.crt"));
+    write_file(&path, text.as_bytes()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
+/// What this PC keeps for passkeys that can't unlock by themselves
+/// (`KeptPasskey`), DPAPI-encrypted. It stays after signing out, when the
+/// passkey alone signs in again.
+const PASSKEYS_FILE: &str = "passkeys.json";
+
+fn passkeys(dir: &Path) -> serde_json::Map<String, serde_json::Value> {
+    fs::read(dir.join(PASSKEYS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn kept_passkey(dir: &Path, credential_id: &str) -> Option<KeptPasskey> {
+    let all = passkeys(dir);
+    let k = all.get(credential_id)?;
+    let key = dpapi::unprotect(&crate::b64::decode(k["key"].as_str()?)?).ok()?;
+    (key.len() == proto::KEY_BYTES).then(|| KeptPasskey { pc: k["pc"].as_str().unwrap_or_default().to_string(), key })
+}
+
+pub fn keep_passkey(dir: &Path, credential_id: &str, kept: &KeptPasskey) -> Result<(), String> {
+    let mut all = passkeys(dir);
+    let key = crate::b64::encode(&dpapi::protect(&kept.key)?);
+    all.insert(credential_id.to_string(), serde_json::json!({ "pc": kept.pc, "key": key }));
+    let bytes = serde_json::to_vec_pretty(&all).expect("JSON");
+    write_file(&dir.join(PASSKEYS_FILE), &bytes).map_err(|e| format!("Couldn't save {PASSKEYS_FILE}: {e}"))
+}
+
+/// Changes one setting in config.ini, leaving the rest of the file as it is.
+pub fn set_setting(dir: &Path, key: &str, value: &str) -> Result<(), String> {
+    let path = dir.join(config::FILE_NAME);
+    let text = fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    write_file(&path, config::set_value(&text, key, value).as_bytes()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
+/// Writes a file in one step (write a temporary file, then rename it over).
+pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!("{name}.tmp"));
+    fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+/// The last clip this PC sent or received, for the window. Never the text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastClip {
+    pub sent: bool,
+    /// The sender (received clips).
+    pub from: String,
+    /// The sender's app, like "android/0.2.0" (received clips).
+    pub app: String,
+    pub chars: usize,
+    pub at: SystemTime,
+}
+
+const STATE_FILE: &str = "state.ini";
+
+pub fn load_last(dir: &Path) -> Option<LastClip> {
+    let v = config::values(&fs::read_to_string(dir.join(STATE_FILE)).ok()?);
+    Some(LastClip {
+        sent: v.get("last_sent")? == "true",
+        from: v.get("last_from").cloned().unwrap_or_default(),
+        app: v.get("last_app").cloned().unwrap_or_default(),
+        chars: v.get("last_chars")?.parse().ok()?,
+        at: proto::time(v.get("last_at")?.parse().ok()?),
+    })
+}
+
+pub fn save_last(dir: &Path, last: &LastClip) {
+    let at = last.at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let clean = |s: &str| s.replace(['\r', '\n'], " ");
+    let text = format!(
+        "; Cross Copy Paste: the last clip, for the window (never its text).\r\nlast_sent = {}\r\nlast_from = {}\r\nlast_app = {}\r\nlast_chars = {}\r\nlast_at = {at}\r\n",
+        last.sent,
+        clean(&last.from),
+        clean(&last.app),
+        last.chars
+    );
+    let _ = write_file(&dir.join(STATE_FILE), text.as_bytes());
+}

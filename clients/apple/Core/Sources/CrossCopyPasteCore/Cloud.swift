@@ -1,0 +1,446 @@
+import CArgon2
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+/// Cross Copy Paste Cloud's keys (docs/protocol.md, "Keys at a glance"). The
+/// password makes the unlock key here, with Argon2id; from it come the
+/// sign-in key (Ed25519, whose public half the server keeps) and the wrap
+/// key, which opens the content key the server keeps wrapped. The password
+/// never leaves the device.
+public enum CloudKeys {
+    static let hkdfSalt = Data("CrossCopyPaste".utf8)
+    static let wrapAAD = Data("ccopy v2 wrap".utf8)
+    public static let loginPrefix = "ccopy v2 login:"
+
+    /// An account's password hashing: Argon2id with its salt and costs.
+    public struct KDF: Codable, Equatable, Sendable {
+        public var type = "argon2id"
+        public var salt: String
+        public var m: UInt32
+        public var t: UInt32
+        public var p: UInt32
+
+        public init(salt: Data, m: UInt32, t: UInt32, p: UInt32) {
+            self.salt = Base64URL.encode(salt)
+            self.m = m
+            self.t = t
+            self.p = p
+        }
+
+        /// A new account's: 16 random bytes of salt, 64 MiB, 3 passes, 4 lanes.
+        public static func new() -> KDF {
+            KDF(salt: SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }, m: 65536, t: 3, p: 4)
+        }
+
+        /// The server's, refused outside the protocol's bounds so a server
+        /// can't weaken the key or stall the device.
+        public func checked() throws -> (salt: Data, m: UInt32, t: UInt32, p: UInt32) {
+            guard type == "argon2id" else { throw AppError.message("This server signs in a way this app doesn't know. Update Cross Copy Paste.") }
+            guard let bytes = Base64URL.decode(salt), (16 ... 64).contains(bytes.count),
+                  (65536 ... 262_144).contains(m), (3 ... 4).contains(t), (4 ... 16).contains(p)
+            else {
+                throw AppError.message("The server asked for weaker (or far slower) password hashing than Cross Copy Paste uses, so the app stopped.")
+            }
+            return (bytes, m, t, p)
+        }
+    }
+
+    /// Argon2id of the password in Unicode NFC, so any keyboard gives the same key.
+    public static func unlockKey(password: String, kdf: KDF) throws -> Data {
+        let k = try kdf.checked()
+        let nfc = Data(password.precomposedStringWithCanonicalMapping.utf8)
+        guard let key = Argon2.id(password: nfc, salt: k.salt, t: k.t, m: k.m, p: k.p) else {
+            throw AppError.message("There isn't enough memory to check the password. Close some apps and try again.")
+        }
+        return key
+    }
+
+    /// The keys that come from the unlock key.
+    public struct Keys: Sendable {
+        let signing: Curve25519.Signing.PrivateKey
+        public let wrapKey: Data
+
+        public init(unlock: Data) throws {
+            signing = try Curve25519.Signing.PrivateKey(rawRepresentation: CloudKeys.hkdf(unlock, info: "ccopy v2 login"))
+            wrapKey = CloudKeys.hkdf(unlock, info: "ccopy v2 wrap")
+        }
+
+        public var publicKey: Data { signing.publicKey.rawRepresentation }
+
+        /// Signs a challenge from /api/login/start.
+        public func sign(challenge: String) throws -> Data {
+            try signing.signature(for: Data((CloudKeys.loginPrefix + challenge).utf8))
+        }
+
+        var seed: Data { signing.rawRepresentation }
+    }
+
+    static func hkdf(_ unlock: Data, info: String) -> Data {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: unlock), salt: hkdfSalt, info: Data(info.utf8), outputByteCount: 32)
+            .withUnsafeBytes { Data($0) }
+    }
+
+    public static func newContentKey() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+
+    /// IV (12 random bytes) ‖ AES-256-GCM(wrap key, content key), "ccopy v2 wrap" as additional data.
+    public static func wrap(_ contentKey: Data, with wrapKey: Data, nonce: AES.GCM.Nonce = AES.GCM.Nonce()) throws -> Data {
+        let box = try AES.GCM.seal(contentKey, using: SymmetricKey(data: wrapKey), nonce: nonce, authenticating: wrapAAD)
+        return nonce.withUnsafeBytes { Data($0) } + box.ciphertext + box.tag
+    }
+
+    public static func unwrap(_ wrapped: Data, with wrapKey: Data) throws -> Data {
+        guard wrapped.count == 12 + E2E.keyBytes + 16 else {
+            throw AppError.message("The server's wrapped key isn't one. Is Cross Copy Paste up to date?")
+        }
+        let w = Data(wrapped)
+        do {
+            let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: w.prefix(12)), ciphertext: w.dropFirst(12).dropLast(16), tag: w.suffix(16))
+            return try AES.GCM.open(box, using: SymmetricKey(data: wrapKey), authenticating: wrapAAD)
+        } catch {
+            throw AppError.message("Your password didn't open the key to your clips. If you just reset it, try again.")
+        }
+    }
+}
+
+/// Argon2id (RFC 9106), from the CArgon2 target.
+public enum Argon2 {
+    public static func id(password: Data, salt: Data, t: UInt32, m: UInt32, p: UInt32,
+                          secret: Data = Data(), associated: Data = Data(), length: Int = 32) -> Data? {
+        var out = Data(count: length)
+        let status = out.withUnsafeMutableBytes { o in
+            password.withUnsafeBytes { pw in
+                salt.withUnsafeBytes { s in
+                    secret.withUnsafeBytes { k in
+                        associated.withUnsafeBytes { x in
+                            ccopy_argon2id(pw.bindMemory(to: UInt8.self).baseAddress, pw.count,
+                                         s.bindMemory(to: UInt8.self).baseAddress, s.count,
+                                         k.bindMemory(to: UInt8.self).baseAddress, k.count,
+                                         x.bindMemory(to: UInt8.self).baseAddress, x.count,
+                                         t, m, p, o.bindMemory(to: UInt8.self).baseAddress, length)
+                        }
+                    }
+                }
+            }
+        }
+        return status == 0 ? out : nil
+    }
+}
+
+/// A new password's rules, as on the web: at least 10 characters, an
+/// uppercase letter, a lowercase letter and a number.
+public struct PasswordRules: Equatable, Sendable {
+    public let length: Bool
+    public let upper: Bool
+    public let lower: Bool
+    public let digit: Bool
+
+    public init(_ password: String) {
+        length = password.unicodeScalars.count >= 10
+        upper = password.unicodeScalars.contains { $0.properties.isUppercase }
+        lower = password.unicodeScalars.contains { $0.properties.isLowercase }
+        digit = password.unicodeScalars.contains { $0.properties.numericType == .decimal }
+    }
+
+    public var met: Int { [length, upper, lower, digit].filter { $0 }.count }
+    public var ok: Bool { met == 4 }
+
+    /// One rule, and whether it's met.
+    public struct Rule: Hashable, Sendable {
+        public let label: String
+        public let met: Bool
+    }
+
+    /// The rules, in order.
+    public var list: [Rule] {
+        [Rule(label: "At least 10 characters", met: length), Rule(label: "An uppercase letter", met: upper),
+         Rule(label: "A lowercase letter", met: lower), Rule(label: "A number", met: digit)]
+    }
+}
+
+/// How much text a plan's clip size holds, in words people understand rather
+/// than bytes: "about 2,500 words". Round figures, rounded down, as the
+/// website says it (server/internal/site/words.go).
+public enum Words {
+    public static func clip(_ bytes: Int64) -> String {
+        "about \(thousands(roundDown(Double(bytes) / 6))) words"
+    }
+
+    /// And in pages: "a whole novel", "around 5 pages".
+    public static func pages(_ bytes: Int64) -> String {
+        let pages = roundDown(Double(roundDown(Double(bytes) / 6)) / 500)
+        switch pages {
+        case 600...: return "several novels"
+        case 250...: return "a whole novel"
+        case 1: return "around 1 page"
+        case 2...: return "around \(thousands(pages)) pages"
+        default: return "a few paragraphs"
+        }
+    }
+
+    static func roundDown(_ n: Double) -> Int64 {
+        if n < 1 { return 0 }
+        let n = min(n, 1e15) // no clip is that long, and it can't overflow
+        var mag: Int64 = 1
+        while Double(mag * 10) <= n { mag *= 10 }
+        var best: Int64 = 0
+        for f in [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8] {
+            let v = Int64(f * Double(mag))
+            if Double(v) <= n, v > best { best = v }
+        }
+        return best
+    }
+
+    static func thousands(_ n: Int64) -> String {
+        var s = String(n)
+        var i = s.count - 3
+        while i > 0 {
+            s.insert(",", at: s.index(s.startIndex, offsetBy: i))
+            i -= 3
+        }
+        return s
+    }
+}
+
+/// What a plan gives.
+public struct Limits: Codable, Equatable, Sendable {
+    public let clipBytes: Int64
+    public let devices: Int
+
+    public init(clipBytes: Int64, devices: Int) {
+        self.clipBytes = clipBytes
+        self.devices = devices
+    }
+
+    // A self-hosted server with no device limit leaves "devices" out.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clipBytes = try c.decodeIfPresent(Int64.self, forKey: .clipBytes) ?? 0
+        devices = try c.decodeIfPresent(Int.self, forKey: .devices) ?? 0
+    }
+}
+
+/// A Cloud account, as a device sees it: for the Account section.
+public struct AccountInfo: Codable, Equatable, Sendable {
+    public let email: String
+    public let plan: String
+    public let limits: Limits
+    public let deviceCount: Int
+    public let premium: Limits?
+
+    public init(email: String, plan: String, limits: Limits, deviceCount: Int, premium: Limits?) {
+        self.email = email
+        self.plan = plan
+        self.limits = limits
+        self.deviceCount = deviceCount
+        self.premium = premium
+    }
+
+    public var isPremium: Bool { plan == "premium" }
+
+    /// "Free plan · 2 of 3 devices", "Premium · 5 of 24 devices".
+    public var planLine: String {
+        let name = isPremium ? "Premium" : "Free plan"
+        return limits.devices > 0 ? "\(name) · \(deviceCount) of \(limits.devices) devices" : name
+    }
+}
+
+/// A device on the account, for "Room for 3 devices".
+public struct AccountDevice: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let app: String?
+    public let lastSeen: Date?
+}
+
+/// This device, signed in to the Cloud: its own token and the content key.
+public struct CloudSession: Sendable {
+    public let name: String
+    public let token: String
+    public let contentKey: Data
+}
+
+/// Why signing in or creating an account didn't work, when there's more to
+/// do than read the message.
+public enum CloudError: Error, Equatable, LocalizedError {
+    /// Every place on the plan is taken; these devices fill it.
+    case planFull(plan: String, limit: Int, devices: [AccountDevice])
+    /// The emailed code was wrong or expired: back to the code.
+    case badCode(String)
+    /// The address already has an account: back to the email.
+    case exists(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .planFull(_, let limit, _): "Your plan has room for \(limit) devices, and they're all in use."
+        case .badCode(let m), .exists(let m): m
+        }
+    }
+}
+
+/// Cross Copy Paste Cloud's account API, before this device has a token:
+/// signing in and creating an account. Afterwards it's a device like any
+/// other (`Client`).
+public struct CloudAPI: Sendable {
+    public static let url = URL(string: "https://crosscopypaste.com")!
+    public let server: URL
+    let app: String
+    let session: URLSession
+
+    public init(app: String, server: URL = CloudAPI.url, session: URLSession = .shared) {
+        self.app = app
+        self.server = server
+        self.session = session
+    }
+
+    /// What the free and premium plans give, for the welcome; nil when the Cloud can't be reached.
+    public func plans() async -> (free: Limits, premium: Limits)? {
+        struct Status: Decodable {
+            let free: Limits?
+            let premium: Limits?
+        }
+        guard let (status, data) = try? await request("GET", "/api/status"), status == 200,
+              let s = try? JSONDecoder().decode(Status.self, from: data), let free = s.free, let premium = s.premium
+        else { return nil }
+        return (free, premium)
+    }
+
+    /// Signs this device in as a new device named `deviceName`.
+    public func signIn(email: String, password: String, deviceName: String) async throws -> CloudSession {
+        let (challenge, kdf) = try await start(email: email)
+        let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
+        let body: [String: Any] = [
+            "challenge": challenge,
+            "signature": Base64URL.encode(try keys.sign(challenge: challenge)),
+            "device": ["name": deviceName],
+        ]
+        return try session(try await request("POST", "/api/login", json: body), keys: keys, signUp: false)
+    }
+
+    /// Step 1 of creating an account: the server emails a code (or says the address has an account).
+    public func startSignUp(email: String) async throws {
+        let (status, data) = try await request("POST", "/api/signup", json: ["email": email])
+        guard (200 ..< 300).contains(status) else { throw failure(status, data) }
+    }
+
+    /// Step 3: makes the account's salt and content key here, and its keys
+    /// from the password, and creates the account with the emailed code. This
+    /// device becomes its first.
+    public func finishSignUp(email: String, code: String, password: String, deviceName: String) async throws -> CloudSession {
+        let kdf = CloudKeys.KDF.new()
+        let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
+        let content = CloudKeys.newContentKey()
+        let body: [String: Any] = [
+            "email": email,
+            "code": code,
+            "kdf": ["type": kdf.type, "salt": kdf.salt, "m": kdf.m, "t": kdf.t, "p": kdf.p],
+            "publicKey": Base64URL.encode(keys.publicKey),
+            "wrappedKey": Base64URL.encode(try CloudKeys.wrap(content, with: keys.wrapKey)),
+            "device": ["name": deviceName],
+        ]
+        return try session(try await request("POST", "/api/signup/finish", json: body), keys: keys, signUp: true)
+    }
+
+    /// A fresh signature from the password, for deleting the account.
+    public func signedChallenge(email: String, password: String) async throws -> [String: String] {
+        let (challenge, kdf) = try await start(email: email)
+        let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
+        return ["challenge": challenge, "signature": Base64URL.encode(try keys.sign(challenge: challenge))]
+    }
+
+    // MARK: - HTTP
+
+    private func start(email: String) async throws -> (String, CloudKeys.KDF) {
+        struct Start: Decodable {
+            let challenge: String
+            let kdf: CloudKeys.KDF
+        }
+        let (status, data) = try await request("POST", "/api/login/start", json: ["email": email])
+        guard status == 200 else { throw failure(status, data) }
+        guard let s = try? JSONDecoder().decode(Start.self, from: data) else {
+            throw AppError.message("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+        }
+        return (s.challenge, s.kdf)
+    }
+
+    private func session(_ answer: (Int, Data), keys: CloudKeys.Keys, signUp: Bool) throws -> CloudSession {
+        struct Signed: Decodable {
+            let name: String
+            let token: String
+            let wrappedKey: String
+        }
+        let (status, data) = answer
+        switch status {
+        case 201: break
+        case 400 where signUp: throw CloudError.badCode("That code isn't right, or it expired. Check the email, or ask for a new one.")
+        case 409 where signUp: throw CloudError.exists("This address already has an account. Sign in instead.")
+        case 401: throw AppError.message("Wrong email or password.")
+        case 403: throw Self.planFull(data) ?? failure(status, data)
+        default: throw failure(status, data)
+        }
+        guard let s = try? JSONDecoder().decode(Signed.self, from: data), !s.token.isEmpty, let wrapped = Base64URL.decode(s.wrappedKey) else {
+            throw AppError.message("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+        }
+        return CloudSession(name: s.name, token: s.token, contentKey: try CloudKeys.unwrap(wrapped, with: keys.wrapKey))
+    }
+
+    /// The 403 of a full plan, with the devices that fill it.
+    static func planFull(_ data: Data) -> CloudError? {
+        struct Device: Decodable {
+            let id: String
+            let name: String
+            let app: String?
+            let lastSeen: String?
+        }
+        struct Full: Decodable {
+            let plan: String?
+            let limit: Int?
+            let devices: [Device]?
+        }
+        guard let f = try? JSONDecoder().decode(Full.self, from: data), let limit = f.limit, limit > 0 else { return nil }
+        let dates = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let devices = (f.devices ?? []).map { d in
+            AccountDevice(id: d.id, name: d.name, app: d.app, lastSeen: d.lastSeen.flatMap { dates.date(from: $0) ?? fractional.date(from: $0) })
+        }
+        return .planFull(plan: f.plan ?? "", limit: limit, devices: devices)
+    }
+
+    private func failure(_ status: Int, _ data: Data) -> Error {
+        struct ErrorJSON: Decodable {
+            let error: String
+        }
+        if status == 429 { return AppError.message("Too many tries. Wait a moment, then try again.") }
+        if let e = try? JSONDecoder().decode(ErrorJSON.self, from: data), !e.error.isEmpty {
+            return AppError.message(Client.sentence(e.error))
+        }
+        return AppError.message("The server answered with HTTP \(status).")
+    }
+
+    private func request(_ method: String, _ path: String, json: [String: Any]? = nil) async throws -> (Int, Data) {
+        guard let url = URL(string: server.absoluteString + path) else { throw AppError.message("The server address isn't valid.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = method
+        request.setValue(app, forHTTPHeaderField: "X-Ccopy-App")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let json {
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        do {
+            let (data, response) = try await session.data(for: request)
+            return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+        } catch {
+            throw AppError.unreachable(host: Client.host(of: server))
+        }
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer (Android 13+): only alpha matters. The fold and lines are cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.09765625" android:scaleY="0.09765625" android:translateX="29" android:translateY="29">
+        <path android:fillAlpha="0.5" android:fillColor="#FF000000" android:pathData="M346.9 438.4L340.4 449.7L332 459.1L327.1 463.2L316.8 469.6L304.6 474.1L111.6 504.7L99.5 504.2L92.8 503L82.1 499.4L75.3 496L65.3 488.7L60.6 484.1L56.1 478.6L49.9 468.5L47.3 462.3L44.3 450.5L0.8 175.7L0.1 169.5L0.5 157.9L3.5 144.6L8.8 133.1L16.2 122.9L25.8 114.1L36.2 107.8L42.1 105.3L54.3 102.1L186.6 81.2L188.3 84.1L160 353.9L159.9 366.7L162.2 378.9L164.3 384.8L170.2 396L180.3 407.8L187.9 413.9L193.2 417.2L204.9 422.1L217.2 424.6L342.8 437.8Z" />
+        <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M261.1 7.5L415.9 23.8L512 142.5L486.2 388.2A64.4 64.4 0 0 1 415.4 445.4L217.2 424.6A64.4 64.4 0 0 1 160 353.9L190.3 64.8A64.4 64.4 0 0 1 261.1 7.5ZM415.9 23.8L512 142.5L449.7 135.9A45.3 45.3 0 0 1 409.4 86.1ZM249.9 193.2L429.5 212.1A17.6 17.6 0 0 1 425.8 247.2L246.2 228.3A17.6 17.6 0 0 1 249.9 193.2ZM240.1 286.1L355.8 298.3A17.6 17.6 0 0 1 352.1 333.4L236.4 321.2A17.6 17.6 0 0 1 240.1 286.1Z" />
+        <path android:fillAlpha="0.5" android:fillColor="#FF000000" android:pathData="M415.9 23.8L512 142.5L449.7 135.9A45.3 45.3 0 0 1 409.4 86.1Z" />
+    </group>
+</vector>

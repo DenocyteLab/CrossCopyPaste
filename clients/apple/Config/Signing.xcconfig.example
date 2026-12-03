@@ -1,0 +1,17 @@
+// Copy this to Signing.xcconfig (same folder) and fill it in.
+
+// Your Apple team: Xcode › Settings › Accounts › your Apple ID › the team.
+// To print it: security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject
+// (it's the OU= value, 10 characters).
+CCOPY_TEAM_ID = ABCDE12345
+
+// Only if you build your own copy outside the project's team: bundle IDs
+// are unique across all of Apple, and com.crosscopypaste belongs to the
+// project. Use something of your own instead.
+// CCOPY_BUNDLE_ID = com.yourname.crosscopypaste
+
+// Optional: your Receive Clip shortcut's iCloud link, for the Add Shortcut
+// button in Quick Access (Shortcuts › long-press it › Share › Copy iCloud
+// Link). Leave out "https://": in this file, "//" starts a comment. It only
+// works with the bundle ID the shortcut was made with.
+// CCOPY_SHORTCUT_LINK = www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef

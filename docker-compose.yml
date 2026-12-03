@@ -1,0 +1,32 @@
+# CrossCopyPaste server.
+#   docker compose up -d
+#   docker compose logs crosscopypaste    # the setup code for the web UI
+# Then open https://<this machine>:8443 (or your Cloudflare Tunnel address).
+# Settings are optional: see .env.example.
+services:
+  crosscopypaste:
+    image: ghcr.io/denocytelab/crosscopypaste:latest
+    # To build from this repository instead of pulling, uncomment:
+    # build: { context: ., dockerfile: server/Dockerfile }
+    container_name: crosscopypaste
+    restart: unless-stopped
+    ports:
+      - "${CCOPY_PORT:-8443}:8443"
+    environment:
+      CCOPY_HOSTS: ${CCOPY_HOSTS:-}
+      CCOPY_TTL: ${CCOPY_TTL:-10m}
+      CCOPY_MAX_BYTES: ${CCOPY_MAX_BYTES:-1048576}
+      CCOPY_MAX_DEVICES: ${CCOPY_MAX_DEVICES:-24}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      # The database (ccopy.db: the device list) and certificates. Clips are never written to disk.
+      - ${CCOPY_DATA:-./data}:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID] # only used at start-up to hand /data to PUID:PGID and drop root
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      core: 0 # no core dumps that could contain a clip
+    mem_limit: 64m

@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>CrossCopyPaste</Name>
+  <Repository>ghcr.io/denocytelab/crosscopypaste:latest</Repository>
+  <Registry>https://github.com/DenocyteLab/CrossCopyPaste/pkgs/container/crosscopypaste</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/DenocyteLab/CrossCopyPaste/issues</Support>
+  <Project>https://github.com/DenocyteLab/CrossCopyPaste</Project>
+  <Overview>Copy text on one device and paste it on another. A small relay that holds one end-to-end encrypted clip in memory (never on disk) for your Windows, Mac, Android, iPhone and Linux devices, with a web UI to manage them. Self-hosted: no account, and nothing leaves your own server.[br][br]After you click Apply, open the Logs for the setup code, then the WebUI to finish setup and add your devices. Guide: https://github.com/DenocyteLab/CrossCopyPaste/blob/master/docs/server.md</Overview>
+  <Category>Productivity: Security: Tools:</Category>
+  <WebUI>https://[IP]:[PORT:8443]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/DenocyteLab/CrossCopyPaste/master/unraid/crosscopypaste.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/DenocyteLab/CrossCopyPaste/master/assets/icon-256.png</Icon>
+  <ExtraParams>--read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true --ulimit core=0 --memory=64m</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Port" Target="8443" Default="8443" Mode="tcp" Description="HTTPS port your devices connect to." Type="Port" Display="always" Required="true" Mask="false">8443</Config>
+  <Config Name="Hosts" Target="CCOPY_HOSTS" Default="" Mode="" Description="Optional. IP address(es) and hostname(s) your devices use to reach this server directly, comma-separated, e.g. 192.168.1.10,tower.local. Not needed behind a Cloudflare Tunnel." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Clip lifetime" Target="CCOPY_TTL" Default="10m" Mode="" Description="How long a clip is kept in memory, e.g. 30s, 10m, 2h. 0 keeps it until it is replaced or cleared." Type="Variable" Display="always" Required="false" Mask="false">10m</Config>
+  <Config Name="Max clip size (bytes)" Target="CCOPY_MAX_BYTES" Default="1048576" Mode="" Description="Largest clip accepted, up to 16777216." Type="Variable" Display="advanced" Required="false" Mask="false">1048576</Config>
+  <Config Name="Max devices" Target="CCOPY_MAX_DEVICES" Default="24" Mode="" Description="How many devices can be added. 0 means no limit." Type="Variable" Display="advanced" Required="false" Mask="false">24</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/crosscopypaste" Mode="rw" Description="Holds the device list and certificates (never clip data)." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/crosscopypaste</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Owner of the data folder." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group of the data folder." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>

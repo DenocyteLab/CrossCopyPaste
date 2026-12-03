@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    # Nothing here is built or tested; cloud-build.yml tests what the server runs.
+    paths-ignore: ["docs/**", "**.md", "deploy/**", ".github/workflows/cloud-build.yml"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+      - name: Lint and test
+        working-directory: server
+        run: |
+          unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "not gofmt'ed: $unformatted"; exit 1; }
+          go vet ./...
+          go test -race ./...
+      - name: Build image
+        run: docker build -f server/Dockerfile -t crosscopypaste:ci .
+      - name: End to end, with the real cryptography (scripts/e2e.mjs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          docker network create ccopy
+          docker run -d --name ccopy --network ccopy -e CCOPY_HOSTS=ccopy \
+            -e PUID="$(id -u)" -e PGID="$(id -g)" -v "$RUNNER_TEMP/data":/data \
+            --read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
+            --security-opt no-new-privileges crosscopypaste:ci
+          for _ in $(seq 30); do docker logs ccopy 2>&1 | grep -q 'Setup code' && break; sleep 1; done
+          docker logs ccopy
+          docker exec ccopy /ccopy-server healthcheck
+          code=$(docker logs ccopy 2>&1 | sed -n 's/.*Setup code: \([0-9-]*\).*/\1/p' | tail -1)
+          docker run --rm --network ccopy -v "$PWD/scripts":/scripts:ro -v "$RUNNER_TEMP/data/ca.crt":/ca.crt:ro \
+            -e NODE_EXTRA_CA_CERTS=/ca.crt -e CCOPY_URL=https://ccopy:8443 -e CCOPY_SETUP_CODE="$code" \
+            node:26-alpine node /scripts/e2e.mjs
+          test -s "$RUNNER_TEMP/data/ccopy.db"
+      - name: Cloud end to end, with the real cryptography (scripts/e2e-cloud.mjs, then ccopy login)
+        run: |
+          d="$RUNNER_TEMP/cloud" && mkdir -p "$d"
+          (cd server && CGO_ENABLED=0 go build -o "$d/ccopy-cloud" ./cmd/ccopy-cloud)
+          (cd "$d" && go run "$(go env GOROOT)/src/crypto/tls/generate_cert.go" --host localhost --ecdsa-curve P256)
+          # CCOPY_MAIL=log: the server writes its emails, with their codes, to its log.
+          CCOPY_MAIL=log CCOPY_DOMAINS=localhost CCOPY_TLS_CERT="$d/cert.pem" CCOPY_TLS_KEY="$d/key.pem" CCOPY_HTTPS_ADDR=127.0.0.1:8444 \
+            CCOPY_HTTP_ADDR=off CCOPY_DATA_DIR="$d/data" "$d/ccopy-cloud" > "$d/server.log" 2>&1 &
+          for _ in $(seq 30); do grep -q 'Cross Copy Paste Cloud' "$d/server.log" && break; sleep 1; done
+          docker run --rm --network host -v "$PWD/scripts":/scripts:ro -v "$d":/cloud \
+            -e NODE_EXTRA_CA_CERTS=/cloud/cert.pem -e CCOPY_URL=https://localhost:8444 -e CCOPY_LOG=/cloud/server.log \
+            node:26-alpine node /scripts/e2e-cloud.mjs
+          (cd clients/cli && SSL_CERT_FILE="$d/cert.pem" CCOPY_IT_CLOUD_URL=https://localhost:8444 \
+            CCOPY_IT_CLOUD_LOG="$d/server.log" go test -run TestLiveCloud -v ./)
+
+  webui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+      - run: npx ng test --watch=false
+      - run: npx ng build
+
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and build ccopy for Linux and macOS
+        run: docker build -f clients/cli/Dockerfile -o dist .
+      - run: shellcheck scripts/*.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ccopy
+          path: dist/ccopy-*
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and cross-compile
+        run: |
+          # Compiler and test errors also become annotations, readable without the log.
+          set -o pipefail
+          if ! docker build --progress=plain -f clients/windows/Dockerfile -o dist . 2>&1 | tee build.log; then
+            python3 scripts/ci-annotate.py build.log clients/windows
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ccopy-windows
+          path: dist/*.exe
+      - name: Pictures of the window (the Slint snapshot test)
+        run: |
+          set -o pipefail
+          if ! docker build --progress=plain -f clients/windows/Dockerfile --target snapshots -o windows-snapshots . 2>&1 | tee shots.log; then
+            python3 scripts/ci-annotate.py shots.log clients/windows
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-snapshots
+          path: windows-snapshots/*.png
+      - name: The crates' licenses, for the Credits page (scripts/licenses.py)
+        run: docker build --progress=plain -f clients/windows/Dockerfile --target licenses -o windows-licenses .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-licenses
+          path: windows-licenses/
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Signed with a throwaway key: only a release gets the real one.
+      - name: Test, lint and build
+        run: |
+          docker build --target sdk -t ccopy-android-sdk clients/android
+          docker run --rm -v "$PWD/clients/android":/src -w /src \
+            ccopy-android-sdk ./gradlew --no-daemon -q test lint assembleRelease
+
+  ios:
+    # The Xcode 27 image (macOS 27, arm64).
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the core (protocol vectors)
+        working-directory: clients/apple/Core
+        run: swift test
+      - name: Build the iPhone app (and its extensions) and the Mac app
+        working-directory: clients/apple
+        run: |
+          brew install xcodegen
+          xcodegen
+          # Compiler errors also become annotations, readable without the log.
+          build() {
+            xcodebuild build -project CrossCopyPaste.xcodeproj -scheme "$1" \
+              -destination "$2" CODE_SIGNING_ALLOWED=NO > "$1.log" 2>&1
+            local status=$?
+            tail -40 "$1.log"
+            grep -E '^/.+:[0-9]+:[0-9]+: error: ' "$1.log" | sort -u | head -40 |
+              sed -E 's#^/.*/clients/apple/([^:]+):([0-9]+):([0-9]+): error: (.*)$#::error file=clients/apple/\1,line=\2,col=\3::\4#'
+            return $status
+          }
+          ok=0
+          build CrossCopyPaste 'generic/platform=iOS Simulator' || ok=1
+          build CrossCopyPasteMac 'generic/platform=macOS' || ok=1
+          exit $ok

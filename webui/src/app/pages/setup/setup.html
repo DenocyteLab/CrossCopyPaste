@@ -1,0 +1,99 @@
+<div class="center-page">
+  <ccopy-theme-toggle class="corner" />
+  <main [class.wide]="step() === 2">
+    <div class="brand"><ccopy-logo /> Cross Copy Paste</div>
+
+    @if (step() === 1) {
+      <form class="card" (submit)="next($event)" novalidate>
+        <div class="heading">
+          <span class="step-label">Step 1 of 2</span>
+          <h1>Set up your server</h1>
+          <p class="muted">
+            Enter the setup code from the server's log. It shows you run this server, so nobody else can set it up
+            first.
+          </p>
+        </div>
+        <div class="stack">
+          <label for="setup-code" class="field-label">Setup code</label>
+          <div class="code-field" [class.invalid]="!!error()">
+            <input
+              id="setup-code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              spellcheck="false"
+              placeholder="0000-0000"
+              [value]="code()"
+              (input)="onCode($any($event.target).value)"
+              [attr.aria-invalid]="!!error()"
+              aria-describedby="code-error"
+            />
+            @if (clipboard.canPaste) {
+              <button type="button" class="paste" (click)="paste()" aria-label="Paste setup code" title="Paste">
+                <ccopy-icon name="clipboard" />
+              </button>
+            }
+          </div>
+          @if (error()) {
+            <p id="code-error" class="error" role="alert">
+              <ccopy-icon name="alert" [size]="16" />
+              <span>{{ error() }}</span>
+            </p>
+          }
+        </div>
+        <div class="where">
+          <ccopy-icon name="terminal" class="where-icon" />
+          <div class="stack">
+            <strong>Where to find it</strong>
+            <span class="muted">It's in the server's log. On the machine running Docker:</span>
+            <ccopy-code-box text="docker logs crosscopypaste" what="command" />
+            <span class="muted">Look for the line starting with <code>Setup code:</code></span>
+            <a routerLink="/guide" fragment="setup-code" class="guide-link">
+              Setup guide for Unraid, Docker Compose and more
+              <ccopy-icon name="arrow-right" [size]="14" />
+            </a>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg btn-block">Continue</button>
+      </form>
+    } @else {
+      <section class="card" aria-labelledby="secret-title">
+        <div class="heading">
+          <span class="step-label">Step 2 of 2</span>
+          <h1 id="secret-title">Save your secret</h1>
+          <p class="muted">
+            This browser just made it. It signs you in here and is the key to every clip. If you lose it, nobody can
+            recover it, not even the server.
+          </p>
+        </div>
+        <ccopy-secret-box [secret]="secret" />
+        <p class="tip">
+          <ccopy-icon name="lock" class="tip-icon" />
+          <span>
+            Keep it in your password manager. You'll need it to sign in on another browser. Your devices don't need it:
+            each gets its own code.
+          </span>
+        </p>
+        <label class="checkbox">
+          <input type="checkbox" [checked]="saved()" (change)="saved.set($any($event.target).checked)" />
+          <span>I've saved my secret somewhere safe</span>
+        </label>
+        @if (error()) {
+          <p class="error" role="alert">
+            <ccopy-icon name="alert" [size]="16" />
+            <span>{{ error() }}</span>
+          </p>
+        }
+        <div class="actions">
+          <button type="button" class="btn" (click)="step.set(1)" [disabled]="busy()">
+            <ccopy-icon name="arrow-left" />
+            Back
+          </button>
+          <button type="button" class="btn btn-primary btn-lg" [disabled]="!saved() || busy()" (click)="finish()">
+            {{ busy() ? 'Setting up…' : 'Finish setup' }}
+          </button>
+        </div>
+      </section>
+    }
+  </main>
+</div>

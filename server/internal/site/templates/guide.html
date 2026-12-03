@@ -1,0 +1,16 @@
+{{define "title"}}{{.Guide.Title}} · Guides · Cross Copy Paste{{end}}
+{{define "description"}}{{.Guide.About}}{{end}}
+{{define "main"}}
+<div class="wrap legal guide">
+  <aside>
+    <b>Guides</b>{{range .Guides}}<a href="/guides/{{.Slug}}"{{if eq .Slug $.Guide.Slug}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
+    {{if .Guide.Sections}}<b>On this page</b>{{range .Guide.Sections}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}{{end}}
+  </aside>
+  <details class="page-menu"><summary>All guides</summary><div>{{range .Guides}}<a href="/guides/{{.Slug}}"{{if eq .Slug $.Guide.Slug}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</div></details>
+  <article>
+    <a class="crumb" href="/guides">Guides</a>
+    <h1>{{.Guide.Title}}</h1>
+    {{.Guide.Body}}
+  </article>
+</div>
+{{end}}

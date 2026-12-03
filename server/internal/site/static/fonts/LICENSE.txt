@@ -1,0 +1,12 @@
+These fonts are under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org):
+
+- inter-latin-wght-normal.woff2: Copyright 2016 The Inter Project Authors
+  (https://github.com/rsms/inter)
+- space-grotesk-latin-wght-normal.woff2: Copyright 2020 The Space Grotesk
+  Project Authors (https://github.com/floriankarsten/space-grotesk)
+- jetbrains-mono-latin-wght-normal.woff2: Copyright 2020 The JetBrains Mono
+  Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+The files are the Latin subsets published by Fontsource
+(@fontsource-variable), as the web UI uses them.

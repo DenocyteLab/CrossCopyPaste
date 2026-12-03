@@ -1,0 +1,41 @@
+<div class="center-page">
+  <main>
+    <ccopy-logo [size]="72" class="logo" />
+    @if (!code) {
+      <div class="heading">
+        <h1>This link is incomplete</h1>
+        <p class="muted">Scan the QR code again, or add the device again in the web UI.</p>
+      </div>
+    } @else if (expired()) {
+      <div class="heading">
+        <h1>This link expired</h1>
+        <p class="muted">Setup codes work for 10 minutes. Add the device again in the web UI for a new one.</p>
+      </div>
+    } @else {
+      <div class="heading">
+        <h1>Set up this device</h1>
+        <p class="muted">It joins your Cross Copy Paste server as:</p>
+      </div>
+      <div class="device card">
+        <span class="icon-chip big"><ccopy-icon name="phone" [size]="24" /></span>
+        <div class="who">
+          <strong>{{ code.name }}</strong>
+          <span class="muted">{{ host }}</span>
+        </div>
+      </div>
+      <div class="open">
+        <a class="btn btn-primary btn-lg btn-block" [href]="openLink">Open Cross Copy Paste</a>
+        <span class="chip">Link expires in {{ left() }}</span>
+      </div>
+      <p class="muted small">
+        Don't have the app yet?
+        <a href="https://crosscopypaste.com/download" rel="noopener">Download it</a>, then scan the
+        code again.
+      </p>
+    }
+    <p class="footnote">
+      <ccopy-icon name="lock" [size]="15" />
+      <span>The key in this link stays on your device. It's never sent to the server.</span>
+    </p>
+  </main>
+</div>

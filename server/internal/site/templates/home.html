@@ -1,0 +1,71 @@
+{{define "title"}}Cross Copy Paste: copy on one device, paste on another{{end}}
+{{define "description"}}Move text between your phone, computer and terminal in a tap, end-to-end encrypted so only you can read it. Free for {{.Free.Devices}} devices; Premium is a one-time payment.{{end}}
+{{define "main"}}
+<section class="hero wrap">
+  <div class="hero-text">
+    <span class="eyebrow">{{icon "lock"}}End-to-end encrypted</span>
+    <h1>Copy on one device.<br> <span class="accent">Paste on another.</span></h1>
+    <p class="lead">Cross Copy Paste moves text between your phone, computer and terminal in a tap. It’s encrypted on the device that sends it, so only you can read it.</p>
+    <div class="actions"><a class="btn btn-primary" href="/signup">Get started free</a><a class="btn btn-secondary" href="/download">{{icon "download"}}Download the apps</a></div>
+    <p class="hero-small">Free for {{template "devices" .Free.Devices}} · Premium: <b>one-time payment of {{.Price}}, no subscription</b></p>
+  </div>
+  {{hero}}
+</section>
+
+<div class="platforms"><div class="wrap platforms-row">
+  <span>{{icon "iphone"}}iPhone</span><span>{{icon "tablet"}}iPad</span><span>{{icon "android"}}Android</span><span>{{icon "laptop"}}Mac</span><span>{{icon "monitor"}}Windows</span><span>{{icon "terminal"}}Linux &amp; SSH</span><span>{{icon "globe"}}Any browser</span>
+</div></div>
+
+<section class="section wrap" id="how">
+  <div class="section-title"><span class="kicker">How it works</span><h2>Three steps, a couple of seconds</h2><p>No cables, no emailing yourself, no chat app in between.</p></div>
+  <div class="steps">
+    <div class="card step"><div class="step-head"><span class="chip">{{icon "copy"}}</span><span>Step 1</span></div><h3>Copy as usual</h3><p>Then send it with one tap, a keyboard shortcut, Back Tap, or the share sheet.</p></div>
+    <div class="card step"><div class="step-head"><span class="chip">{{icon "lock"}}</span><span>Step 2</span></div><h3>Sealed on your device</h3><p>It’s encrypted before it leaves, with a key only your own devices have.</p></div>
+    <div class="card step"><div class="step-head"><span class="chip">{{icon "download"}}</span><span>Step 3</span></div><h3>Paste on another</h3><p>Receive it on any of your devices and paste. After 10 minutes, it’s gone for good.</p></div>
+  </div>
+</section>
+
+<section class="band" id="privacy"><div class="section wrap">
+  <div class="section-title"><span class="kicker">Private by design</span><h2>Your clipboard is your business</h2><p>Passwords, addresses, notes: what you copy is personal. So only your own devices can read it.</p></div>
+  <div class="promises-grid">
+    <div class="promise">{{icon "lock"}}<h3>End-to-end encrypted</h3><p>Locked with AES-256-GCM before it leaves your device. Nobody but you can read your clips.</p></div>
+    <div class="promise">{{icon "clock"}}<h3>Nothing kept</h3><p>One clip at a time, held in memory only, and gone after 10 minutes. Never written to disk or to logs.</p></div>
+    <div class="promise">{{icon "key"}}<h3>Your password stays with you</h3><p>It never leaves your device, not even when you sign in. Passkeys work too.</p></div>
+    <div class="promise">{{icon "code"}}<h3>Open source</h3><p>Read every line and check the encryption yourself. Or host it yourself, on your own hardware.</p></div>
+  </div>
+  <p class="center"><a class="band-link" href="/guides/encryption">How the encryption works{{icon "arrow"}}</a></p>
+</div></section>
+
+<section class="section wrap" id="features">
+  <div class="section-title"><span class="kicker">Features</span><h2>Fits the way you already work</h2><p>Every app is built for its own system, with the shortcuts you’d expect.</p></div>
+  <div class="features">
+    <div class="feature"><span class="chip">{{icon "zap"}}</span><div><h3>Quick Access</h3><p>Control Center, the Action button and Back Tap on iPhone; tiles on Android; the menu bar on Mac; the tray on Windows.</p></div></div>
+    <div class="feature"><span class="chip">{{icon "keyboard"}}</span><div><h3>Keyboard shortcuts</h3><p>Select and send, or receive and paste where you are, without switching apps.</p></div></div>
+    <div class="feature"><span class="chip">{{icon "terminal"}}</span><div><h3>In the terminal</h3><p><code>ccopy send</code> and <code>ccopy receive</code> in any terminal, even over SSH.</p></div></div>
+    <div class="feature"><span class="chip">{{icon "share"}}</span><div><h3>Share sheet</h3><p>Send text from any app on your phone, straight from the share sheet.</p></div></div>
+    <div class="feature"><span class="chip">{{icon "eyeoff"}}</span><div><h3>Stays private</h3><p>Received clips are hidden from clipboard managers, and can clear themselves after a while.</p></div></div>
+    <div class="feature"><span class="chip">{{icon "server"}}</span><div><h3>Or host it yourself</h3><p>Prefer your own hardware? Self-host it on Docker, Unraid or Synology.</p></div></div>
+  </div>
+</section>
+
+<section class="pricing" id="pricing"><div class="section wrap">
+  <div class="section-title"><span class="kicker">Pricing</span><h2>Free to start. Pay once for more.</h2><p>A one-time payment, never a subscription. No ads, no tracking.</p></div>
+  {{template "plans" .}}
+  <p class="fine center">Prices in US dollars; app stores show your local price. Limits are per account.</p>
+</div></section>
+
+<section class="section wrap faq" id="faq">
+  <div class="section-title left"><span class="kicker">Questions</span><h2>Good to know</h2><p>Anything else? Get in touch, and you’ll hear back.</p></div>
+  <div class="faq-list">
+    <div><h3>Can anyone else read my clips?</h3><p>No. Clips are encrypted on the device that sends them, with a key only your devices have. Nobody but you can read them, and after 10 minutes they’re gone.</p></div>
+    <div><h3>What if I forget my password?</h3><p>Reset it with a code sent to your email. Because only your password can open your key, a reset makes a new key, so your devices sign in again. Nothing else is lost.</p></div>
+    <div><h3>Is Premium a subscription?</h3><p>No. It’s a one-time payment of {{.Price}}, and it’s yours for good, on all your devices. App stores show it in your currency.</p></div>
+    <div><h3>Do I need an account?</h3><p>For Cross Copy Paste Cloud, yes: an email address and a password, or a passkey. Host it yourself and you don’t.</p></div>
+  </div>
+</section>
+
+<section class="wrap"><div class="cta">
+  <div><h2>Your devices, one clipboard.</h2><p>Free for {{template "devices" .Free.Devices}}. Set up in a minute.</p></div>
+  <div class="cta-actions"><a class="btn btn-dark" href="/signup">Get started free</a><a class="btn btn-light" href="/download">Download the apps</a></div>
+</div></section>
+{{end}}

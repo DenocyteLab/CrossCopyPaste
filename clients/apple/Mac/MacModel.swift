@@ -1,0 +1,485 @@
+import AppKit
+import CrossCopyPasteCore
+import Carbon.HIToolbox
+import Observation
+import ServiceManagement
+
+/// What the panel, the Settings window and the setup window show, and what
+/// their buttons (and the keyboard shortcuts) do.
+@MainActor
+@Observable
+final class MacModel {
+    private(set) var state = Store.load()
+    private(set) var status: Status = .idle
+    private(set) var sending = false
+    private(set) var receiving = false
+    private(set) var settings = MacSettings.load()
+    /// Shortcuts another app already uses, to say so in Settings.
+    var shortcutProblem: String?
+    /// A shortcut box is waiting for keys: the shortcuts are off meanwhile.
+    private(set) var recordingShortcut = false
+    private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
+    private(set) var keystrokesAllowed = Keystrokes.allowed
+
+    // Setting up.
+    var setupText = ""
+    private(set) var connecting = false
+    private(set) var setupError: String?
+    /// Waiting for the person to check the server's certificate.
+    private(set) var trusting: Trust?
+    /// Connected with a code, but not saved: the account is yet to be confirmed.
+    private(set) var joining: Joining?
+    /// "Use Your Own Server" in the setup window: a setup code instead of the Cloud.
+    var ownServer = false
+    private(set) var signingOut = false
+
+    struct Trust: Equatable {
+        let code: SetupCode
+        let ca: Data
+        var fingerprint: String { Client.fingerprint(ca) }
+    }
+
+    enum Status: Equatable {
+        case idle
+        case checking
+        case ready
+        case problem(AppError)
+    }
+
+    // Set by the app delegate.
+    @ObservationIgnored var openSettings: () -> Void = {}
+    @ObservationIgnored var openSetup: () -> Void = {}
+    @ObservationIgnored var closeSetup: () -> Void = {}
+    @ObservationIgnored var showPanel: () -> Void = {}
+    @ObservationIgnored var closePanel: () -> Void = {}
+    @ObservationIgnored var shortcutsChanged: () -> Void = {}
+    @ObservationIgnored private var checker: Timer?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+
+    var isSetUp: Bool { state.setup != nil }
+    /// Signed in to Cross Copy Paste Cloud.
+    var isCloud: Bool { state.setup?.isCloud == true }
+    /// Where clips go: crosscopypaste.com (the Cloud), or the server's address.
+    var host: String { state.setup?.host ?? "" }
+    /// How this Mac reaches its own server ("local" or "web"); none on the Cloud.
+    var via: String? { isCloud ? nil : state.setup?.via }
+    var name: String { state.setup?.name ?? "This Mac" }
+
+    var hasProblem: Bool {
+        if case .problem = status { return true }
+        return false
+    }
+
+    /// Shown in place of Send and Receive: this Mac can't use the server until it's set up again.
+    var blockingProblem: AppError? {
+        if case .problem(let e) = status, e == .revoked || e.isUntrusted { return e }
+        return nil
+    }
+
+    // MARK: - Setting up
+
+    /// A ccopy://setup#… link: fill in the code and show the setup window.
+    func open(_ url: URL) {
+        guard SetupCode.parse(url.absoluteString) != nil else { return }
+        cancelJoin()
+        setupText = url.absoluteString
+        trusting = nil
+        setupError = nil
+        ownServer = true
+        openSetup()
+    }
+
+    func setUpAgain() {
+        cancelJoin()
+        trusting = nil
+        setupError = nil
+        if isCloud, case .problem(.revoked) = status {
+            // Signed out elsewhere: forget this Mac's setup and sign in again.
+            forget()
+        }
+        ownServer = !isCloud && isSetUp
+        openSetup()
+    }
+
+    // MARK: - Cross Copy Paste Cloud
+
+    /// Signed in, or an account was created.
+    func signedIn(_ s: AppState) {
+        state = s
+        status = .ready
+        ownServer = false
+        closeSetup()
+        showPanel()
+        let receive = settings.shortcuts[.receive].map { ", then press \($0.label)" } ?? ""
+        notify("This Mac is signed in", "Try it: copy something on another device\(receive).")
+    }
+
+    /// Signs out: this Mac leaves the account's devices, freeing its place.
+    func signOut() async {
+        signingOut = true
+        defer { signingOut = false }
+        do {
+            state = try await CloudActions.signOut(state)
+            status = .idle
+            notify("Signed out", "This Mac's place on your plan is free.")
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Deletes the account, after the password; what went wrong, or nil.
+    func deleteAccount(password: String) async -> String? {
+        do {
+            state = try await CloudActions.deleteAccount(state, password: password)
+            status = .idle
+            notify("Your account was deleted", "")
+            return nil
+        } catch {
+            return message(error)
+        }
+    }
+
+    private func forget() {
+        var s = Store.load()
+        s.setup = nil
+        s.lastClip = nil
+        Store.save(s)
+        state = s
+        status = .idle
+    }
+
+    func connect() async {
+        guard let code = SetupCode.parse(setupText) else {
+            setupError = "That isn't a setup code. Copy it from the web UI's Add device window: it starts with ccopy1-"
+            return
+        }
+        guard !code.isExpired else {
+            setupError = "This setup code has expired. Add this Mac again in the web UI for a new one."
+            return
+        }
+        await connect(code, ca: nil)
+    }
+
+    /// Trusts the certificate the server sent, after the person checked its fingerprint.
+    func trust() async {
+        guard let trusting else { return }
+        await connect(trusting.code, ca: trusting.ca)
+    }
+
+    /// Trusts a ca.crt from the server's data folder instead.
+    func trust(file: URL) async {
+        guard let code = trusting?.code ?? SetupCode.parse(setupText) else { return }
+        guard let data = try? Data(contentsOf: file), let der = Client.certificate(data) else {
+            setupError = "That file isn't a certificate. Choose ca.crt from the server's data folder."
+            return
+        }
+        await connect(code, ca: der)
+    }
+
+    func cancelTrust() {
+        trusting = nil
+        setupError = nil
+    }
+
+    /// Connects once with the code; joins once the account is confirmed.
+    private func connect(_ code: SetupCode, ca chosen: Data?) async {
+        connecting = true
+        setupError = nil
+        defer { connecting = false }
+        do {
+            let got = try await Joining.connect(code, trusting: chosen)
+            trusting = nil
+            setupText = ""
+            if got.staysWhere(state.setup) { finish(got) } else { joining = got }
+        } catch AppError.untrusted where chosen == nil && code.caSHA256 == nil && code.url != CloudAPI.url {
+            // A code from an older server, which doesn't say which certificate
+            // is its own: let the person compare the fingerprint with the log.
+            do {
+                trusting = Trust(code: code, ca: try await Client.fetchCA(server: code.url))
+            } catch {
+                setupError = message(error)
+            }
+        } catch {
+            setupError = message(error)
+        }
+    }
+
+    /// "Join this account": saves this Mac's setup.
+    func join() {
+        guard let joining else { return }
+        self.joining = nil
+        finish(joining)
+    }
+
+    /// Not joining after all: this Mac's place on the account is free again.
+    func cancelJoin() {
+        joining?.release()
+        joining = nil
+    }
+
+    private func finish(_ joined: Joining) {
+        state = joined.save()
+        status = .ready
+        closeSetup()
+        showPanel()
+        let receive = settings.shortcuts[.receive].map { ", then press \($0.label)" } ?? ""
+        notify("This Mac is set up", "Try it: copy something on another device\(receive).")
+    }
+
+    // MARK: - Sending and receiving
+
+    func run(_ action: ShortcutAction) {
+        Task {
+            switch action {
+            case .sendSelection: await sendSelection()
+            case .receivePaste: await receiveAndPaste()
+            case .sendClipboard: await sendClipboard()
+            case .receive: await receive()
+            }
+        }
+    }
+
+    func sendClipboard() async {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            notify("Nothing to send", "The clipboard doesn't contain any text.", problem: true)
+            return
+        }
+        await send(text)
+    }
+
+    /// Copies what's selected in the app in front (by pressing ⌘C there), then sends it.
+    func sendSelection() async {
+        guard allowKeystrokes() else { return }
+        let pasteboard = NSPasteboard.general
+        let before = pasteboard.changeCount
+        await Keystrokes.pressCommand(CGKeyCode(kVK_ANSI_C))
+        for _ in 0 ..< 40 where pasteboard.changeCount == before {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard pasteboard.changeCount != before, let text = pasteboard.string(forType: .string), !text.isEmpty else {
+            notify("Nothing selected", "Select some text, then press the shortcut again.", problem: true)
+            return
+        }
+        await send(text)
+    }
+
+    /// Receives the latest clip, then pastes it in the app in front (by pressing ⌘V there).
+    func receiveAndPaste() async {
+        guard allowKeystrokes() else { return }
+        if await receive() {
+            await Keystrokes.pressCommand(CGKeyCode(kVK_ANSI_V))
+        }
+    }
+
+    private func send(_ text: String) async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            let outcome = try await ClipActions.send(text)
+            reload()
+            status = .ready
+            notify(outcome.title, outcome.detail)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// The latest clip onto the clipboard; true if there was one.
+    @discardableResult
+    func receive() async -> Bool {
+        guard !receiving else { return false }
+        receiving = true
+        defer { receiving = false }
+        do {
+            let outcome = try await ClipActions.receive()
+            reload()
+            status = .ready
+            notify(outcome.title, outcome.detail)
+            guard outcome.text != nil else { return false }
+            clearClipboardLater()
+            return true
+        } catch {
+            fail(error)
+            return false
+        }
+    }
+
+    /// "Clear the clipboard after receiving": only if it still holds the clip.
+    private func clearClipboardLater() {
+        let seconds = settings.clearAfter
+        guard seconds > 0 else { return }
+        let count = NSPasteboard.general.changeCount
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if NSPasteboard.general.changeCount == count { NSPasteboard.general.clearContents() }
+        }
+    }
+
+    private func allowKeystrokes() -> Bool {
+        keystrokesAllowed = Keystrokes.allowed
+        if keystrokesAllowed { return true }
+        Keystrokes.askToAllow()
+        notify("Allow Cross Copy Paste under Accessibility", "It copies and pastes in the app you're using for this shortcut. Then press it again.", problem: true)
+        return false
+    }
+
+    // MARK: - This Mac
+
+    /// Checks the connection, and picks up a rename made in the web UI.
+    func check() async {
+        guard state.setup != nil, !sending, !receiving else { return }
+        if status != .ready { status = .checking }
+        do {
+            let me = try await ClipActions.client(state).device()
+            var s = Store.load()
+            if s.setup != nil, (!me.name.isEmpty && s.setup?.name != me.name) || (me.via != nil && s.setup?.via != me.via)
+                || (me.account != nil && s.setup?.account != me.account) {
+                if !me.name.isEmpty { s.setup?.name = me.name }
+                if let via = me.via { s.setup?.via = via }
+                if let account = me.account { s.setup?.account = account }
+                Store.save(s)
+            }
+            state = s
+            status = .ready
+        } catch let error as AppError {
+            status = .problem(error)
+        } catch {
+            status = .problem(.message(error.localizedDescription))
+        }
+    }
+
+    /// Checks now and then, and after the Mac wakes up.
+    func startChecking() {
+        checker?.invalidate()
+        checker = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.check() }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                await self?.check()
+            }
+        }
+    }
+
+    func rename(to name: String) async -> String? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != state.setup?.name else { return nil }
+        do {
+            let me = try await ClipActions.client(state).rename(to: name)
+            var s = Store.load()
+            s.setup?.name = me.name
+            if let via = me.via { s.setup?.via = via }
+            Store.save(s)
+            state = s
+            return nil
+        } catch {
+            return message(error)
+        }
+    }
+
+    // MARK: - Settings
+
+    func update(_ change: (inout MacSettings) -> Void) {
+        let before = settings.shortcuts
+        change(&settings)
+        settings.save()
+        if settings.shortcuts != before { shortcutsChanged() }
+    }
+
+    /// Received clips are marked private (so clipboard managers skip them)
+    /// unless this is on. The iPhone's "Keep clips on this iPhone" in reverse.
+    var clipboardManagersKeepClips: Bool {
+        get { !state.keepLocal }
+        set {
+            var s = Store.load()
+            s.keepLocal = !newValue
+            Store.save(s)
+            state = s
+        }
+    }
+
+    func setOpensAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            notify("Couldn't change Open at login", error.localizedDescription, problem: true)
+        }
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// While a shortcut box waits for keys, the shortcuts are off, so pressing
+    /// one that's in use records it instead of sending or receiving.
+    func setRecordingShortcut(_ on: Bool) {
+        recordingShortcut = on
+        shortcutsChanged()
+    }
+
+    func refreshPermissions() {
+        keystrokesAllowed = Keystrokes.allowed
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    // MARK: - Helpers
+
+    private func reload() {
+        state = Store.load()
+    }
+
+    private func fail(_ error: Error) {
+        if let e = error as? AppError {
+            switch e {
+            case .revoked, .unreachable, .untrusted: status = .problem(e)
+            default: break
+            }
+            notify(e.title(cloud: isCloud), e.detail(cloud: isCloud) ?? "", problem: true)
+        } else {
+            notify(error.localizedDescription, "", problem: true)
+        }
+    }
+
+    func message(_ error: Error) -> String {
+        (error as? AppError)?.errorDescription ?? error.localizedDescription
+    }
+
+    /// A notification, when they're on (problems always show). Hidden after
+    /// the time chosen in Settings; problems stay at least 10 seconds.
+    private func notify(_ title: String, _ body: String, problem: Bool = false) {
+        guard settings.notify || problem else { return }
+        Notifier.shared.show(title: title, body: body, hideAfter: problem ? max(10, settings.hideAfter) : settings.hideAfter)
+    }
+}
+
+private extension AppError {
+    var isUntrusted: Bool {
+        if case .untrusted = self { return true }
+        return false
+    }
+}
+
+/// The options in the Settings window, kept in UserDefaults (nothing secret:
+/// the token and key are in the Keychain).
+struct MacSettings: Codable, Equatable {
+    var notify = true
+    /// Seconds: 2, 3, 5 or 10.
+    var hideAfter = 5
+    /// Seconds after receiving; 0 is never.
+    var clearAfter = 0
+    var shortcuts: [ShortcutAction: Shortcut] = Shortcut.defaults
+
+    static let hideChoices = [2, 3, 5, 10]
+    static let clearChoices = [0, 30, 60, 120, 300, 600]
+    private static let key = "settings"
+
+    static func load() -> MacSettings {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let settings = try? JSONDecoder().decode(MacSettings.self, from: data)
+        else { return MacSettings() }
+        return settings
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}

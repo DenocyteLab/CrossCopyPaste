@@ -1,0 +1,40 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+/private/
+data/
+*.key
+*.jks
+*.keystore
+keystore.properties
+*.p8
+*.p12
+*.mobileprovision
+*.aab
+
+# Build output
+/dist/
+clients/windows/target/
+clients/android/.gradle/
+clients/android/build/
+clients/android/app/build/
+clients/android/local.properties
+clients/android/.kotlin/
+*.apk
+*.exe
+
+__pycache__/
+
+# Editors / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Web UI build output (embedded in the server)
+server/internal/relay/web/*
+!server/internal/relay/web/.gitkeep
+webui/node_modules/
+webui/.angular/

@@ -1,0 +1,5 @@
+# Only what clients/windows/Dockerfile needs (it builds from the repo root).
+*
+!clients/windows/
+clients/windows/target/
+!LICENSE

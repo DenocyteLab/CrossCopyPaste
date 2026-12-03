@@ -1,0 +1,174 @@
+# Push a tag like v0.2.0 (after scripts/bump-version.sh 0.2.0) to publish:
+#  - the server image to ghcr.io/<owner>/crosscopypaste (amd64 + arm64)
+#  - the Windows installer and portable crosscopypaste.exe, the Android APK and the ccopy
+#    command for Linux and macOS on a GitHub release
+#
+# Android signing: set the secrets ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, best in
+# the environment "release", limited to tags. Without them there's no release.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches the versions in the repo
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -q "^version = \"$v\"" clients/windows/Cargo.toml || { echo "Cargo.toml is not $v"; exit 1; }
+          grep -q "versionName = \"$v\"" clients/android/app/build.gradle.kts || { echo "build.gradle.kts is not $v"; exit 1; }
+          grep -q "^var version = \"$v\"" clients/cli/main.go || { echo "ccopy is not $v"; exit 1; }
+          grep -q "^const AppsVersion = \"$v\"" server/internal/site/site.go || { echo "the website is not $v"; exit 1; }
+
+  image:
+    needs: check-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/crosscopypaste
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v7
+        env:
+          # Otherwise its build record is uploaded as an artifact and lands on the release.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  windows:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f clients/windows/Dockerfile -o dist .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*.exe
+
+  cli:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f clients/cli/Dockerfile -o dist .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ccopy
+          path: dist/ccopy-*
+
+  android:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build in the SDK image
+        run: |
+          docker build --target sdk -t ccopy-android-sdk clients/android
+          docker run --rm -v "$PWD/clients/android":/src -w /src \
+            ccopy-android-sdk ./gradlew --no-daemon test lint assembleRelease
+          cp clients/android/app/build/outputs/apk/release/app-release.apk CrossCopyPaste.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-apk
+          path: CrossCopyPaste.apk
+
+  # The signing key is only here, where nothing is built or downloaded but the
+  # APK. Without it, or with another, there's no release.
+  sign-android:
+    needs: android
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: server/internal/site
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-apk
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::The secret ANDROID_$name isn't set"; exit 1; }
+          done
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          umask 077
+          base64 -d <<<"$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.jks"
+          apk="CrossCopyPaste-${GITHUB_REF_NAME}.apk"
+          "$apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out "$apk" CrossCopyPaste.apk
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: It's the key the site knows
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs "CrossCopyPaste-${GITHUB_REF_NAME}.apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          want=$(grep -oE '"([0-9A-F]{2}:){31}[0-9A-F]{2}"' server/internal/site/android.go | head -1 | tr -d '":' | tr 'A-F' 'a-f')
+          [ -n "$got" ] && [ "$got" = "$want" ] || { echo "::error::Signed with $got, not $want"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: CrossCopyPaste-*.apk
+
+  release:
+    needs: [image, windows, sign-android, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: "{windows,ccopy,android}"
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
+          # Names that stay the same, for the website's links.
+          mv CrossCopyPaste-Setup-*.exe CrossCopyPaste-Setup.exe
+          mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk
+          sha256sum -- * > SHA256SUMS.txt
+          # Notes from .github/release-notes/<tag>.md when there are some.
+          notes="$GITHUB_WORKSPACE/.github/release-notes/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "$@" ./*

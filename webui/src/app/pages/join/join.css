@@ -1,0 +1,76 @@
+main {
+  align-items: center;
+  gap: 24px;
+  max-width: 400px;
+  text-align: center;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+h1 {
+  font-size: 28px;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 16px;
+  border-radius: 18px;
+  text-align: left;
+}
+
+.icon-chip.big {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.who strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.who .muted {
+  font-size: 14px;
+}
+
+.open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.open .btn {
+  min-height: 52px;
+  font-size: 17px;
+}
+
+.small {
+  font-size: 14px;
+}
+
+.footnote {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.footnote ccopy-icon {
+  margin-top: 2px;
+}

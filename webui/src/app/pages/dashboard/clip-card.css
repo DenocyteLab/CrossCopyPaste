@@ -1,0 +1,197 @@
+:host {
+  display: block;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+h2 {
+  flex: 1 1 auto;
+  font-size: 20px;
+}
+
+.clip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.meta-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.icon-chip.small {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.content {
+  min-height: 128px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--code);
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.content.message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: center;
+  white-space: normal;
+}
+
+.content.bad {
+  color: var(--bad);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.clear {
+  margin-left: -6px;
+  padding: 0 12px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 196px;
+  padding: 20px;
+  border: 1px dashed var(--field-border);
+  border-radius: 14px;
+  text-align: center;
+}
+
+.empty ccopy-icon {
+  color: var(--text-2);
+}
+
+.locked {
+  gap: 10px;
+  min-height: 260px;
+}
+
+.locked ccopy-icon {
+  color: inherit;
+}
+
+.locked .muted {
+  max-width: 300px;
+}
+
+.locked .btn {
+  margin-top: 6px;
+}
+
+.empty strong {
+  font-weight: 600;
+}
+
+.empty .muted {
+  font-size: 14px;
+}
+
+.divider {
+  height: 1px;
+  background: var(--divider);
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.send-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.lock {
+  display: inline-flex;
+  flex: 1 1 180px;
+  align-items: center;
+  gap: 6px;
+}
+
+.paste {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .send-row {
+    gap: 8px;
+  }
+
+  .lock {
+    flex-basis: 100%;
+    order: 2;
+    justify-content: center;
+  }
+
+  .paste {
+    display: inline-flex;
+  }
+
+  .paste,
+  .send-row .btn-primary {
+    flex: 1 1 0;
+    min-height: 48px;
+  }
+
+  .actions .btn {
+    min-height: 48px;
+  }
+
+  textarea {
+    font-size: 16px; /* iOS zooms into smaller text fields */
+  }
+}

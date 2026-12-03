@@ -1,0 +1,170 @@
+:host {
+  display: block;
+  container-type: inline-size;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+h3 {
+  font-size: 18px;
+}
+
+.count {
+  padding: 2px 9px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.head .btn,
+.end .btn {
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Wide: the same four columns as the devices above. */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.6fr) minmax(0, 1.3fr) 150px;
+  align-items: center;
+  gap: 16px;
+  min-height: 69px;
+  padding: 12px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.row.header {
+  min-height: 0;
+  padding: 8px 0 0;
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.browser {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.who,
+.seen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.seen-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.signed-in {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.end {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.this {
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+
+.narrow {
+  display: none;
+}
+
+.footnote {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+/* Narrow (phones): one line per browser. */
+@container (max-width: 600px) {
+  .header,
+  .wide {
+    display: none !important;
+  }
+
+  .narrow {
+    display: block;
+  }
+
+  .narrow .dot {
+    display: inline-block;
+    margin-right: 6px;
+    vertical-align: 1px;
+  }
+
+  .name {
+    white-space: normal;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    min-height: 64px;
+    padding: 10px 0;
+  }
+
+  .browser {
+    gap: 10px;
+  }
+
+  .icon-chip {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+}
+
+/* Very narrow: the words need the room more than the icon does. */
+@container (max-width: 300px) {
+  .icon-chip {
+    display: none;
+  }
+}

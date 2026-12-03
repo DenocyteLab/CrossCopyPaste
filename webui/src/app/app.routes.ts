@@ -1,0 +1,145 @@
+import { inject } from '@angular/core';
+import { CanActivateFn, CanMatchFn, Router, Routes } from '@angular/router';
+import { Session } from './core/session';
+import { CloudLogin } from './pages/cloud/cloud-login';
+import { CloudReset } from './pages/cloud/cloud-reset';
+import { CloudSignup } from './pages/cloud/cloud-signup';
+import { Dashboard } from './pages/dashboard/dashboard';
+import { Guide } from './pages/guide/guide';
+import { Join } from './pages/join/join';
+import { Login } from './pages/login/login';
+import { Setup } from './pages/setup/setup';
+
+/** Routes for Cross Copy Paste Cloud only. */
+const cloud: CanMatchFn = async () => {
+  const session = inject(Session);
+  await session.ready();
+  return session.cloud;
+};
+
+/** Routes for a self-hosted server only. */
+const selfHosted: CanMatchFn = async () => {
+  const session = inject(Session);
+  await session.ready();
+  return !session.cloud;
+};
+
+/** The dashboard and account: need the server set up and this browser signed in. */
+const signedIn: CanActivateFn = async () => {
+  const session = inject(Session);
+  const router = inject(Router);
+  await session.ready();
+  if (!session.setUp) return router.parseUrl('/setup');
+  return session.signedIn || router.parseUrl('/login');
+};
+
+const signedOut: CanActivateFn = async () => {
+  const session = inject(Session);
+  const router = inject(Router);
+  await session.ready();
+  if (!session.setUp) return router.parseUrl('/setup');
+  return !session.signedIn || router.parseUrl(session.home);
+};
+
+/** After a passkey that can't unlock: only while the password is still wanted. */
+const unlocking: CanActivateFn = async () => {
+  const session = inject(Session);
+  const router = inject(Router);
+  await session.ready();
+  return !!session.unlockFor || router.parseUrl(session.signedIn ? session.home : '/login');
+};
+
+const notSetUp: CanActivateFn = async () => {
+  const session = inject(Session);
+  const router = inject(Router);
+  await session.ready();
+  return !session.setUp || router.parseUrl('/login');
+};
+
+/** Once it's known which kind of server this is, and whether anyone is signed in. */
+const known: CanActivateFn = async () => {
+  await inject(Session).ready();
+  return true;
+};
+
+// The server serves the page at exactly these paths, and (as a 404) at those that don't exist (server/internal/relay/webui.go).
+// On the Cloud, "/" is the website, so the dashboard is at /app.
+export const routes: Routes = [
+  {
+    path: '',
+    component: Dashboard,
+    canMatch: [selfHosted],
+    canActivate: [signedIn],
+    title: 'Cross Copy Paste',
+  },
+  { path: '', redirectTo: 'app', pathMatch: 'full' },
+  {
+    path: 'app',
+    component: Dashboard,
+    canMatch: [cloud],
+    canActivate: [signedIn],
+    title: 'Cross Copy Paste',
+  },
+  {
+    path: 'login',
+    component: CloudLogin,
+    canMatch: [cloud],
+    canActivate: [signedOut],
+    title: 'Sign in · Cross Copy Paste',
+  },
+  {
+    path: 'login',
+    component: Login,
+    canActivate: [signedOut],
+    title: 'Sign in · Cross Copy Paste',
+  },
+  {
+    path: 'signup',
+    component: CloudSignup,
+    canMatch: [cloud],
+    canActivate: [signedOut],
+    title: 'Create your account · Cross Copy Paste',
+  },
+  {
+    path: 'reset',
+    component: CloudReset,
+    canMatch: [cloud],
+    canActivate: [signedOut],
+    title: 'Reset your password · Cross Copy Paste',
+  },
+  {
+    path: 'unlock',
+    loadComponent: () => import('./pages/cloud/cloud-unlock').then((m) => m.CloudUnlock),
+    canMatch: [cloud],
+    canActivate: [unlocking],
+    title: 'Unlock your clips · Cross Copy Paste',
+  },
+  {
+    path: 'account',
+    loadComponent: () => import('./pages/cloud/account').then((m) => m.Account),
+    canMatch: [cloud],
+    canActivate: [signedIn],
+    title: 'Account · Cross Copy Paste',
+  },
+  {
+    path: 'setup',
+    component: Setup,
+    canMatch: [selfHosted],
+    canActivate: [notSetUp],
+    title: 'Set up · Cross Copy Paste',
+  },
+  {
+    path: 'approve',
+    loadComponent: () => import('./pages/approve/approve').then((m) => m.Approve),
+    canMatch: [cloud],
+    title: 'Unlock a browser · Cross Copy Paste',
+  },
+  { path: 'guide', component: Guide, title: 'Setup guide · Cross Copy Paste' },
+  { path: 'join', component: Join, title: 'Set up this device · Cross Copy Paste' },
+  {
+    path: '**',
+    loadComponent: () => import('./pages/not-found/not-found').then((m) => m.NotFound),
+    canActivate: [known],
+    title: 'Page not found · Cross Copy Paste',
+  },
+];

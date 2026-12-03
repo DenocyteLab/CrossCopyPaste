@@ -1,0 +1,8 @@
+// Defaults. Your own values go in Signing.xcconfig next to this file (copy
+// Signing.xcconfig.example); it's not committed.
+CCOPY_TEAM_ID =
+// The app's bundle ID, shared by the iPhone and Mac apps (one App Store
+// purchase unlocks both); the extensions add .controls and .share.
+CCOPY_BUNDLE_ID = com.crosscopypaste
+CCOPY_SHORTCUT_LINK =
+#include? "Signing.xcconfig"

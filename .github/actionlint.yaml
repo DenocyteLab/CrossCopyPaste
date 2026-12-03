@@ -1,0 +1,6 @@
+# Runner labels newer than actionlint's built-in list.
+self-hosted-runner:
+  labels:
+    # GitHub's Xcode 27 image (GA 2026-10):
+    # https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/
+    - xcode-27

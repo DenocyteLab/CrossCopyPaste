@@ -1,0 +1,304 @@
+:host {
+  display: block;
+  container-type: inline-size;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+h2 {
+  font-size: 20px;
+}
+
+.count {
+  padding: 2px 9px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.add-short {
+  display: none;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 24px 16px;
+  border: 1px dashed var(--field-border);
+  border-radius: 14px;
+  text-align: center;
+}
+
+.empty strong {
+  font-weight: 600;
+}
+
+.empty .muted {
+  font-size: 14px;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Wide: a table of four columns. */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.6fr) minmax(0, 1.3fr) 150px;
+  align-items: center;
+  gap: 16px;
+  min-height: 69px;
+  padding: 12px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.row.header {
+  min-height: 0;
+  padding: 8px 0;
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.who {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rename {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rename .field {
+  min-height: 44px;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.seen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.seen-line,
+.seen-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seen-line {
+  font-weight: 500;
+}
+
+.seen-inline {
+  flex: none;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.act-arrow-up-right {
+  color: var(--accent-text);
+}
+
+.act-arrow-down-left {
+  color: var(--ok-text);
+}
+
+.sub ccopy-icon {
+  vertical-align: -2px;
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.buttons .btn {
+  font-size: 14px;
+}
+
+.buttons .btn-icon {
+  color: var(--text-2);
+}
+
+.btn-danger-outline {
+  padding: 0 14px;
+}
+
+.narrow {
+  display: none;
+}
+
+/* Local (Wi-Fi) or web (globe), on the corner of the device's icon. */
+.icon-chip {
+  position: relative;
+}
+
+.via {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.via-web {
+  background: var(--web-bg);
+  color: var(--web-fg);
+}
+
+.via-local {
+  background: var(--local-bg);
+  color: var(--local-fg);
+}
+
+.footnote {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.footnote .link-button {
+  font-size: 13px;
+}
+
+/* Narrow (phones): one stacked row per device, actions behind "More". */
+@container (max-width: 600px) {
+  .header,
+  .wide,
+  .wide-inline {
+    display: none !important;
+  }
+
+  .narrow {
+    display: revert;
+  }
+
+  .btn.narrow {
+    display: inline-flex;
+  }
+
+  .row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    min-height: 0;
+    padding: 10px 0;
+  }
+
+  .icon-chip {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .via {
+    right: -5px;
+    bottom: -5px;
+    width: 18px;
+    height: 18px;
+  }
+
+  .device {
+    gap: 10px;
+  }
+
+  .more {
+    margin-right: -8px;
+  }
+
+  .row.open .more {
+    background: var(--chip);
+  }
+
+  .buttons {
+    justify-content: stretch;
+    padding-left: 46px;
+  }
+
+  .row.open .buttons {
+    padding-top: 10px;
+  }
+
+  .buttons .btn,
+  .menu-btn {
+    flex: 1 1 0;
+  }
+
+  .add-long {
+    display: none;
+  }
+
+  .add-short {
+    display: inline;
+  }
+}

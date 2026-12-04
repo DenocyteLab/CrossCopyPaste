@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	footer1 = "We only email you about your account: codes you ask for, sign-ins, and changes to its security."
+	footer1 = "We only email you about your account: codes you ask for, sign-ins, and changes to it."
 	footer2 = "Cross Copy Paste · end-to-end encrypted clipboard"
 )
 

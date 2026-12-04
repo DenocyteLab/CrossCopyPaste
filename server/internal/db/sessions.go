@@ -33,6 +33,7 @@ const (
 type Browser struct {
 	Which []byte
 	Name  string
+	Host  string // the address it signed in at, like "clips.example.com"
 }
 
 // Session is a browser that's signed in, for the list in the web UI.
@@ -42,6 +43,7 @@ type Session struct {
 	SignedIn time.Time
 	LastSeen time.Time
 	Current  bool
+	Host     string
 }
 
 // CreateSession signs an account in and returns the session's cookie value. A
@@ -58,8 +60,8 @@ func (db *DB) CreateSession(accountID string, b Browser) (string, error) {
 			accountID, accountID, MaxSessions-1); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO sessions (hash, account_id, created, used, id, which, browser, signed_in, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-			hash(token), accountID, now, now, sessionID(), b.Which, b.Name, now)
+		_, err := tx.Exec(`INSERT INTO sessions (hash, account_id, created, used, id, which, browser, host, signed_in, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+			hash(token), accountID, now, now, sessionID(), b.Which, b.Name, b.Host, now)
 		return err
 	})
 	if err != nil {
@@ -77,8 +79,8 @@ func (db *DB) ContinueSession(accountID string, b Browser) (string, error) {
 	}
 	token := RandomToken()
 	now := db.now()
-	res, err := db.sql.Exec(`UPDATE sessions SET hash = ?, created = ?, used = ?, browser = ? WHERE account_id = ? AND which = ? AND `+sessionLives,
-		append([]any{hash(token), now.UnixMilli(), now.UnixMilli(), b.Name, accountID, b.Which}, sessionLivesAt(now)...)...)
+	res, err := db.sql.Exec(`UPDATE sessions SET hash = ?, created = ?, used = ?, browser = ?, host = ? WHERE account_id = ? AND which = ? AND `+sessionLives,
+		append([]any{hash(token), now.UnixMilli(), now.UnixMilli(), b.Name, b.Host, accountID, b.Which}, sessionLivesAt(now)...)...)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +137,7 @@ func (db *DB) KeepSession(token string) error {
 // Sessions are the browsers an account is signed in with, the one with this
 // cookie value first, then the last used.
 func (db *DB) Sessions(accountID, token string) ([]Session, error) {
-	rows, err := db.sql.Query(`SELECT id, browser, signed_in, used, hash = ? FROM sessions WHERE account_id = ? AND `+sessionLives+` ORDER BY hash = ? DESC, used DESC`,
+	rows, err := db.sql.Query(`SELECT id, browser, host, signed_in, used, hash = ? FROM sessions WHERE account_id = ? AND `+sessionLives+` ORDER BY hash = ? DESC, used DESC`,
 		append(append([]any{hash(token), accountID}, sessionLivesAt(db.now())...), hash(token))...)
 	if err != nil {
 		return nil, err
@@ -145,7 +147,7 @@ func (db *DB) Sessions(accountID, token string) ([]Session, error) {
 	for rows.Next() {
 		var s Session
 		var signedIn, used int64
-		if err := rows.Scan(&s.ID, &s.Browser, &signedIn, &used, &s.Current); err != nil {
+		if err := rows.Scan(&s.ID, &s.Browser, &s.Host, &signedIn, &used, &s.Current); err != nil {
 			return nil, err
 		}
 		s.SignedIn, s.LastSeen = time.UnixMilli(signedIn).UTC(), time.UnixMilli(used).UTC()

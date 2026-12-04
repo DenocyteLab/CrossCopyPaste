@@ -210,6 +210,9 @@ var migrations = []string{
 		account_id TEXT REFERENCES accounts (id) ON DELETE SET NULL -- which account used it
 	) STRICT;
 	CREATE INDEX promo_codes_by_account ON promo_codes (account_id);`,
+
+	// 0.3.1: the address each browser signed in at, like "clips.example.com".
+	`ALTER TABLE sessions ADD COLUMN host TEXT NOT NULL DEFAULT '';`,
 }
 
 func (db *DB) migrate() error {

@@ -93,6 +93,8 @@ export interface BrowserInfo {
   lastSeen: string;
   /** The one asking. */
   current: boolean;
+  /** On your own server: the address it signed in at, like "clips.example.com". */
+  host?: string;
 }
 
 export interface BrowserList {

@@ -33,7 +33,8 @@ func TestBrowsers(t *testing.T) {
 		return decode[browserList](t, body).Browsers
 	}
 	got := list()
-	if len(got) != 1 || !got[0].Current || got[0].Browser != "A browser" || got[0].ID == "" || got[0].SignedIn.IsZero() || got[0].LastSeen.IsZero() {
+	if len(got) != 1 || !got[0].Current || got[0].Browser != "A browser" || got[0].ID == "" || got[0].SignedIn.IsZero() || got[0].LastSeen.IsZero() ||
+		got[0].Host != "" { // always the same on the Cloud
 		t.Fatalf("one browser: %+v", got)
 	}
 
@@ -166,4 +167,20 @@ func (e *cloudEnv) accountID(email string) string {
 		e.t.Fatal(err)
 	}
 	return a.ID
+}
+
+// On your own server, each browser says the address it signed in at: at home,
+// or through a public one.
+func TestBrowserHost(t *testing.T) {
+	e := newTestEnv(t, 1<<20, nil)
+	e.setUp()
+	for _, host := range []string{"192.168.1.10:8443", "clips.example.com"} {
+		resp, body := e.web("POST", "/api/login", e.signedChallengeFor(proofLogin, e.key), "Host", host)
+		expect(t, resp, body, http.StatusOK)
+		resp, body = e.web("GET", "/api/browsers", nil, "Host", host) // its cookies are that address's
+		expect(t, resp, body, http.StatusOK)
+		if got := decode[browserList](t, body).Browsers; len(got) == 0 || !got[0].Current || got[0].Host != host {
+			t.Fatalf("signed in at %s: %+v", host, got)
+		}
+	}
 }

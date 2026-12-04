@@ -66,7 +66,7 @@ func (s *Server) setSession(w http.ResponseWriter, token, which string) {
 }
 
 func (s *Server) browser(r *http.Request, accountID, which string) db.Browser {
-	return db.Browser{Which: s.hmac("browser", accountID, which), Name: passkey.Browser(r.UserAgent())}
+	return db.Browser{Which: s.hmac("browser", accountID, which), Name: passkey.Browser(r.UserAgent()), Host: cleanHost(r.Host)}
 }
 
 // session returns the account the request's session is signed in to, and
@@ -102,6 +102,8 @@ type browserJSON struct {
 	SignedIn time.Time `json:"signedIn"`
 	LastSeen time.Time `json:"lastSeen"`
 	Current  bool      `json:"current"`
+	// On your own server: the address it signed in at. On the Cloud it's always the same.
+	Host string `json:"host,omitempty"`
 }
 
 func (s *Server) apiBrowsers(w http.ResponseWriter, r *http.Request, acct string) {
@@ -112,7 +114,11 @@ func (s *Server) apiBrowsers(w http.ResponseWriter, r *http.Request, acct string
 	}
 	out := []browserJSON{}
 	for _, b := range list {
-		out = append(out, browserJSON(b))
+		j := browserJSON{ID: b.ID, Browser: b.Browser, SignedIn: b.SignedIn, LastSeen: b.LastSeen, Current: b.Current}
+		if !s.cloud {
+			j.Host = b.Host
+		}
+		out = append(out, j)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"browsers": out, "now": s.auth.now().UTC()})
 }

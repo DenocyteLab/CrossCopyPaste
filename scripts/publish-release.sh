@@ -29,7 +29,10 @@ public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
 grep -qF "const releaseKey = \"$public\"" clients/cli/update.go || fail "That isn't the key in clients/cli/update.go."
 
 commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "There's no tag $tag here: git fetch --tags"
-[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft)" = true ] || fail "$tag isn't a draft."
+# GitHub shows drafts only to sign-ins that may change the repository's files.
+draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) ||
+	fail "Can't see a release $tag. Either its Release run on GitHub isn't done yet, or this GitHub sign-in can't see drafts (that needs Contents: Read and write)."
+[ "$draft" = true ] || fail "$tag is already published."
 
 dir=$(mktemp -d)
 trap 'rm -r "$dir"' EXIT

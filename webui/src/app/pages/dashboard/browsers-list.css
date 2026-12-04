@@ -46,7 +46,7 @@ ul {
 /* Wide: the same four columns as the devices above. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.6fr) minmax(0, 1.3fr) 150px;
+  grid-template-columns: minmax(0, 2.6fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 150px;
   align-items: center;
   gap: 16px;
   min-height: 69px;
@@ -89,6 +89,12 @@ ul {
 .sub {
   font-size: 13px;
   color: var(--text-2);
+}
+
+.host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .seen-line {

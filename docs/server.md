@@ -97,7 +97,7 @@ To use it away from home, publish it through a Cloudflare Tunnel you already run
 3. Under **TLS**, turn on **Disable TLS certificate verification** (**No TLS
    Verify** in older dashboards) and leave the rest as it is. The server uses
    its own certificate, which Cloudflare can't check.
-4. Save, then open `https://clips.your-domain.com` to finish setup there.
+4. Save, then open `https://ccopy.your-domain.com` to finish setup there.
 
 Clips are encrypted on your devices before they leave, so Cloudflare only
 relays scrambled data. Prefer a VPN? Tailscale or WireGuard work too: use the

@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -802,5 +803,50 @@ func TestCodesArePruned(t *testing.T) {
 	clk.advance(24 * time.Hour)
 	if err := db.PruneCodes(); err != nil || count("code_guesses") != 0 {
 		t.Fatalf("a day later: %v", err)
+	}
+}
+
+// A browser's list entry says the address it signed in at.
+func TestSessionHost(t *testing.T) {
+	db, _, _ := open(t)
+	a := account(t, db, "")
+	token, err := db.CreateSession(a.ID, Browser{Name: "Chrome on Windows", Host: "clips.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := db.Sessions(a.ID, token)
+	if err != nil || len(list) != 1 || list[0].Host != "clips.example.com" || list[0].Browser != "Chrome on Windows" {
+		t.Fatalf("%+v %v", list, err)
+	}
+}
+
+// A database made by an older server gets the newer steps, and keeps what's in it.
+func TestOlderDatabaseIsUpdated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{migrations[0], `PRAGMA user_version = 1`,
+		`INSERT INTO accounts (id, kdf, login_key, wrapped_key, created) VALUES ('a', '{"type":"secret"}', x'01', x'02', 0)`,
+		`INSERT INTO sessions (hash, account_id, id, browser, signed_in, kept, created, used) VALUES (x'aa', 'a', 's', 'Chrome on Windows', 1, 0, 1, 1)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+
+	clk := &fakeClock{t: time.UnixMilli(2)}
+	db, err := Open(path, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	db.sql.QueryRow(`PRAGMA user_version`).Scan(&version)
+	list, err := db.Sessions("a", "")
+	if version != len(migrations) || err != nil || len(list) != 1 || list[0].Browser != "Chrome on Windows" || list[0].Host != "" {
+		t.Fatalf("version %d, sessions %+v %v", version, list, err)
 	}
 }

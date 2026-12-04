@@ -43,6 +43,11 @@ const ACTIVE_FOR = 5 * 60_000;
                 <span class="icon-chip"><ccopy-icon name="globe" [size]="20" /></span>
                 <div class="who">
                   <span class="name">{{ row.name }}</span>
+                  @if (row.host) {
+                    <span class="sub host" [title]="'Signed in at ' + row.host">{{
+                      row.host
+                    }}</span>
+                  }
                   <span class="sub narrow"
                     ><span class="dot" [class]="'dot-' + row.dot"></span>{{ row.seen }} · since
                     {{ row.since }}</span
@@ -105,6 +110,7 @@ export class BrowsersList {
       return {
         id: b.id,
         name: b.browser,
+        host: b.host ?? '',
         current: b.current,
         seen: b.current ? 'Now' : ago(seen, now),
         when: when(seen, now),

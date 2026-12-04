@@ -59,7 +59,7 @@ ul {
 /* Wide: a table of four columns. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.6fr) minmax(0, 1.3fr) 150px;
+  grid-template-columns: minmax(0, 2.6fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 150px;
   align-items: center;
   gap: 16px;
   min-height: 69px;

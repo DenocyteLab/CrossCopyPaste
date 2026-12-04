@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// ccopy://setup#ccopy1-… from the web UI's join page (the QR code's link).
+    /// ccopy://setup#ccopy2-… from the web UI's join page (the QR code's link).
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { model.open(url) }
     }

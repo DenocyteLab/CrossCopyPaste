@@ -70,8 +70,8 @@ public enum AppError: Error, Equatable, LocalizedError {
 public struct DeviceInfo: Equatable, Sendable {
     public let id: String
     public let name: String
-    /// "local" when this device reaches the server directly on the home
-    /// network, "web" through a public address; nil from an older server.
+    /// "local" when this device reaches its own server directly on the home
+    /// network, "web" through a public address; nil on the Cloud.
     public var via: String?
     /// On Cross Copy Paste Cloud: what this device's account has.
     public var account: AccountInfo?
@@ -82,8 +82,8 @@ public struct ReceivedClip: Equatable, Sendable {
     public let from: String?
     /// The sender's app, like "windows/0.2.0"; nil for the web UI.
     public let fromApp: String?
-    /// Seconds since it was sent.
-    public let age: TimeInterval
+    /// When it was sent, by the sender's clock.
+    public let at: Date
 }
 
 /// Talks to a CrossCopyPaste server as one device: its own token, and the
@@ -94,17 +94,20 @@ public struct Client: Sendable {
     let key: Data
     /// Sent as X-Ccopy-App, like "ios/0.2.0", for the web UI's device list.
     let app: String
+    /// This device's name, for the clips it sends.
+    let name: String
     /// The server's own CA certificate (DER), when this device trusts it
     /// itself instead of through the system (directly on the home network).
     /// Nil: the system decides, as for a public certificate.
     public let ca: Data?
     let session: URLSession
 
-    public init(server: URL, token: String, key: Data, app: String, trusting ca: Data? = nil, session: URLSession? = nil) {
+    public init(server: URL, token: String, key: Data = Data(), app: String, name: String = "", trusting ca: Data? = nil, session: URLSession? = nil) {
         self.server = server
         self.token = token
         self.key = key
         self.app = app
+        self.name = name
         self.ca = ca
         self.session = session ?? ca.map(Self.trustingSession) ?? .shared
     }
@@ -114,17 +117,23 @@ public struct Client: Sendable {
     /// Cross Copy Paste Cloud, rather than your own server.
     public var isCloud: Bool { server == CloudAPI.url }
 
+    /// How far a clip's time may be from this device's: clips wait 10 minutes on
+    /// the Cloud, and a day at most on a server of your own. The rest is for
+    /// clocks that are off.
+    private var maxAge: TimeInterval { isCloud ? 30 * 60 : 25 * 3600 }
+
     /// Swaps the setup code's one-time token (this client's) for the device's
-    /// own. Once the device has used its own token, the setup code is dead.
-    public func claim() async throws -> (device: DeviceInfo, token: String) {
+    /// own, and the content key, wrapped with the setup code's secret. Once the
+    /// device has used its own token, the setup code is dead.
+    public func claim() async throws -> (device: DeviceInfo, token: String, wrappedKey: Data) {
         let claimed = try decode(ClaimJSON.self, try await call("POST", "/device/claim", body: Data("{}".utf8)))
-        guard !claimed.token.isEmpty else { throw AppError.message("The server didn't give this \(ThisDevice.name) a token. Is the server up to date?") }
-        return (DeviceInfo(id: claimed.id, name: claimed.name), claimed.token)
+        guard !claimed.token.isEmpty else { throw AppError.message("The server didn't give this \(ThisDevice.name) a token.") }
+        return (DeviceInfo(id: claimed.id, name: claimed.name), claimed.token, Base64URL.decode(claimed.wrappedKey) ?? Data())
     }
 
     /// A client like this one, with another token (the one `claim()` gave).
     public func with(token: String) -> Client {
-        Client(server: server, token: token, key: key, app: app, trusting: ca, session: session)
+        Client(server: server, token: token, key: key, app: app, name: name, trusting: ca, session: session)
     }
 
     /// This device's id and name; also checks the connection and that it's still allowed in.
@@ -167,7 +176,7 @@ public struct Client: Sendable {
     }
 
     /// Deletes the whole Cloud account, with a fresh signature from the
-    /// password (`CloudAPI.signedChallenge`).
+    /// password (`CloudAPI.signedToDelete`).
     public func deleteAccount(_ signed: [String: String]) async throws {
         do {
             _ = try await call("DELETE", "/device/account", body: try JSONEncoder().encode(signed))
@@ -179,7 +188,7 @@ public struct Client: Sendable {
     /// Encrypts `text` and sends it.
     @discardableResult
     public func send(_ text: String) async throws -> E2E.Sealed {
-        let sealed = try E2E.seal(text, key: key)
+        let sealed = try E2E.seal(text, key: key, header: E2E.Header(at: Int64(Date().timeIntervalSince1970 * 1000), from: name, app: app))
         let body = try JSONEncoder().encode(ClipBody(iv: sealed.iv, data: sealed.data, chars: sealed.chars))
         _ = try await call("PUT", "/clip", body: body)
         return sealed
@@ -190,8 +199,11 @@ public struct Client: Sendable {
         let data = try await call("GET", "/clip")
         if data.isEmpty { return nil }
         let clip = try decode(ClipJSON.self, data)
-        let text = try E2E.open(iv: clip.iv, data: clip.data, key: key)
-        return ReceivedClip(text: text, from: clip.from, fromApp: clip.fromApp, age: min(max(0, clip.age ?? 0), 10 * 365 * 86_400))
+        let now = Date()
+        let opened = try E2E.open(iv: clip.iv, data: clip.data, key: key, now: now, maxAge: maxAge)
+        let h = opened.header
+        return ReceivedClip(text: opened.text, from: h.from.isEmpty ? nil : h.from, fromApp: h.app.isEmpty ? nil : h.app,
+                            at: min(now, Date(timeIntervalSince1970: Double(h.at) / 1000)))
     }
 
     // MARK: - HTTP
@@ -218,6 +230,7 @@ public struct Client: Sendable {
         let id: String
         let name: String
         let token: String
+        let wrappedKey: String
     }
 
     private struct ClipBody: Encodable {
@@ -229,9 +242,6 @@ public struct Client: Sendable {
     private struct ClipJSON: Decodable {
         let iv: String
         let data: String
-        let from: String?
-        let fromApp: String?
-        let age: Double?
     }
 
     private struct ErrorJSON: Decodable {
@@ -262,7 +272,7 @@ public struct Client: Sendable {
         case 204: return Data()
         case 200 ..< 300: return data
         case 401: throw AppError.revoked
-        case 404, 405: throw AppError.message("The server is too old for this app. Update the server.")
+        case 404, 405: throw AppError.message("The server doesn't know this request. Update this app and the server.")
         default:
             if let e = try? JSONDecoder().decode(ErrorJSON.self, from: data), !e.error.isEmpty {
                 throw AppError.message(Self.sentence(e.error))
@@ -275,7 +285,7 @@ public struct Client: Sendable {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            throw AppError.message("The server's answer wasn't what this app expects. Is the server up to date?")
+            throw AppError.message("The server's answer wasn't what this app expects.")
         }
     }
 
@@ -306,14 +316,8 @@ public struct Client: Sendable {
 
     // MARK: - The server's own certificate
 
-    /// "4B:29:…": a certificate's SHA-256 fingerprint, as the server prints
-    /// its CA's in the log.
-    public static func fingerprint(_ der: Data) -> String {
-        SHA256.hash(data: der).map { String(format: "%02X", $0) }.joined(separator: ":")
-    }
-
     /// The DER bytes of the first certificate in PEM text, or nil.
-    public static func der(fromPEM data: Data) -> Data? {
+    static func der(fromPEM data: Data) -> Data? {
         guard let text = String(data: data, encoding: .utf8),
               let begin = text.range(of: "-----BEGIN CERTIFICATE-----"),
               let end = text.range(of: "-----END CERTIFICATE-----", range: begin.upperBound ..< text.endIndex)
@@ -323,16 +327,20 @@ public struct Client: Sendable {
     }
 
     #if canImport(Security)
-    /// Sets this device up with `code`: swaps its token for the device's own
-    /// and connects once with it, which finishes the setup on the server and
-    /// kills the code. If the system doesn't trust the server's certificate,
-    /// the server's own CA is trusted instead: `ca`, or the one whose
-    /// fingerprint is in the code.
-    public static func setUp(_ code: SetupCode, app: String, trusting ca: Data? = nil) async throws -> (device: DeviceInfo, token: String, ca: Data?) {
-        let setup = Client(server: code.url, token: code.token, key: code.key, app: app, trusting: ca)
+    /// Sets this device up with `code`: swaps its token for the device's own and
+    /// the content key, and connects once with it, which finishes the setup on
+    /// the server and kills the code. If the system doesn't trust the server's
+    /// certificate, the one whose fingerprint is in the code is.
+    public static func setUp(_ code: SetupCode, app: String) async throws -> (device: DeviceInfo, token: String, key: Data, ca: Data?) {
+        try await setUp(code, app: app, trusting: nil)
+    }
+
+    private static func setUp(_ code: SetupCode, app: String, trusting ca: Data?) async throws -> (device: DeviceInfo, token: String, key: Data, ca: Data?) {
+        let setup = Client(server: code.url, token: code.token, app: app, trusting: ca)
         do {
-            let token = try await setup.claim().token
-            return (try await setup.with(token: token).device(), token, ca)
+            let claimed = try await setup.claim()
+            let key = try CloudKeys.setupKey(secret: code.secret, wrapped: claimed.wrappedKey)
+            return (try await setup.with(token: claimed.token).device(), claimed.token, key, ca)
         } catch AppError.untrusted where ca == nil && code.caSHA256 != nil {
             let own = try await fetchCA(server: code.url)
             guard Data(SHA256.hash(data: own)) == code.caSHA256 else {
@@ -344,7 +352,7 @@ public struct Client: Sendable {
 
     /// Fetches the server's own CA certificate (DER) without checking the
     /// connection: its fingerprint has to be checked before trusting it.
-    public static func fetchCA(server: URL) async throws -> Data {
+    static func fetchCA(server: URL) async throws -> Data {
         guard let url = URL(string: server.absoluteString + "/ca.crt") else { throw AppError.message("The server address isn't valid.") }
         let session = URLSession(configuration: .ephemeral, delegate: ServerTrust(.unchecked), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
@@ -356,13 +364,13 @@ public struct Client: Sendable {
             throw AppError.unreachable(host: host(of: server))
         }
         guard (response as? HTTPURLResponse)?.statusCode == 200, let der = certificate(data) else {
-            throw AppError.message("The server didn't send its certificate. Is the server up to date?")
+            throw AppError.message("The server didn't send its certificate.")
         }
         return der
     }
 
     /// The DER bytes of the certificate in `data` (PEM or DER), if it is one.
-    public static func certificate(_ data: Data) -> Data? {
+    static func certificate(_ data: Data) -> Data? {
         let der = der(fromPEM: data) ?? data
         return SecCertificateCreateWithData(nil, der as CFData) == nil ? nil : der
     }

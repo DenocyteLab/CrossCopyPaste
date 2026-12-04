@@ -347,6 +347,57 @@ component Card inherits Rectangle {
     border-color: Theme.border;
 }
 
+// A yellow box with a warning sign, and a link when there's something to do.
+component WarnBox inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> link;
+    callback link-clicked();
+    border-radius: 16px;
+    background: Theme.warn-soft;
+    border-width: 1px;
+    border-color: Theme.warn-border;
+    accessible-role: groupbox;
+    accessible-label: title;
+    HorizontalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Icon { d: Icons.warn; stroke: Theme.accent-text; }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.warn-text;
+                font-size: 14px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.text;
+                color: Theme.warn-text;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if root.link != "": HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                LinkText {
+                    text: root.link;
+                    font-size: 14px;
+                    font-weight: 600;
+                    clicked => { root.link-clicked(); }
+                }
+            }
+        }
+    }
+}
+
 component Divider inherits Rectangle {
     height: 1px;
     background: Theme.divider;
@@ -1043,7 +1094,7 @@ component JoinRow inherits HorizontalLayout {
     }
 }
 
-export enum Screen { setup, trust, join, home }
+export enum Screen { setup, join, home }
 
 export component AppWindow inherits Window {
     title: "Cross Copy Paste";
@@ -1074,13 +1125,6 @@ export component AppWindow inherits Window {
     in property <string> join-leaves;
     callback join();
     callback join-cancel();
-    // Trusting the server's own certificate (directly on your network).
-    in property <string> trust-host;
-    in property <string> fingerprint;
-    callback trust();
-    callback choose-ca();
-    callback trust-back();
-
     // Cross Copy Paste Cloud: signing in (step 0), or creating an account:
     // the email (1), the emailed code (2), a password (3).
     in property <bool> own-server;
@@ -1220,6 +1264,13 @@ export component AppWindow inherits Window {
                         width: min(560px, root.width - 48px);
                         spacing: 20px;
                         Header { logo: root.logo; }
+
+                        if root.screen == Screen.setup && root.setup-notice != "": WarnBox {
+                            title: "This PC’s settings can’t be used";
+                            text: root.setup-notice;
+                            link: "Edit config.ini";
+                            link-clicked => { root.edit-config(); }
+                        }
 
                         if root.screen == Screen.setup && !root.own-server: Card {
                             VerticalLayout {
@@ -1612,12 +1663,6 @@ export component AppWindow inherits Window {
                                     color: Theme.text2;
                                     font-size: 14px;
                                 }
-                                if root.setup-notice != "": Text {
-                                    text: root.setup-notice;
-                                    color: Theme.accent-text;
-                                    font-size: 14px;
-                                    wrap: word-wrap;
-                                }
                                 Step { number: "1"; text: "On any device, open your server's web UI and choose Add device."; }
                                 Step { number: "2"; text: "Name this PC, choose Copy next to its setup code, and paste it here."; }
                                 Text {
@@ -1705,38 +1750,9 @@ export component AppWindow inherits Window {
                                         if root.join-leaves != "": JoinRow { label: "This PC leaves"; value: root.join-leaves; }
                                     }
                                 }
-                                Rectangle {
-                                    border-radius: 16px;
-                                    background: Theme.warn-soft;
-                                    border-width: 1px;
-                                    border-color: Theme.warn-border;
-                                    HorizontalLayout {
-                                        padding: 14px;
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        spacing: 12px;
-                                        VerticalLayout {
-                                            alignment: start;
-                                            Icon { d: Icons.warn; stroke: Theme.accent-text; }
-                                        }
-                                        VerticalLayout {
-                                            spacing: 2px;
-                                            horizontal-stretch: 1;
-                                            Text {
-                                                text: "Only continue if you just chose Add device yourself.";
-                                                color: Theme.warn-text;
-                                                font-size: 14px;
-                                                font-weight: 600;
-                                                wrap: word-wrap;
-                                            }
-                                            Text {
-                                                text: "Whoever made this code can read what this PC sends.";
-                                                color: Theme.warn-text;
-                                                font-size: 14px;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
+                                WarnBox {
+                                    title: "Only continue if you just chose Add device yourself.";
+                                    text: "Whoever made this code can read what this PC sends.";
                                 }
                                 HorizontalLayout {
                                     spacing: 20px;
@@ -1755,80 +1771,6 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if root.screen == Screen.trust: Card {
-                            VerticalLayout {
-                                padding: 24px;
-                                spacing: 16px;
-                                Text {
-                                    text: "Trust your server's certificate?";
-                                    color: Theme.text;
-                                    font-size: 22px;
-                                    font-weight: 600;
-                                    accessible-role: text;
-                                }
-                                Text {
-                                    text: "You're reaching " + root.trust-host + " directly on your network, where it uses its own certificate. Check that this fingerprint matches the one in the server log:";
-                                    color: Theme.text2;
-                                    font-size: 14px;
-                                    wrap: word-wrap;
-                                }
-                                Rectangle {
-                                    border-radius: 14px;
-                                    background: Theme.field;
-                                    border-width: 1px;
-                                    border-color: Theme.field-border;
-                                    HorizontalLayout {
-                                        padding: 14px;
-                                        padding-left: 16px;
-                                        spacing: 12px;
-                                        Icon {
-                                            d: Icons.shield;
-                                            stroke: Theme.accent-text;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-                                        Text {
-                                            text: root.fingerprint;
-                                            color: Theme.text;
-                                            font-family: Theme.mono;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                            horizontal-stretch: 1;
-                                        }
-                                    }
-                                }
-                                Text {
-                                    text: "Through a Cloudflare Tunnel this isn't needed.";
-                                    color: Theme.text2;
-                                    font-size: 13px;
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    PrimaryButton {
-                                        text: root.connecting ? "Connecting…" : "Trust and connect";
-                                        enabled: !root.connecting;
-                                        clicked => { root.trust(); }
-                                    }
-                                    OutlineButton {
-                                        h: 44px;
-                                        text: "Choose ca.crt…";
-                                        clicked => { root.choose-ca(); }
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    LinkText {
-                                        text: "Back";
-                                        vertical-alignment: center;
-                                        clicked => { root.trust-back(); }
-                                    }
-                                }
-                                if root.setup-hint != "": Text {
-                                    text: root.setup-hint;
-                                    color: root.setup-hint-is-error ? Theme.bad : Theme.text2;
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
                         HorizontalLayout {
                             spacing: 10px;
                             Icon {
@@ -1837,7 +1779,7 @@ export component AppWindow inherits Window {
                                 stroke: Theme.accent-text;
                             }
                             Text {
-                                text: root.own-server || root.screen == Screen.trust || root.screen == Screen.join
+                                text: root.own-server || root.screen == Screen.join
                                     ? "Clips are encrypted on your devices. The server, and anything in between, only ever sees scrambled data."
                                     : "Your password never leaves this PC. Clips are encrypted here, so nobody else can read them.";
                                 color: Theme.text2;
@@ -1846,8 +1788,8 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
                         }
-                        if root.screen != Screen.join && (root.own-server || root.screen == Screen.trust || root.cloud-step != 4): Divider { }
-                        if root.screen != Screen.join && (root.own-server || root.screen == Screen.trust): HorizontalLayout {
+                        if root.screen != Screen.join && (root.own-server || root.cloud-step != 4): Divider { }
+                        if root.screen != Screen.join && root.own-server: HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
                             if !root.can-cancel: Text {

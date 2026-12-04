@@ -1,6 +1,6 @@
 # Builds ccopy-cloud with the web app in it, and publishes it as the package
-# ghcr.io/<owner>/crosscopypaste-cloud, which the server gets it from
-# (deploy/cloud/update.sh).
+# ghcr.io/<owner>/crosscopypaste-cloud. scripts/cloud-update.sh checks that it
+# was made here, and deploy/cloud/update.sh installs it on the server.
 name: Cloud build
 
 on:
@@ -61,6 +61,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,9 +73,11 @@ jobs:
           name: ccopy-cloud
           path: out
       - name: Publish it
+        id: publish
         env:
           TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           chmod 755 out/ccopy-cloud
           install -m 755 deploy/cloud/update.sh out/
           cp deploy/cloud/ccopy-cloud.service deploy/cloud/ccopy-cloud.env.example out/
@@ -86,5 +90,13 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t "$image:latest" -t "$image:${GITHUB_SHA::7}" out
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image:${GITHUB_SHA::7}"
+          docker push "$image:${GITHUB_SHA::7}" | tee "$RUNNER_TEMP/push.log"
           docker push "$image:latest"
+          digest=$(sed -n 's/.* digest: \(sha256:[0-9a-f]\{64\}\) .*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
+          [ -n "$digest" ] || { echo "::error::No digest"; exit 1; }
+          { echo "image=$image"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+      - name: Say where it was built
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.publish.outputs.image }}
+          subject-digest: ${{ steps.publish.outputs.digest }}

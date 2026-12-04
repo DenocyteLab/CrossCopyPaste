@@ -61,12 +61,15 @@ In a script, pipe the email and password in, a line each:
 
 1. In your server's web UI, choose **Add device**, name this machine, and copy
    its setup code.
-2. Run `ccopy setup` and paste the code. It isn't shown as you paste, since it
-   holds the key to your clips. If this machine is set up with something else
-   already, it asks before changing that (in a script, add `--yes`).
+2. Run `ccopy setup` and paste the code. It isn't shown as you paste, since it's a
+   secret until it's used. If this machine is set up with something else
+   already, it asks before changing that.
 
 `ccopy setup` connects once, which uses up the code. (A setup code from the
 Cloud's **Add device** works too.)
+
+In a script, pipe the code in: `printf '%s\n' "$CODE" | ccopy setup --yes`. It isn't
+taken from the command line, where other programs on the machine could see it.
 
 Either way, `ccopy` writes `~/.config/ccopy/config` (mode `600`) with the server
 address, this machine's own token and the content key.
@@ -102,8 +105,9 @@ ccopy update
 ```
 
 It checks the [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest),
-downloads the file for your system, checks it against the release's
-`SHA256SUMS.txt`, runs it once, and only then replaces itself. On Unraid it
+downloads the file for your system, and checks it against the release's
+`SHA256SUMS.txt`, which is signed with a key that isn't on GitHub. Then it runs the
+new `ccopy` once, and only then replaces itself. On Unraid it
 also updates `/boot/config/ccopy/ccopy`, so the new version stays after a reboot.
 If `ccopy` is somewhere only root can write to, like `/usr/local/bin` on most
 Linux machines, run `sudo ccopy update`.
@@ -120,10 +124,8 @@ Linux machines, run `sudo ccopy update`.
 | `CCOPY_URL` | The server, `https://host[:port]`. |
 | `CCOPY_TOKEN` | This machine's own token. A secret. |
 | `CCOPY_KEY` | The key your clips are encrypted with. A secret. |
+| `CCOPY_NAME` | This machine's name, which its clips say they're from. |
 | `CCOPY_CA` | The server's own certificate, when you use it directly on your network (relative to the config's folder). |
-
-Config files from the old `ccopy` script (with a token but no key) don't work any
-more: run `ccopy setup` again.
 
 HTTPS proxies set in `HTTPS_PROXY` are used. Only the encrypted clip passes
 through them.

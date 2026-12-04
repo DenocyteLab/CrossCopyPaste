@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 pub const CLOUD_URL: &str = "https://crosscopypaste.com";
 const HKDF_SALT: &[u8] = b"CrossCopyPaste";
 const WRAP_AAD: &[u8] = b"ccopy v2 wrap";
-pub const LOGIN_PREFIX: &str = "ccopy v2 login:";
 /// What passkeys are asked to evaluate with PRF, and the HKDF info that
 /// turns the result into the passkey's wrap key (docs/protocol.md, Passkeys).
 pub const PASSKEY_PRF_INPUT: &[u8] = b"ccopy v2 passkey";
@@ -86,9 +85,10 @@ impl Keys {
         self.signing.public_key().as_ref().to_vec()
     }
 
-    /// Signs a challenge from /api/login/start.
-    pub fn sign(&self, challenge: &str) -> Vec<u8> {
-        self.signing.sign(format!("{LOGIN_PREFIX}{challenge}").as_bytes()).as_ref().to_vec()
+    /// Signs a challenge from /api/login/start, for one purpose: "login" or
+    /// "delete-account".
+    pub fn sign(&self, purpose: &str, challenge: &str) -> Vec<u8> {
+        self.signing.sign(format!("ccopy v2 {purpose}:{challenge}").as_bytes()).as_ref().to_vec()
     }
 }
 
@@ -114,6 +114,13 @@ pub fn passkey_wrap_key(prf: &[u8]) -> [u8; 32] {
     hkdf32(prf, PASSKEY_INFO)
 }
 
+/// The content key that comes with this PC's token, opened with the setup
+/// code's secret.
+pub fn setup_key(secret: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, String> {
+    unwrap(wrapped, &hkdf32(secret, "ccopy v2 setup"))
+        .map_err(|_| "The setup code didn't open the key to your clips. Add this PC again in the web UI.".into())
+}
+
 /// IV (12 random bytes) ‖ AES-256-GCM(wrap key, content key), "ccopy v2 wrap" as additional data.
 pub fn wrap(content: &[u8], wrap_key: &[u8], iv: Option<[u8; 12]>) -> Vec<u8> {
     let iv = iv.unwrap_or_else(|| {
@@ -129,7 +136,7 @@ pub fn wrap(content: &[u8], wrap_key: &[u8], iv: Option<[u8; 12]>) -> Vec<u8> {
 
 pub fn unwrap(wrapped: &[u8], wrap_key: &[u8]) -> Result<Vec<u8>, String> {
     if wrapped.len() != 12 + KEY_BYTES + 16 {
-        return Err("The server's wrapped key isn't one. Is Cross Copy Paste up to date?".into());
+        return Err("The server's wrapped key isn't one.".into());
     }
     let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, wrap_key).expect("a 32-byte key"));
     let iv: [u8; 12] = wrapped[..12].try_into().expect("12 bytes");
@@ -347,7 +354,7 @@ impl CloudApi {
         let (challenge, keys) = self.start(email, password)?;
         let body = serde_json::json!({
             "challenge": challenge,
-            "signature": proto::b64url(&keys.sign(&challenge)),
+            "signature": proto::b64url(&keys.sign("login", &challenge)),
             "device": { "name": device_name },
         });
         self.session(self.http.request("POST", "/api/login", Some(serde_json::to_vec(&body).expect("JSON")))?, &keys, false)
@@ -380,9 +387,9 @@ impl CloudApi {
     }
 
     /// A fresh signature from the password, for deleting the account.
-    pub fn signed_challenge(&self, email: &str, password: &str) -> Result<serde_json::Value, CloudError> {
+    pub fn signed_to_delete(&self, email: &str, password: &str) -> Result<serde_json::Value, CloudError> {
         let (challenge, keys) = self.start(email, password)?;
-        Ok(serde_json::json!({ "challenge": challenge, "signature": proto::b64url(&keys.sign(&challenge)) }))
+        Ok(serde_json::json!({ "challenge": challenge, "signature": proto::b64url(&keys.sign("delete-account", &challenge)) }))
     }
 
     fn start(&self, email: &str, password: &str) -> Result<(String, Keys), CloudError> {
@@ -396,7 +403,7 @@ impl CloudApi {
         if status != 200 {
             return Err(failure(status, &data).into());
         }
-        let s: Start = serde_json::from_slice(&data).map_err(|_| "The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?".to_string())?;
+        let s: Start = serde_json::from_slice(&data).map_err(|_| "The server's answer wasn't what this app expects.".to_string())?;
         Ok((s.challenge, Keys::new(&unlock_key(password, &s.kdf)?)))
     }
 
@@ -416,7 +423,7 @@ impl CloudApi {
             token: String,
             wrapped_key: String,
         }
-        let s: Signed = serde_json::from_slice(&data).map_err(|_| "The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?".to_string())?;
+        let s: Signed = serde_json::from_slice(&data).map_err(|_| "The server's answer wasn't what this app expects.".to_string())?;
         let wrapped = proto::unb64url(&s.wrapped_key).ok_or("The server's wrapped key isn't one.".to_string())?;
         Ok(Session { name: s.name, token: s.token, key: unwrap(&wrapped, &keys.wrap_key)? })
     }
@@ -466,7 +473,7 @@ impl PasskeyRequest {
         struct Wrapper {
             public_key: Options,
         }
-        let bad = || "The server's passkey request wasn't what this app expects. Is Cross Copy Paste up to date?".to_string();
+        let bad = || "The server's passkey request wasn't what this app expects.".to_string();
         let o = serde_json::from_slice::<Wrapper>(data).map_err(|_| bad())?.public_key;
         if o.challenge.is_empty() || o.rp_id.is_empty() {
             return Err(bad());
@@ -586,7 +593,7 @@ fn passkey_session(data: &[u8], answer: &PasskeyAnswer, kept: Option<&KeptPasske
         passkey_wrapped_key: Option<String>,
         browser_wrapped_key: Option<String>,
     }
-    let s: Signed = serde_json::from_slice(data).map_err(|_| "The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?".to_string())?;
+    let s: Signed = serde_json::from_slice(data).map_err(|_| "The server's answer wasn't what this app expects.".to_string())?;
     let open = |wrapped: &Option<String>, key: Option<Vec<u8>>| unwrap(&proto::unb64url(wrapped.as_deref()?)?, &key?).ok();
     let by_prf = open(&s.passkey_wrapped_key, answer.prf.as_deref().map(|prf| passkey_wrap_key(prf).to_vec()));
     let unlocked = by_prf.or_else(|| open(&s.browser_wrapped_key, kept.map(|k| k.key.clone())));
@@ -654,7 +661,7 @@ mod tests {
         let keys = Keys::new(&unhex(UNLOCK));
         assert_eq!(proto::b64url(&keys.public_key()), "3UKv9tER1PLiDcjZRRzsQKh0TPPlLaVfWB7_olja9xY");
         assert_eq!(
-            proto::b64url(&keys.sign("test-challenge")),
+            proto::b64url(&keys.sign("login", "test-challenge")),
             "qk3yyxih2QtS_dNLU_zXgM23V5s1ocpSGCjzkpgautOjI29pqKDr-6wUtyHjLjBmqOCPTk7v9Dhl4JRX8fqFBw"
         );
         assert_eq!(hex(&keys.wrap_key), "2cc0a8282b7cb7a9dbd0493900e80fcca8a7710b9042f68765348f7443a58cc4");
@@ -781,6 +788,15 @@ mod tests {
         assert_eq!(full, CloudError::PlanFull { plan: "free".into(), limit: 3, devices: vec!["Pixel 9".into(), "Laptop".into()] });
         assert!(full.message().starts_with("Your free plan has room for 3 devices"));
         assert!(plan_full(br#"{"error":"x"}"#).is_none());
+    }
+
+    #[test]
+    fn a_setup_codes_secret_opens_the_content_key() {
+        let secret: Vec<u8> = (0x60..0x80).collect();
+        let wrapped = proto::unb64url("AAECAwQFBgcICQoLm554W_ilCxLpsgT8u_T6HJ9vw8a1p-3A6Is1qtdm9nxkvI-y-ts5ZZu3FRVtqVNy").unwrap();
+        assert_eq!(proto::b64url(&setup_key(&secret, &wrapped).unwrap()), "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA");
+        assert!(setup_key(&[0; 32], &wrapped).unwrap_err().contains("setup code"));
+        assert!(setup_key(&secret, &[]).is_err());
     }
 
     /// A setup code for somebody else's account isn't joined without asking.

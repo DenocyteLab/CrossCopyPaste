@@ -88,7 +88,7 @@ const PLATFORMS: Platform[] = [
 const DEVICES: { name: string; icon: IconName; text: string }[] = [
   { name: 'Android', icon: 'android', text: 'Scan the QR code with the Camera app, then tap Open Cross Copy Paste.' },
   { name: 'iPhone', icon: 'iphone', text: 'Same as Android: scan with the Camera app and open the Cross Copy Paste app.' },
-  { name: 'Windows', icon: 'desktop', text: 'Open Settings from the tray icon, paste the setup code and click Save.' },
+  { name: 'Windows', icon: 'desktop', text: 'Click the tray icon, paste the setup code and click Connect.' },
   { name: 'Linux and Mac terminal', icon: 'terminal', text: 'Run ccopy setup and paste the setup code.' },
 ];
 

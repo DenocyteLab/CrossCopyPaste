@@ -14,6 +14,7 @@ type config struct {
 	URL   string // CCOPY_URL
 	Token string // CCOPY_TOKEN: this device's own token
 	Key   string // CCOPY_KEY: the content key, base64url
+	Name  string // CCOPY_NAME: this device's name
 	CA    string // CCOPY_CA: the server's own CA, for using it directly on your network
 }
 
@@ -66,6 +67,8 @@ func loadConfig(path string) (config, error) {
 			c.Token = v
 		case "CCOPY_KEY":
 			c.Key = v
+		case "CCOPY_NAME":
+			c.Name = v
 		case "CCOPY_CA":
 			c.CA = v
 		}
@@ -73,10 +76,7 @@ func loadConfig(path string) (config, error) {
 	if err := sc.Err(); err != nil {
 		return config{}, err
 	}
-	switch {
-	case c.Token != "" && c.Key == "":
-		return config{}, errors.New("this config is from the old ccopy, before end-to-end encryption. Set this machine up again: ccopy setup")
-	case c.URL == "" || c.Token == "" || c.Key == "":
+	if c.URL == "" || c.Token == "" || c.Key == "" {
 		return config{}, fmt.Errorf("%s is incomplete. Set this machine up again: ccopy setup", path)
 	}
 	if c.CA != "" && !filepath.IsAbs(c.CA) {
@@ -92,7 +92,7 @@ func (c config) save(path string) error {
 	}
 	body := "# Cross Copy Paste: ccopy's settings, written by `ccopy login` or `ccopy setup`.\n" +
 		"# CCOPY_TOKEN and CCOPY_KEY are secrets: this device's token, and the key to your clips.\n" +
-		"CCOPY_URL=" + c.URL + "\nCCOPY_TOKEN=" + c.Token + "\nCCOPY_KEY=" + c.Key + "\n"
+		"CCOPY_URL=" + c.URL + "\nCCOPY_TOKEN=" + c.Token + "\nCCOPY_KEY=" + c.Key + "\nCCOPY_NAME=" + cleanName(c.Name) + "\n"
 	if c.CA != "" {
 		body += "CCOPY_CA=" + c.CA + "\n"
 	}
@@ -128,7 +128,7 @@ func (c config) client() (*client, error) {
 	}
 	cl, err := newClient(c.URL, c.Token, key, ca)
 	if err == nil {
-		cl.cloud = strings.TrimRight(c.URL, "/") == cloudURL()
+		cl.cloud, cl.name = strings.TrimRight(c.URL, "/") == cloudURL(), c.Name
 	}
 	return cl, err
 }

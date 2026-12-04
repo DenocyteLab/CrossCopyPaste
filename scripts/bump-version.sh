@@ -20,3 +20,4 @@ perl -0pi -e "s/MARKETING_VERSION: [0-9.]+/MARKETING_VERSION: $v/" clients/apple
 
 echo "Version set to $v (Android versionCode $code). Next:"
 echo "  git commit -am \"Release v$v\" && git tag v$v && git push origin master v$v"
+echo "and when its Release workflow is done: scripts/publish-release.sh v$v"

@@ -90,16 +90,16 @@ func TestSetupCodeReplacedAfterTooManyFailures(t *testing.T) {
 func TestLoginSignature(t *testing.T) {
 	a, clk, _ := newTestAuth()
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	sign := func(c string) []byte { return ed25519.Sign(priv, []byte(loginMessagePrefix+c)) }
+	sign := func(c string) []byte { return ed25519.Sign(priv, proofMessage(proofLogin, c)) }
 
 	c := a.Challenge("acct")
 	if who, ok := a.ChallengeAccount(c); !ok || who != "acct" {
 		t.Fatalf("ChallengeAccount: %q %v", who, ok)
 	}
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, sign(c)); err != nil {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, sign(c)); err != nil {
 		t.Fatalf("good signature: %v", err)
 	}
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
 		t.Fatalf("challenge reused: %v", err)
 	}
 	if _, ok := a.ChallengeAccount(c); ok {
@@ -108,43 +108,52 @@ func TestLoginSignature(t *testing.T) {
 
 	// A challenge only works for the account it was handed out for.
 	c = a.Challenge("other")
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
 		t.Fatalf("another account's challenge: %v", err)
+	}
+
+	// A signature made for one thing isn't good for another.
+	for _, other := range []string{proofPassword, proofDelete, proofPasskey, proofSecret} {
+		c = a.Challenge("acct")
+		if err := a.VerifySignature(other, "acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadSignature) {
+			t.Fatalf("a sign-in's signature for %s: %v", other, err)
+		}
+		clk.advance(loginRetryDelay)
 	}
 
 	c = a.Challenge("acct")
 	_, wrong, _ := ed25519.GenerateKey(nil)
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, ed25519.Sign(wrong, []byte(loginMessagePrefix+c))); !errors.Is(err, errBadSignature) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, ed25519.Sign(wrong, proofMessage(proofLogin, c))); !errors.Is(err, errBadSignature) {
 		t.Fatalf("wrong key: %v", err)
 	}
 	c = a.Challenge("acct")
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errThrottled) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errThrottled) {
 		t.Fatalf("straight after a failure: %v", err)
 	}
 	// Other accounts aren't held up.
 	otherPub, otherPriv, _ := ed25519.GenerateKey(nil)
 	c = a.Challenge("other")
-	if err := a.VerifySignature("other", "1.2.3.4", otherPub, c, ed25519.Sign(otherPriv, []byte(loginMessagePrefix+c))); err != nil {
+	if err := a.VerifySignature(proofLogin, "other", "1.2.3.4", otherPub, c, ed25519.Sign(otherPriv, proofMessage(proofLogin, c))); err != nil {
 		t.Fatalf("another account after this one failed: %v", err)
 	}
 	clk.advance(loginRetryDelay)
 
 	c = a.Challenge("acct")
 	clk.advance(challengeTTL)
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, c, sign(c)); !errors.Is(err, errBadChallenge) {
 		t.Fatalf("expired challenge: %v", err)
 	}
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, "made-up", sign("made-up")); !errors.Is(err, errBadChallenge) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, "made-up", sign("made-up")); !errors.Is(err, errBadChallenge) {
 		t.Fatalf("made-up challenge: %v", err)
 	}
-	if err := a.VerifySignature("acct", "1.2.3.4", nil, a.Challenge("acct"), nil); !errors.Is(err, errBadSignature) {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", nil, a.Challenge("acct"), nil); !errors.Is(err, errBadSignature) {
 		t.Fatalf("no key: %v", err)
 	}
 	clk.advance(loginRetryDelay)
 
 	// A challenge for an address with no account never works.
 	c = a.Challenge("none-x")
-	if err := a.VerifySignature("none-x", "1.2.3.4", nil, c, sign(c)); !errors.Is(err, errBadSignature) {
+	if err := a.VerifySignature(proofLogin, "none-x", "1.2.3.4", nil, c, sign(c)); !errors.Is(err, errBadSignature) {
 		t.Fatalf("no account: %v", err)
 	}
 }

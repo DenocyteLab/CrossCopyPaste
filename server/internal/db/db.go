@@ -89,15 +89,18 @@ func (db *DB) Close() error {
 }
 
 // migrations are the schema's versions, in order; PRAGMA user_version says
-// how many have been applied. Only ever add to the end.
+// how many have been applied. Once there are databases to keep, only ever add
+// to the end.
 var migrations = []string{
 	`CREATE TABLE accounts (
-		id          TEXT PRIMARY KEY,         -- a UUID
-		email       TEXT UNIQUE,              -- NULL for a self-hosted server's account
-		kdf         TEXT NOT NULL,            -- JSON: how clients make the unlock key (docs/protocol.md)
-		login_key   BLOB NOT NULL,            -- the Ed25519 public sign-in key
-		wrapped_key BLOB NOT NULL,            -- the content key, wrapped
-		created     INTEGER NOT NULL          -- Unix milliseconds, like every time here
+		id               TEXT PRIMARY KEY,    -- a UUID
+		email            TEXT UNIQUE,         -- NULL for a self-hosted server's account
+		kdf              TEXT NOT NULL,       -- JSON: how clients make the unlock key (docs/protocol.md)
+		login_key        BLOB NOT NULL,       -- the Ed25519 public sign-in key
+		wrapped_key      BLOB NOT NULL,       -- the content key, wrapped
+		plan             TEXT NOT NULL DEFAULT 'free',
+		created          INTEGER NOT NULL,    -- Unix milliseconds, like every time here
+		password_changed INTEGER              -- Cloud: for the account page
 	) STRICT;
 
 	CREATE TABLE devices (
@@ -106,7 +109,9 @@ var migrations = []string{
 		name           TEXT NOT NULL,
 		token_hash     BLOB UNIQUE,           -- its own token's; NULL until it claims one
 		setup_hash     BLOB UNIQUE,           -- its setup code's token's, until setup completes
+		setup_key      BLOB,                  -- the content key, wrapped with its setup code's secret, until setup completes
 		setup_expires  INTEGER,               -- set until it first uses its own token
+		install        BLOB,                  -- which phone it is, scrambled with the server's key for this account only; NULL if the app doesn't say
 		app            TEXT NOT NULL DEFAULT '',
 		host           TEXT NOT NULL DEFAULT '',
 		created        INTEGER NOT NULL,
@@ -116,29 +121,43 @@ var migrations = []string{
 		last_action_at INTEGER
 	) STRICT;
 	CREATE INDEX devices_by_account ON devices (account_id);
+	CREATE UNIQUE INDEX devices_by_install ON devices (account_id, install) WHERE install IS NOT NULL;
 
+	-- The browsers an account is signed in with (sessions.go).
 	CREATE TABLE sessions (
 		hash       BLOB PRIMARY KEY,          -- of the cookie's value
 		account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+		id         TEXT NOT NULL,             -- random, for the list
+		which      BLOB,                      -- which browser: its cookie, scrambled for this account; NULL if unknown
+		browser    TEXT NOT NULL,             -- "Chrome on Windows"
+		signed_in  INTEGER NOT NULL,          -- when a person did
+		kept       INTEGER NOT NULL,          -- 1: it stays signed in
 		created    INTEGER NOT NULL,
 		used       INTEGER NOT NULL
 	) STRICT;
-	CREATE INDEX sessions_by_account ON sessions (account_id);`,
+	CREATE INDEX sessions_by_account ON sessions (account_id);
+	CREATE UNIQUE INDEX sessions_by_id ON sessions (account_id, id);
+	CREATE UNIQUE INDEX sessions_by_browser ON sessions (account_id, which) WHERE which IS NOT NULL;
 
-	// What each Cloud plan allows: settings an admin can change (plans.go).
-	`CREATE TABLE plans (
+	-- The server's own settings (settings.go).
+	CREATE TABLE settings (
+		key   TEXT PRIMARY KEY,
+		value BLOB NOT NULL
+	) STRICT;
+
+	-- The rest is for Cross Copy Paste Cloud.
+
+	-- What each plan allows: settings an admin can change (plans.go).
+	CREATE TABLE plans (
 		name       TEXT PRIMARY KEY,
 		clip_bytes INTEGER NOT NULL CHECK (clip_bytes BETWEEN 1 AND 16777216),
 		devices    INTEGER NOT NULL CHECK (devices >= 0) -- 0 = no limit
 	) STRICT;
 	INSERT INTO plans (name, clip_bytes, devices) VALUES
 		('free', 16384, 3),        -- 16 KiB clips, 3 devices
-		('premium', 1048576, 24);  -- 1 MiB clips, 24 devices`,
+		('premium', 1048576, 24);  -- 1 MiB clips, 24 devices
 
-	// Cross Copy Paste Cloud: each account's plan, the one-time codes sent
-	// by email (cloud.go), and the server's own settings (settings.go).
-	`ALTER TABLE accounts ADD COLUMN plan TEXT NOT NULL DEFAULT 'free';
-
+	-- One-time codes sent by email, and wrong guesses, which a new code doesn't forget (cloud.go).
 	CREATE TABLE email_codes (
 		email     TEXT NOT NULL,
 		purpose   TEXT NOT NULL,              -- "signup" or "reset"
@@ -147,15 +166,15 @@ var migrations = []string{
 		tries     INTEGER NOT NULL DEFAULT 0, -- wrong guesses so far
 		PRIMARY KEY (email, purpose)
 	) STRICT;
+	CREATE TABLE code_guesses (
+		email   TEXT NOT NULL,
+		purpose TEXT NOT NULL,
+		wrong   INTEGER NOT NULL,
+		since   INTEGER NOT NULL,             -- when counting began
+		PRIMARY KEY (email, purpose)
+	) STRICT;
 
-	CREATE TABLE settings (
-		key   TEXT PRIMARY KEY,
-		value BLOB NOT NULL
-	) STRICT;`,
-
-	// Cross Copy Paste Cloud: passkeys (passkeys.go), and when the password
-	// last changed (for the account page).
-	`CREATE TABLE passkeys (
+	CREATE TABLE passkeys (
 		id            TEXT PRIMARY KEY,
 		account_id    TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
 		credential_id BLOB NOT NULL UNIQUE,
@@ -171,11 +190,17 @@ var migrations = []string{
 	) STRICT;
 	CREATE INDEX passkeys_by_account ON passkeys (account_id);
 
-	ALTER TABLE accounts ADD COLUMN password_changed INTEGER;
-	UPDATE accounts SET password_changed = created WHERE email IS NOT NULL;`,
+	-- Browsers a passkey without PRF can unlock in (browsers.go).
+	CREATE TABLE browsers (
+		passkey_id  TEXT NOT NULL REFERENCES passkeys (id) ON DELETE CASCADE,
+		id          BLOB NOT NULL,            -- what the browser calls itself, random
+		wrapped_key BLOB NOT NULL,            -- the content key, wrapped with a key only that browser has
+		used        INTEGER NOT NULL,         -- when it was made, or last handed out
+		PRIMARY KEY (passkey_id, id)
+	) STRICT;
 
-	// Cross Copy Paste Cloud: promo codes for Premium (promos.go).
-	`CREATE TABLE promo_codes (
+	-- Promo codes for Premium (promos.go).
+	CREATE TABLE promo_codes (
 		code       TEXT PRIMARY KEY,          -- as it's shown: CCOPY-XXXX-XXXX-XXXX
 		percent    INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100), -- how much it takes off
 		note       TEXT NOT NULL DEFAULT '',  -- who or what it's for
@@ -185,40 +210,6 @@ var migrations = []string{
 		account_id TEXT REFERENCES accounts (id) ON DELETE SET NULL -- which account used it
 	) STRICT;
 	CREATE INDEX promo_codes_by_account ON promo_codes (account_id);`,
-
-	// Cross Copy Paste Cloud: browsers a passkey without PRF can unlock in
-	// (browsers.go).
-	`CREATE TABLE browsers (
-		passkey_id  TEXT NOT NULL REFERENCES passkeys (id) ON DELETE CASCADE,
-		id          BLOB NOT NULL,            -- what the browser calls itself, random
-		wrapped_key BLOB NOT NULL,            -- the content key, wrapped with a key only that browser has
-		used        INTEGER NOT NULL,         -- when it was made, or last handed out
-		PRIMARY KEY (passkey_id, id)
-	) STRICT;`,
-
-	// Which phone a device is, so that one whose app was deleted and installed
-	// again takes its old place rather than another.
-	`ALTER TABLE devices ADD COLUMN install BLOB; -- scrambled with the server's key, for this account only; NULL if the app doesn't say
-	CREATE UNIQUE INDEX devices_by_install ON devices (account_id, install) WHERE install IS NOT NULL;`,
-
-	// Wrong emailed codes, which a new code doesn't forget (cloud.go).
-	`CREATE TABLE code_guesses (
-		email   TEXT NOT NULL,
-		purpose TEXT NOT NULL,
-		wrong   INTEGER NOT NULL,
-		since   INTEGER NOT NULL,             -- when counting began
-		PRIMARY KEY (email, purpose)
-	) STRICT;`,
-
-	// The browsers an account is signed in with, to list and sign out (sessions.go).
-	`ALTER TABLE sessions ADD COLUMN id TEXT NOT NULL DEFAULT '';        -- random, for the list
-	ALTER TABLE sessions ADD COLUMN which BLOB;                          -- which browser: its cookie, scrambled for this account; NULL if unknown
-	ALTER TABLE sessions ADD COLUMN browser TEXT NOT NULL DEFAULT '';    -- "Chrome on Windows"
-	ALTER TABLE sessions ADD COLUMN signed_in INTEGER NOT NULL DEFAULT 0; -- when a person did
-	ALTER TABLE sessions ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;     -- 1: it stays signed in
-	UPDATE sessions SET id = lower(hex(randomblob(9))), signed_in = created;
-	CREATE UNIQUE INDEX sessions_by_id ON sessions (account_id, id);
-	CREATE UNIQUE INDEX sessions_by_browser ON sessions (account_id, which) WHERE which IS NOT NULL;`,
 }
 
 func (db *DB) migrate() error {
@@ -227,7 +218,7 @@ func (db *DB) migrate() error {
 		return err
 	}
 	if have > len(migrations) {
-		return fmt.Errorf("it was written by a newer version of the server (schema %d, this one knows %d): update the server", have, len(migrations))
+		return fmt.Errorf("another version of the server wrote it (schema %d, this one knows %d)", have, len(migrations))
 	}
 	for v := have; v < len(migrations); v++ {
 		tx, err := db.sql.Begin()

@@ -63,7 +63,7 @@ func unlockKey(password string, k kdfParams) ([]byte, error) {
 
 const (
 	hkdfSalt    = "CrossCopyPaste"
-	loginPrefix = "ccopy v2 login:"
+	loginPrefix = "ccopy v2 login:" // what a signature that signs in starts with
 )
 
 var wrapAAD = []byte("ccopy v2 wrap")
@@ -82,12 +82,14 @@ func signInKeys(unlock []byte) (ed25519.PrivateKey, []byte, error) {
 	return ed25519.NewKeyFromSeed(seed), wrap, nil
 }
 
+var errWrongKey = errors.New("your password didn't open the key to your clips. If you reset your password just now, try again")
+
 // unwrapKey opens the wrapped content key: a 12-byte IV, then the key sealed
 // with AES-256-GCM.
 func unwrapKey(wrapKey []byte, wrapped string) ([]byte, error) {
 	w, err := unb64(wrapped)
 	if err != nil || len(w) != 12+keyBytes+16 {
-		return nil, errors.New("the server's wrapped key isn't one. Is ccopy up to date? ccopy update")
+		return nil, errors.New("the server's wrapped key isn't one")
 	}
 	aead, err := gcm(wrapKey)
 	if err != nil {
@@ -95,9 +97,22 @@ func unwrapKey(wrapKey []byte, wrapped string) ([]byte, error) {
 	}
 	key, err := aead.Open(nil, w[:12], w[12:], wrapAAD)
 	if err != nil {
-		return nil, errors.New("your password didn't open the key to your clips. If you reset your password just now, try again")
+		return nil, errWrongKey
 	}
 	return key, nil
+}
+
+// setupKey opens the content key with a setup code's secret.
+func setupKey(secret []byte, wrapped string) ([]byte, error) {
+	wrap, err := hkdf.Key(sha256.New, secret, []byte(hkdfSalt), "ccopy v2 setup", 32)
+	if err != nil {
+		return nil, err
+	}
+	key, err := unwrapKey(wrap, wrapped)
+	if errors.Is(err, errWrongKey) {
+		err = errors.New("the setup code didn't open the key to your clips. Add the device again in the web UI")
+	}
+	return key, err
 }
 
 // cloudSelf is what GET /device says about this device and its account.
@@ -183,16 +198,16 @@ func (a *app) login(args []string) error {
 		WrappedKey string `json:"wrappedKey"`
 	}
 	if err := json.Unmarshal(data, &me); err != nil || me.Token == "" {
-		return errors.New("the server's answer wasn't a sign-in. Is ccopy up to date? ccopy update")
+		return errors.New("the server's answer wasn't a sign-in")
 	}
 	key, err := unwrapKey(wrapKey, me.WrappedKey)
 	if err != nil {
 		// Don't leave a device behind that can't read anything.
 		c.token = me.Token
-		c.call(http.MethodDelete, "/device", nil) //nolint:errcheck // best effort
+		c.leave()
 		return err
 	}
-	cfg := config{URL: base, Token: me.Token, Key: b64(key)}
+	cfg := config{URL: base, Token: me.Token, Key: b64(key), Name: me.Name}
 	if err := cfg.save(a.config); err != nil {
 		return fmt.Errorf("couldn't save %s: %v", a.config, err)
 	}
@@ -265,15 +280,7 @@ func (a *app) logout() error {
 		return err
 	}
 	_, err = c.call(http.MethodDelete, "/device", nil)
-	var unknown errUnknownRequest
-	switch {
-	case err == nil, errors.Is(err, errRemoved), errors.Is(err, errSignedOut):
-		err = nil
-	case errors.As(err, &unknown):
-		// A server from before signing out: forget the settings anyway.
-		fmt.Fprintf(a.stdout, "Forgot this computer’s settings. %s doesn't let devices remove themselves yet: remove it in the web UI too.\n", c.host)
-		return a.forget(cfg)
-	default:
+	if err != nil && !errors.Is(err, errRemoved) && !errors.Is(err, errSignedOut) {
 		return fmt.Errorf("%v. Nothing changed: try again when you're online", err)
 	}
 	if err := a.forget(cfg); err != nil {

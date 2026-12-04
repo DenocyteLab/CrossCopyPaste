@@ -106,8 +106,8 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 	}
 	if v := get("CCOPY_TTL"); v != "" {
 		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
-			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q must be a duration like 10m", v))
+		if err != nil || d < time.Second || d > defaultTTL { // the apps count on it, and the privacy policy says so
+			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q must be between 1s and 10m", v))
 		} else {
 			c.TTL = d
 		}

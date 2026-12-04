@@ -37,15 +37,6 @@ fn keys(label: Option<&str>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(caps))
 }
 
-/// A SHA-256 fingerprint ("4B:29:…", 32 bytes) on two lines of 16.
-pub fn fingerprint_lines(fp: &str) -> String {
-    let parts: Vec<&str> = fp.split(':').collect();
-    if parts.len() <= 16 {
-        return fp.to_string();
-    }
-    format!("{}:\n{}", parts[..16].join(":"), parts[16..].join(":"))
-}
-
 /// The options of a choice list, and where `value` is in it (added if it's
 /// a custom value from config.ini).
 pub fn clear_after_choice(seconds: u32) -> (ModelRc<SharedString>, i32) {
@@ -64,16 +55,6 @@ pub fn clear_after_choice(seconds: u32) -> (ModelRc<SharedString>, i32) {
 /// Pictures of the window's screens, rendered by the same code as on Windows
 /// (with Inter standing in for Segoe UI), to review the UI on any machine:
 ///   cargo test snapshots -- --ignored     (PNGs in $CCOPY_SNAPSHOT_DIR or target/snapshots)
-#[cfg(test)]
-#[test]
-fn fingerprints_break_in_the_middle() {
-    let fp = (0..32).map(|i| format!("{i:02X}")).collect::<Vec<_>>().join(":");
-    let lines: Vec<String> = fingerprint_lines(&fp).lines().map(String::from).collect();
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0], "00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:");
-    assert_eq!(lines[1], "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F");
-}
-
 #[cfg(all(test, not(windows)))]
 mod snapshots {
     use super::*;
@@ -119,7 +100,7 @@ mod snapshots {
         app.global::<Theme>().set_font("Inter".into());
         app.global::<Theme>().set_mono("JetBrains Mono".into());
         app.set_logo(logo(88));
-        app.set_version("0.2.0".into());
+        app.set_version("0.3.0".into());
         let hk = |s: &str| Some(s.to_string());
         app.set_hotkeys(hotkey_rows(&[hk("Ctrl+Alt+Shift+C"), hk("Ctrl+Alt+Shift+V"), hk("Ctrl+Alt+Shift+S"), hk("Ctrl+Alt+Shift+R")]));
         app.set_send_hotkey("Ctrl+Alt+Shift+S".into());
@@ -137,6 +118,10 @@ mod snapshots {
         app.set_password("Correct horse 7".into());
         app.set_passkeys(true);
         render(&window, &app, &dir.join("cloud-sign-in.png"), 920, 800);
+        // A mistake in config.ini: said above the card.
+        app.set_setup_notice("The server address “htps://clips.example.com” should look like https://192.168.1.10:8443".into());
+        render(&window, &app, &dir.join("settings-problem.png"), 920, 920);
+        app.set_setup_notice("".into());
         app.set_plan_full("Your free plan has room for 3 devices, and they’re all in use. Remove one you don’t use any more, or go Premium.".into());
         render(&window, &app, &dir.join("cloud-plan-full.png"), 920, 880);
         app.set_plan_full("".into());
@@ -164,19 +149,16 @@ mod snapshots {
 
         // Setting up with your own server.
         app.set_own_server(true);
-        app.set_setup_code("ccopy1-eyJ2IjoxLCJ1IjoiaHR0cHM6Ly9jbGlwcy5leGFtcGxlLmNvbSIsInQiOiJleGFtcGxlIn0".into());
+        app.set_setup_code("ccopy2-eyJ2IjoxLCJ1IjoiaHR0cHM6Ly9jbGlwcy5leGFtcGxlLmNvbSIsInQiOiJleGFtcGxlIn0".into());
         app.set_setup_hint("For Windows desktop on clips.example.com · 8 min left".into());
         render(&window, &app, &dir.join("setup.png"), 920, 700);
+        app.set_setup_notice("Its saved sign-in is damaged. Set this PC up again.".into());
+        render(&window, &app, &dir.join("settings-problem-own.png"), 920, 820);
+        app.set_setup_notice("".into());
         // Again, from a PC that's set up.
         app.set_can_cancel(true);
         render(&window, &app, &dir.join("setup-again.png"), 920, 700);
         app.set_can_cancel(false);
-
-        app.set_screen(Screen::Trust);
-        app.set_setup_hint("".into());
-        app.set_trust_host("192.168.1.10:8443".into());
-        app.set_fingerprint(fingerprint_lines("0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86").into());
-        render(&window, &app, &dir.join("trust.png"), 920, 700);
 
         // Whose account is it?
         app.set_screen(Screen::Join);

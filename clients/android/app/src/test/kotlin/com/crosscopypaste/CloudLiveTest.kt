@@ -74,10 +74,10 @@ class CloudLiveTest {
         val wrongPassword = assertThrows(AppException::class.java) { api.signIn(email, "Wrong password 1", NewDevice("Guess")) }
         assertEquals("Wrong email or password.", wrongPassword.message)
         Thread.sleep(2500) // the server's wait after a wrong password
-        val refused = assertThrows(AppException::class.java) { device(phone).deleteAccount(api.signedChallenge(email, "Wrong password 1")) }
+        val refused = assertThrows(AppException::class.java) { device(phone).deleteAccount(api.signedToDelete(email, "Wrong password 1")) }
         assertEquals("That isn’t your password.", refused.message)
         Thread.sleep(2500)
-        device(phone).deleteAccount(api.signedChallenge(email, PASSWORD))
+        device(phone).deleteAccount(api.signedToDelete(email, PASSWORD))
         val gone = assertThrows(AppException::class.java) { device(tablet).device() }
         assertEquals(AppException.Kind.REVOKED, gone.kind)
     }

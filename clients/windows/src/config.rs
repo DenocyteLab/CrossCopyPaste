@@ -84,8 +84,8 @@ pub enum RightClickMenu {
 pub struct Settings {
     /// None until this PC is set up.
     pub server: Option<Server>,
-    /// Set up with the old app (a token but no key): it has to be set up again.
-    pub old_setup: bool,
+    /// Lines that couldn't be used, one message each: their settings are as usual.
+    pub warnings: Vec<String>,
     pub hotkey_send: Option<Hotkey>,
     pub hotkey_receive: Option<Hotkey>,
     pub hotkey_send_selection: Option<Hotkey>,
@@ -98,10 +98,12 @@ pub struct Settings {
 }
 
 /// Parses config text; relative paths resolve against `dir`. A missing server
-/// isn't an error (the PC isn't set up yet). On failure returns every problem
-/// found, one message each.
+/// isn't an error (the PC isn't set up yet), and a setting that can't be used is
+/// only a warning. Fails when the server, the token or the key can't be read,
+/// with every such problem, one message each.
 pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let mut server_url = None;
     let mut token = None;
     let mut token_protected = None;
@@ -124,12 +126,12 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
             continue;
         }
         let Some((k, value)) = line.split_once('=') else {
-            errors.push(format!("Line {}: expected \"name = value\".", i + 1));
+            warnings.push(format!("Line {}: expected \"name = value\".", i + 1));
             continue;
         };
         let k = k.trim().to_ascii_lowercase();
         let value = unquote(value.trim());
-        let mut err = |msg: String| errors.push(format!("Line {}: {msg}", i + 1));
+        let mut err = |msg: String| warnings.push(format!("Line {}: {msg}", i + 1));
         let mut hotkey = |slot: &mut Option<Hotkey>, name: &str| match hotkey::parse(value) {
             Ok(h) => *slot = h,
             Err(e) => err(format!("{name} {e}.")),
@@ -141,7 +143,6 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
             "key" => key = Some(value.to_string()),
             "key_protected" => key_protected = Some(value.to_string()),
             "ca_file" => ca_file = value.to_string(),
-            "device_name" => {} // from before: the name now lives on the server
             "hotkey_send" => hotkey(&mut hotkey_send, "hotkey_send"),
             "hotkey_receive" => hotkey(&mut hotkey_receive, "hotkey_receive"),
             "hotkey_send_selection" => hotkey(&mut hotkey_send_selection, "hotkey_send_selection"),
@@ -178,7 +179,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
         (None, Some(p)) => match crate::b64::decode(&p) {
             Some(bytes) if !bytes.is_empty() => Some(Secret::Protected(bytes)),
             _ => {
-                errors.push(format!("{name}_protected is damaged: set this PC up again."));
+                errors.push(format!("Its saved sign-in is damaged. Set this PC up again. ({name}_protected can't be read.)"));
                 None
             }
         },
@@ -194,7 +195,6 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
         }
         None => None,
     };
-    let old_setup = url.is_some() && token.is_some() && key.is_none();
     let server = match (url, token, key) {
         (Some(url), Some(token), Some(key)) => Some(Server {
             url,
@@ -208,28 +208,27 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
         _ => None,
     };
 
-    let hotkeys = [
-        ("hotkey_send", &hotkey_send),
-        ("hotkey_receive", &hotkey_receive),
-        ("hotkey_send_selection", &hotkey_send_selection),
-        ("hotkey_receive_paste", &hotkey_receive_paste),
-    ];
-    for (i, (a, ha)) in hotkeys.iter().enumerate() {
-        for (b, hb) in &hotkeys[i + 1..] {
-            if let (Some(x), Some(y)) = (ha, hb)
-                && x == y
+    let names = ["hotkey_send", "hotkey_receive", "hotkey_send_selection", "hotkey_receive_paste"];
+    let mut hotkeys = [hotkey_send, hotkey_receive, hotkey_send_selection, hotkey_receive_paste];
+    for i in 0..hotkeys.len() {
+        for j in i + 1..hotkeys.len() {
+            if let Some(hk) = &hotkeys[i]
+                && hotkeys[j].as_ref() == Some(hk)
             {
-                errors.push(format!("{a} and {b} are both {}; give them different keys.", x.label()));
+                warnings.push(format!("{} and {} are both {}; give them different keys.", names[i], names[j], hk.label()));
+                hotkeys[j] = None;
             }
         }
     }
+    let [hotkey_send, hotkey_receive, hotkey_send_selection, hotkey_receive_paste] = hotkeys;
 
     if !errors.is_empty() {
+        errors.append(&mut warnings);
         return Err(errors);
     }
     Ok(Settings {
         server,
-        old_setup,
+        warnings,
         hotkey_send,
         hotkey_receive,
         hotkey_send_selection,
@@ -242,19 +241,18 @@ pub fn parse(text: &str, dir: &Path) -> Result<Settings, Vec<String>> {
     })
 }
 
-/// `https://host[:port][/][clip]` → `https://host[:port]`; `Ok(None)` if empty.
+/// `https://host[:port][/]` → `https://host[:port]`; `Ok(None)` if empty.
 /// The host must be a hostname, IPv4 or [IPv6] address and the port a number,
 /// so typos and pasting accidents are caught instead of saved.
 pub fn normalize_url(raw: &str) -> Result<Option<String>, String> {
     let u = raw.trim().trim_end_matches('/');
-    let u = u.strip_suffix("/clip").unwrap_or(u);
     if u.is_empty() {
         return Ok(None);
     }
     if u.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
-        return Err("The server address must start with https:// (the server only speaks HTTPS).".into());
+        return Err("The server address must start with https://, not http://.".into());
     }
-    let bad = || format!("The server address \"{raw}\" should look like https://192.168.1.10:8443");
+    let bad = || format!("The server address “{}” should look like https://192.168.1.10:8443", raw.trim());
     match u.get(..8) {
         Some(p) if p.eq_ignore_ascii_case("https://") && valid_authority(&u[8..]) => Ok(Some(format!("https://{}", &u[8..]))),
         _ => Err(bad()),
@@ -324,7 +322,7 @@ pub fn replace_with_protected(text: &str, name: &str, protected_b64: &str) -> St
     join(text, lines)
 }
 
-/// Removes settings from config text (e.g. ones from an older version).
+/// Removes settings from config text.
 pub fn remove_values(text: &str, keys: &[&str]) -> String {
     let lines = text
         .lines()
@@ -398,7 +396,7 @@ mod tests {
     #[test]
     fn the_template_parses_as_not_set_up() {
         let s = parse(TEMPLATE, &dir()).unwrap();
-        assert!(s.server.is_none() && !s.old_setup);
+        assert!(s.server.is_none() && s.warnings.is_empty());
         assert_eq!(s.hotkey_send.unwrap().label(), "Ctrl+Alt+Shift+S");
         assert_eq!(s.hotkey_receive.unwrap().label(), "Ctrl+Alt+Shift+R");
         assert_eq!(s.hotkey_send_selection.unwrap().label(), "Ctrl+Alt+Shift+C");
@@ -419,11 +417,18 @@ mod tests {
         assert_eq!(s.server.unwrap().ca_file, Some(dir().join("ca.crt")));
     }
 
+    /// A typo, or a setting of another version, doesn't sign the PC out.
     #[test]
-    fn an_old_config_needs_setting_up_again() {
-        let old = "server_url = https://192.168.1.10:8443\ntoken_protected = YWJj\nca_file = ca.crt\ndevice_name = Desk\n";
-        let s = parse(old, &dir()).unwrap();
-        assert!(s.server.is_none() && s.old_setup);
+    fn one_bad_line_is_only_a_warning() {
+        let text = format!("{MINIMAL}hello\nnotifications = maybe\nshiny_new_setting = 1\nhotkey_send = Ctrl+\nclear_clipboard_after = soon\n");
+        let s = parse(&text, &dir()).unwrap();
+        assert!(s.server.is_some() && s.notifications && s.clear_clipboard_after == 0);
+        assert_eq!(s.warnings.len(), 5, "{:?}", s.warnings);
+        assert!(s.warnings.iter().any(|w| w.contains("shiny_new_setting")));
+        // What it connects with has to be right.
+        for bad in ["server_url = http://h\ntoken = a\nkey = b\n", "server_url = https://h\ntoken_protected = !!\nkey = b\n"] {
+            assert!(parse(bad, &dir()).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -431,7 +436,6 @@ mod tests {
         for (raw, want) in [
             ("https://h:8443", "https://h:8443"),
             ("  https://h:8443/ ", "https://h:8443"),
-            ("https://h:8443/clip", "https://h:8443"),
             ("HTTPS://h", "https://h"),
         ] {
             assert_eq!(normalize_url(raw).unwrap().unwrap(), want);
@@ -440,7 +444,7 @@ mod tests {
         assert!(normalize_url("192.168.1.10:8443").is_err());
         assert_eq!(normalize_url("").unwrap(), None);
         assert_eq!(normalize_url("https://[fd00::1]:8443").unwrap().unwrap(), "https://[fd00::1]:8443");
-        for bad in ["https://h:0", "https://h:99999", "https://h:port", "https://h k", "https://[nope]:1", "https://h/path"] {
+        for bad in ["https://h:0", "https://h:99999", "https://h:port", "https://h k", "https://[nope]:1", "https://h/path", "https://h:8443/clip"] {
             assert!(normalize_url(bad).is_err(), "{bad} should be rejected");
         }
     }
@@ -479,7 +483,7 @@ mod tests {
             "Line 5: clear_clipboard_after",
             "Line 6: unknown setting \"what\"",
             "Line 7: expected",
-            "token_protected is damaged",
+            "saved sign-in is damaged. Set this PC up again. (token_protected can't be read.)",
             "should look like",
         ] {
             assert!(all.contains(want), "missing {want:?} in:\n{all}");
@@ -487,16 +491,16 @@ mod tests {
     }
 
     #[test]
-    fn same_hotkey_twice_is_an_error() {
+    fn same_hotkey_twice_is_a_warning() {
         let text = format!("{MINIMAL}hotkey_send = Ctrl+Alt+X\nhotkey_receive = ctrl+alt+x\n");
-        assert!(parse(&text, &dir()).unwrap_err()[0].contains("different"));
+        assert!(parse(&text, &dir()).unwrap().warnings[0].contains("different"));
         // Clashing with a default counts too (hotkey_send is Ctrl+Alt+Shift+S).
         let text = format!("{MINIMAL}hotkey_receive_paste = Ctrl+Alt+Shift+S\n");
-        let err = parse(&text, &dir()).unwrap_err().join("");
+        let err = parse(&text, &dir()).unwrap().warnings.join("");
         assert!(err.contains("hotkey_send and hotkey_receive_paste"), "{err}");
         // Disabled hotkeys never clash.
         let text = format!("{MINIMAL}hotkey_send_selection = none\nhotkey_receive_paste = none\n");
-        assert!(parse(&text, &dir()).is_ok());
+        assert!(parse(&text, &dir()).unwrap().warnings.is_empty());
     }
 
     #[test]
@@ -509,7 +513,7 @@ mod tests {
         ] {
             assert_eq!(parse(&format!("{MINIMAL}right_click_menu = {v}\n"), &dir()).unwrap().right_click_menu, want, "{v}");
         }
-        assert!(parse(&format!("{MINIMAL}right_click_menu = middle-click\n"), &dir()).unwrap_err()[0].contains("right_click_menu"));
+        assert!(parse(&format!("{MINIMAL}right_click_menu = middle-click\n"), &dir()).unwrap().warnings[0].contains("right_click_menu"));
     }
 
     #[test]

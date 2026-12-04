@@ -54,10 +54,10 @@ If the phone is set up with something else already (or the code is for a Cross
 Copy Paste Cloud account), the app then shows whose account it is and what the
 phone leaves, and asks before it changes anything.
 
-No camera handy? Copy the setup code from the web UI's Add device window to
-the phone and tap **Paste setup code** in the app instead.
+No camera handy? Open the web UI on the phone, choose **Add device**, copy the
+setup code, and tap **Paste setup code** in the app.
 
-The code carries the phone's own token and the key that encrypts your clips.
+The code gets the phone its own token and the key that encrypts your clips.
 Both are stored encrypted with a key that never leaves the Android Keystore.
 Codes work once, for 10 minutes.
 

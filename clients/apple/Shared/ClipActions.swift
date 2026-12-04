@@ -34,7 +34,7 @@ enum ClipActions {
 
     static func client(_ state: AppState) throws -> Client {
         guard let setup = state.setup else { throw AppError.notSetUp }
-        return Client(server: setup.url, token: setup.token, key: setup.key, app: appLabel, trusting: setup.ca)
+        return Client(server: setup.url, token: setup.token, key: setup.key, app: appLabel, name: setup.name, trusting: setup.ca)
     }
 
     /// Encrypts and sends `text`.
@@ -56,7 +56,7 @@ enum ClipActions {
         await Pasteboard.write(clip.text, localOnly: keepLocal)
         let chars = E2E.chars(clip.text)
         var state = Store.load()
-        state.lastClip = LastClip(sent: false, from: clip.from, fromApp: clip.fromApp, chars: chars, at: Date().addingTimeInterval(-clip.age))
+        state.lastClip = LastClip(sent: false, from: clip.from, fromApp: clip.fromApp, chars: chars, at: clip.at)
         Store.save(state)
         let from = clip.from.map { "From \($0). " } ?? ""
         return ClipOutcome(title: "Received \(Labels.chars(chars))", detail: "\(from)Ready to paste.", text: clip.text)

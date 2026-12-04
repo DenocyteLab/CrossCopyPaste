@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -31,8 +33,13 @@ const flashCopy = "/boot/config/ccopy/ccopy"
 // maxBinary is the most `ccopy update` downloads: ccopy is about 7 MB.
 const maxBinary = 64 << 20
 
+// releaseKey is what releases are signed with. Its private half is kept outside
+// GitHub (scripts/publish-release.sh), so nobody can pass off another ccopy by
+// getting into the project's GitHub.
+const releaseKey = "/SOaQDVUDh3VcKMhmATF6w+JFToIblsy0Mca8txfMuk="
+
 // update replaces this ccopy with the latest release's, after checking it
-// against the release's SHA256SUMS.txt and running it once.
+// against the release's signed SHA256SUMS.txt and running it once.
 func (a *app) update(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("update takes no arguments")
@@ -58,15 +65,26 @@ func (a *app) update(args []string) error {
 		return nil
 	}
 
-	sums, err := download(ctx, base+"/download/"+tag+"/SHA256SUMS.txt", 1<<20)
+	sums, err := a.download(ctx, base+"/download/"+tag+"/SHA256SUMS.txt", 1<<20)
 	if err != nil {
 		return fmt.Errorf("couldn't get the release's checksums: %w", err)
+	}
+	sig, err := a.download(ctx, base+"/download/"+tag+"/SHA256SUMS.txt.sig", 1<<10)
+	if err != nil {
+		return fmt.Errorf("couldn't get the release's signature: %w", err)
+	}
+	key := a.releaseKey
+	if key == nil {
+		key, _ = base64.StdEncoding.DecodeString(releaseKey)
+	}
+	if !signed(key, tag, sums, sig) {
+		return fmt.Errorf("release %s isn't signed by Cross Copy Paste; nothing was changed", tag)
 	}
 	want, ok := checksum(sums, asset)
 	if !ok {
 		return fmt.Errorf("release %s has no %s", tag, asset)
 	}
-	bin, err := download(ctx, base+"/download/"+tag+"/"+asset, maxBinary)
+	bin, err := a.download(ctx, base+"/download/"+tag+"/"+asset, maxBinary)
 	if err != nil {
 		return fmt.Errorf("couldn't download %s: %w", asset, err)
 	}
@@ -139,13 +157,21 @@ func latestTag(ctx context.Context, base string) (string, error) {
 	return tag, nil
 }
 
-func download(ctx context.Context, url string, limit int64) ([]byte, error) {
+func (a *app) download(ctx context.Context, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "ccopy/"+version)
-	resp, err := http.DefaultClient.Do(req)
+	// Release files come from GitHub, however it redirects.
+	c := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		h := r.URL.Hostname()
+		if len(via) > 5 || a.releases == "" && (r.URL.Scheme != "https" || h != "github.com" && !strings.HasSuffix(h, ".githubusercontent.com")) {
+			return errors.New("it was sent somewhere else")
+		}
+		return nil
+	}}
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +187,14 @@ func download(ctx context.Context, url string, limit int64) ([]byte, error) {
 		return nil, errors.New("too large")
 	}
 	return data, nil
+}
+
+// signed is whether sig is the release's signature, for its tag and its
+// SHA256SUMS.txt together (so that an older release's isn't good for a newer tag).
+func signed(key ed25519.PublicKey, tag string, sums, sig []byte) bool {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sig)))
+	return err == nil && len(key) == ed25519.PublicKeySize &&
+		ed25519.Verify(key, append([]byte("Cross Copy Paste release "+tag+"\n"), sums...), raw)
 }
 
 // checksum finds a file's SHA-256 in `sha256sum` output.
@@ -214,6 +248,10 @@ func parseVersion(s string) ([3]int, bool) {
 // same folder, renamed over it), after running it once to make sure it works
 // here and is the version it should be.
 func replace(ctx context.Context, self string, bin []byte, want string) error {
+	mode := os.FileMode(0o755)
+	if st, err := os.Stat(self); err == nil {
+		mode = st.Mode().Perm() | 0o100
+	}
 	dir := filepath.Dir(self)
 	tmp, err := os.CreateTemp(dir, ".ccopy-update-*")
 	if err != nil {
@@ -224,7 +262,11 @@ func replace(ctx context.Context, self string, bin []byte, want string) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o755); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -251,6 +293,10 @@ func writeFileAtomic(name string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	_ = tmp.Chmod(mode)
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}

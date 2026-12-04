@@ -19,18 +19,8 @@ func TestConfigDefaults(t *testing.T) {
 	if c.TTL != 10*time.Minute || c.MaxBytes != 1<<20 || c.MaxDevices != 24 || c.Port != 8443 || c.DataDir != "/data" || !c.CAConstrained {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
-	if !slices.Equal(c.Hosts, []string{"localhost"}) || c.HostsSet || len(c.Warnings) != 0 {
+	if !slices.Equal(c.Hosts, []string{"localhost"}) || c.HostsSet {
 		t.Fatalf("without CCOPY_HOSTS: %+v", c)
-	}
-}
-
-func TestConfigOldTokenIsIgnored(t *testing.T) {
-	c, err := loadConfig(env(map[string]string{"CCOPY_TOKEN": "0123456789abcdef0123456789abcdef"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "CCOPY_TOKEN is no longer used") {
-		t.Fatalf("warnings: %q", c.Warnings)
 	}
 }
 
@@ -55,10 +45,16 @@ func TestConfigOverrides(t *testing.T) {
 	}
 }
 
-func TestConfigTTLZeroMeansNoExpiry(t *testing.T) {
-	c, err := loadConfig(env(map[string]string{"CCOPY_TTL": "0"}))
-	if err != nil || c.TTL != 0 {
-		t.Fatalf("TTL=0: %v %v", c, err)
+func TestConfigTTLIsAtMostADay(t *testing.T) {
+	for v, want := range map[string]time.Duration{"24h": 24 * time.Hour, "1s": time.Second} {
+		if c, err := loadConfig(env(map[string]string{"CCOPY_TTL": v})); err != nil || c.TTL != want {
+			t.Errorf("%s: %v %v", v, c, err)
+		}
+	}
+	for _, v := range []string{"0", "-1s", "24h1s", "soon"} {
+		if _, err := loadConfig(env(map[string]string{"CCOPY_TTL": v})); err == nil {
+			t.Errorf("took %s", v)
+		}
 	}
 }
 
@@ -70,7 +66,7 @@ func TestConfigErrors(t *testing.T) {
 		"empty hosts":     {"CCOPY_HOSTS", " , ", "CCOPY_HOSTS has no hosts"},
 		"url as host":     {"CCOPY_HOSTS", "https://tower.local:8443", "not an IP address or hostname"},
 		"bad ttl":         {"CCOPY_TTL", "ten minutes", "not a duration"},
-		"negative ttl":    {"CCOPY_TTL", "-1m", "must not be negative"},
+		"negative ttl":    {"CCOPY_TTL", "-1m", "must be between 1s and 24h"},
 		"bad max bytes":   {"CCOPY_MAX_BYTES", "1MB", "whole number"},
 		"huge max bytes":  {"CCOPY_MAX_BYTES", "999999999", "between 1 and"},
 		"bad devices":     {"CCOPY_MAX_DEVICES", "-1", "0 (no limit)"},

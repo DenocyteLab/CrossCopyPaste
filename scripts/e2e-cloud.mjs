@@ -63,16 +63,19 @@ async function unwrapKey(wrap, wrapped) {
   return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12), additionalData: wrapAAD }, wrap, b.subarray(12)));
 }
 
-const clipAAD = enc.encode('ccopy v1 clip');
+// A clip: a line about who sent it and when, then its text.
+const clipAAD = enc.encode('ccopy v2 clip');
 async function seal(raw, text) {
   const key = await subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: clipAAD }, key, enc.encode(text));
+  const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: clipAAD }, key, enc.encode(`${JSON.stringify({ at: Date.now(), from: 'E2E phone', app: 'ccopy/e2e' })}\n${text}`));
   return { iv: b64url(iv), data: b64url(new Uint8Array(data)), chars: [...text].length };
 }
 async function open(raw, clip) {
   const key = await subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-  return new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv: unb64url(clip.iv), additionalData: clipAAD }, key, unb64url(clip.data)));
+  const all = new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv: unb64url(clip.iv), additionalData: clipAAD }, key, unb64url(clip.data)));
+  const end = all.indexOf('\n');
+  return { ...JSON.parse(all.slice(0, end)), text: all.slice(end + 1) };
 }
 
 // A browser (keeps a cookie) or an app (a device token).
@@ -146,9 +149,10 @@ const phone = client({ token: login.json.token });
 const text = 'Hello from the Cloud 👋';
 await phone('PUT', '/clip', { body: await seal(content, text), expect: 204 });
 r = await browser('GET', '/api/clip', { expect: 200 });
-check((await open(content, r.json.clip)) === text && r.json.clip.from === 'E2E phone', 'the web app decrypts what the device sent');
+const opened = await open(content, r.json.clip);
+check(opened.text === text && opened.from === 'E2E phone', 'the web app decrypts what the device sent');
 
-r = await phone('PUT', '/clip', { body: await seal(content, 'x'.repeat(16385)) });
+r = await phone('PUT', '/clip', { body: await seal(content, 'x'.repeat(16385 + 256)) });
 check(r.status === 413 && r.json.limit === 16384, 'the free plan refuses clips over 16 KiB');
 
 for (const name of ['E2E laptop', 'E2E tablet']) {
@@ -190,8 +194,13 @@ check(r.status === 200, 'the new password signs in');
 
 // Delete the account.
 const s = await fresh('POST', '/api/login/start', { body: { email }, expect: 200 });
-const sig2 = await subtle.sign('Ed25519', keys.signing, enc.encode('ccopy v2 login:' + s.json.challenge));
-await fresh('DELETE', '/api/account', { body: { challenge: s.json.challenge, signature: b64url(new Uint8Array(sig2)) }, expect: 204 });
+const forLogin = await subtle.sign('Ed25519', keys.signing, enc.encode('ccopy v2 login:' + s.json.challenge));
+await fresh('DELETE', '/api/account', { body: { challenge: s.json.challenge, signature: b64url(new Uint8Array(forLogin)) }, expect: 403 });
+check(true, "a sign-in's signature doesn't delete the account");
+await new Promise((r) => setTimeout(r, 1100));
+const s2 = await fresh('POST', '/api/login/start', { body: { email }, expect: 200 });
+const sig2 = await subtle.sign('Ed25519', keys.signing, enc.encode('ccopy v2 delete-account:' + s2.json.challenge));
+await fresh('DELETE', '/api/account', { body: { challenge: s2.json.challenge, signature: b64url(new Uint8Array(sig2)) }, expect: 204 });
 ({ r } = await signIn(client(), newPassword));
 check(r.status === 401, 'a deleted account is gone');
 

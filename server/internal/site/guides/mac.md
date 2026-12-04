@@ -90,8 +90,8 @@ Tunnel)? Open the web UI at the server's address on your network before you
 choose **Add device**. The code then also says which certificate is your
 server's, and the app trusts it for that server only.
 
-The code carries the Mac's own token and the key that encrypts your clips.
-They're kept in your Keychain. Codes work once, for 10 minutes.
+The code gets the Mac its own token and the key that encrypts your clips. They're
+kept in your Keychain. Codes work once, for 10 minutes.
 
 ## Use
 

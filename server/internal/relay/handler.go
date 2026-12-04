@@ -30,7 +30,7 @@ import (
 // Devices (each with its own token, "Authorization: Bearer <token>"):
 //
 //	POST     /device/claim  with the setup code's token instead: swap it for
-//	                        the device's own, {"id", "name", "token"}
+//	                        the device's own, {"id", "name", "token", "wrappedKey"}
 //	GET/HEAD /clip   the current clip as JSON (see clipReply), or 204 if none;
 //	                 ?peek=1 doesn't count as receiving it
 //	PUT/POST /clip   store a clip: {"iv": "...", "data": "...", "chars": 12}
@@ -143,7 +143,7 @@ func (s *Server) deviceGetClip(w http.ResponseWriter, r *http.Request, d db.Devi
 	if r.Method != http.MethodHead && r.URL.Query().Get("peek") == "" {
 		s.db.RecordAction(d.ID, "received", c.Chars)
 	}
-	writeJSON(w, http.StatusOK, s.clipReply(d.AccountID, c))
+	writeJSON(w, http.StatusOK, s.clipReply(c))
 }
 
 func (s *Server) devicePutClip(w http.ResponseWriter, r *http.Request, d db.Device) {
@@ -152,7 +152,6 @@ func (s *Server) devicePutClip(w http.ResponseWriter, r *http.Request, d db.Devi
 	if !ok {
 		return
 	}
-	c.FromID, c.From = d.ID, d.Name
 	chars := c.Chars
 	if err := s.store.Put(d.AccountID, c); err != nil {
 		storeFull(w)
@@ -186,10 +185,10 @@ func (s *Server) deviceClaim(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Install b64 `json:"install"`
 	}
-	if isJSONBody(r) && r.ContentLength != 0 && !readJSON(w, r, &req) {
+	if r.ContentLength != 0 && !readJSON(w, r, &req) {
 		return
 	}
-	d, token, err := s.db.ClaimDevice(tok, func(accountID string) []byte { return s.installID(accountID, req.Install) })
+	d, token, wrapped, err := s.db.ClaimDevice(tok, func(accountID string) []byte { return s.installID(accountID, req.Install) })
 	switch {
 	case errors.Is(err, db.ErrUnknownSetup):
 		w.Header().Set("WWW-Authenticate", `Bearer realm="ccopy"`)
@@ -207,7 +206,7 @@ func (s *Server) deviceClaim(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]string{"id": d.ID, "name": d.Name, "token": token})
+	writeJSON(w, http.StatusOK, map[string]any{"id": d.ID, "name": d.Name, "token": token, "wrappedKey": b64(wrapped)})
 }
 
 func (s *Server) deviceInfo(w http.ResponseWriter, r *http.Request, d db.Device) {
@@ -318,6 +317,8 @@ func (b *b64) UnmarshalJSON(data []byte) error {
 const (
 	ivSize  = 12 // AES-GCM nonce
 	tagSize = 16 // AES-GCM tag, at the end of data
+	// headerSize is how much who sent a clip, and when, may take (docs/protocol.md, Clips).
+	headerSize = 256
 )
 
 type clipJSON struct {
@@ -326,47 +327,28 @@ type clipJSON struct {
 	Chars int `json:"chars,omitempty"`
 }
 
+// clipReply is a clip on its way to a device. Who sent it, and when, are inside
+// the encrypted data, where the server can't change them.
 type clipReply struct {
 	clipJSON
-	From      string `json:"from,omitempty"`
-	FromID    string `json:"fromId,omitempty"`
-	FromApp   string `json:"fromApp,omitempty"`   // the sender's app, like "windows/0.2.0"; absent for the web UI
-	Age       int64  `json:"age"`                 // seconds since it was sent
-	ExpiresIn *int64 `json:"expiresIn,omitempty"` // seconds left; absent if clips don't expire
+	ExpiresIn int64 `json:"expiresIn"` // seconds left
 }
 
-// webSender is how clips sent from the web UI are labelled.
-const webSender = "Web browser"
-
-func (s *Server) clipReply(accountID string, c Clip) clipReply {
-	from, app := c.From, ""
-	if c.FromID == "" {
-		from = webSender
-	} else if d, err := s.db.Device(accountID, c.FromID); err == nil {
-		from, app = d.Name, d.App // it may have been renamed since
+func (s *Server) clipReply(c Clip) clipReply {
+	return clipReply{
+		clipJSON:  clipJSON{IV: c.IV, Data: c.Data, Chars: c.Chars},
+		ExpiresIn: int64(s.store.ExpiresIn(c) / time.Second),
 	}
-	reply := clipReply{
-		clipJSON: clipJSON{IV: c.IV, Data: c.Data, Chars: c.Chars},
-		From:     from,
-		FromID:   c.FromID,
-		FromApp:  app,
-		Age:      int64(s.store.now().Sub(c.At) / time.Second),
-	}
-	if left, ok := s.store.ExpiresIn(c); ok {
-		secs := int64(left / time.Second)
-		reply.ExpiresIn = &secs
-	}
-	return reply
 }
 
 // readClip reads and checks an encrypted clip from the request body: at
-// most limit bytes of text.
+// most limit bytes of text, and its header.
 func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64) (Clip, bool) {
 	if !isJSONBody(r) {
 		apiError(w, http.StatusUnsupportedMediaType, `send the clip as JSON: {"iv": "...", "data": "..."}`)
 		return Clip{}, false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, (limit+tagSize)*4/3+1024)) // base64 and JSON overhead
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, (limit+headerSize+tagSize)*4/3+1024)) // base64 and JSON overhead
 	if err != nil {
 		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
 			tooLarge(w, limit)
@@ -385,7 +367,7 @@ func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64) (
 		apiError(w, http.StatusBadRequest, fmt.Sprintf("iv must be %d bytes", ivSize))
 	case len(in.Data) <= tagSize:
 		apiError(w, http.StatusBadRequest, "the clip is empty")
-	case int64(len(in.Data)-tagSize) > limit:
+	case int64(len(in.Data)-headerSize-tagSize) > limit:
 		tooLarge(w, limit)
 	case in.Chars < 0 || int64(in.Chars) > limit:
 		apiError(w, http.StatusBadRequest, "chars is out of range")

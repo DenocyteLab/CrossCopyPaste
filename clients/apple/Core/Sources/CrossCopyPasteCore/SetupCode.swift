@@ -1,12 +1,14 @@
 import Foundation
 
-/// What the web UI gives a new device (docs/protocol.md): its server, its own
-/// token, the content key and its name, as `ccopy1-<base64url JSON>`. It arrives
-/// as a `ccopy://setup#…` link (from the QR code's join page) or pasted.
+/// What the web UI gives a new device (docs/protocol.md): its server, a one-time
+/// token, a one-time secret, which opens the content key that the server hands
+/// out for the token, and its name, as `ccopy2-<base64url JSON>`. It arrives as a
+/// `ccopy://setup#…` link (from the QR code's join page) or pasted.
 public struct SetupCode: Equatable, Sendable, Identifiable {
     public let url: URL
     public let token: String
-    public let key: Data
+    /// Opens the content key.
+    public let secret: Data
     public let name: String
     /// When the token lapses if unused.
     public let expires: Date
@@ -31,20 +33,26 @@ public struct SetupCode: Equatable, Sendable, Identifiable {
         let c: String?
     }
 
-    /// Reads a setup code, or a link that carries one (`ccopy://setup#ccopy1-…`,
-    /// `https://server/join#ccopy1-…`). Nil if `text` isn't one.
+    /// Reads a setup code, or a link that carries one (`ccopy://setup#ccopy2-…`,
+    /// `https://server/join#ccopy2-…`). Nil if `text` isn't one, or is a link to
+    /// one server with a code for another.
     public static func parse(_ text: String?) -> SetupCode? {
         guard var raw = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        if let hash = raw.lastIndex(of: "#") { raw = String(raw[raw.index(after: hash)...]) }
-        let prefix = "ccopy1-"
+        var link = ""
+        if let hash = raw.lastIndex(of: "#") {
+            link = String(raw[..<hash])
+            raw = String(raw[raw.index(after: hash)...])
+        }
+        let prefix = "ccopy2-"
         guard raw.hasPrefix(prefix),
               let json = Base64URL.decode(String(raw.dropFirst(prefix.count))),
               let p = try? JSONDecoder().decode(Payload.self, from: json),
-              p.v == 1,
+              p.v == 2,
               isServerURL(p.u), let url = URL(string: p.u),
               !p.t.isEmpty, p.e > 0, p.e <= latest,
               p.n.unicodeScalars.count <= 40, !p.n.unicodeScalars.contains(where: isHidden),
-              let key = Base64URL.decode(p.k), key.count == E2E.keyBytes
+              let secret = Base64URL.decode(p.k), secret.count == E2E.keyBytes,
+              !link.lowercased().hasPrefix("https:") || link == p.u + "/join"
         else { return nil }
         var ca: Data?
         if let c = p.c {
@@ -53,7 +61,7 @@ public struct SetupCode: Equatable, Sendable, Identifiable {
             guard url != CloudAPI.url else { return nil }
             ca = sum
         }
-        return SetupCode(url: url, token: p.t, key: key, name: p.n, expires: Date(timeIntervalSince1970: p.e), caSHA256: ca)
+        return SetupCode(url: url, token: p.t, secret: secret, name: p.n, expires: Date(timeIntervalSince1970: p.e), caSHA256: ca)
     }
 
     /// A code's last second: the year 9999.

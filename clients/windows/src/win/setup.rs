@@ -45,15 +45,15 @@ pub fn load(dir: &Path) -> Result<Loaded, String> {
     let path = dir.join(config::FILE_NAME);
     let mut text = fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
     let settings = config::parse(&text, dir).map_err(|errs| errs.join("\n"))?;
-    let mut warnings = Vec::new();
+    let mut warnings = settings.warnings.clone();
     let Some(server) = &settings.server else {
         return Ok(Loaded { settings, client: None, warnings });
     };
     let token = reveal(&path, &mut text, "token", &server.token, &mut warnings)?;
     let key = reveal(&path, &mut text, "key", &server.key, &mut warnings)?;
-    let key = proto::unb64url(&key).filter(|k| k.len() == proto::KEY_BYTES).ok_or("The key in config.ini is damaged: set this PC up again.")?;
+    let key = proto::unb64url(&key).filter(|k| k.len() == proto::KEY_BYTES).ok_or("Its saved sign-in is damaged. Set this PC up again.")?;
     let ca = match &server.ca_file {
-        Some(p) => Some(fs::read(p).map_err(|_| format!("Can't find the server's certificate at {}. Set this PC up again.", p.display()))?),
+        Some(p) => Some(fs::read(p).map_err(|_| format!("The server's certificate file is missing ({}). Set this PC up again.", p.display()))?),
         None => None,
     };
     let client = Client::new(&server.url, &token, &key, ca.as_deref()).map_err(|e| e.message)?;
@@ -74,7 +74,7 @@ fn reveal(path: &Path, text: &mut String, name: &str, secret: &Secret, warnings:
             Ok(value.clone())
         }
         Secret::Protected(blob) => {
-            String::from_utf8(dpapi::unprotect(blob)?).map_err(|_| format!("The {name} in config.ini is damaged: set this PC up again."))
+            String::from_utf8(dpapi::unprotect(blob)?).map_err(|_| "Its saved sign-in is damaged. Set this PC up again.".to_string())
         }
     }
 }
@@ -94,7 +94,7 @@ fn protect(value: &str) -> Result<String, String> {
 pub fn save_setup(dir: &Path, url: &str, token: &str, key: &[u8], ca_pem: Option<&[u8]>) -> Result<(), String> {
     let path = dir.join(config::FILE_NAME);
     let text = fs::read_to_string(&path).unwrap_or_else(|_| config::TEMPLATE.replace('\n', "\r\n"));
-    let mut text = config::remove_values(&text, &["token", "key", "device_name"]);
+    let mut text = config::remove_values(&text, &["token", "key"]);
     if let Some(pem) = ca_pem {
         write_file(&dir.join("ca.crt"), pem).map_err(|e| format!("Couldn't save the server's certificate: {e}"))?;
     }
@@ -115,7 +115,7 @@ pub fn save_setup(dir: &Path, url: &str, token: &str, key: &[u8], ca_pem: Option
 pub fn forget_setup(dir: &Path) -> Result<(), String> {
     let path = dir.join(config::FILE_NAME);
     let text = fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
-    let mut text = config::remove_values(&text, &["token", "key", "device_name"]);
+    let mut text = config::remove_values(&text, &["token", "key"]);
     for k in ["server_url", "token_protected", "key_protected", "ca_file"] {
         text = config::set_value(&text, k, "");
     }
@@ -169,7 +169,7 @@ pub struct LastClip {
     pub sent: bool,
     /// The sender (received clips).
     pub from: String,
-    /// The sender's app, like "android/0.2.0" (received clips).
+    /// The sender's app, like "android/0.3.0" (received clips).
     pub app: String,
     pub chars: usize,
     pub at: SystemTime,

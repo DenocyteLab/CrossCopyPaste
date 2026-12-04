@@ -1,6 +1,6 @@
 [package]
 name = "crosscopypaste"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "CrossCopyPaste tray app for Windows"
 license = "MIT" # this source; the program built from it is GPL-3.0, because of Slint (LICENSING.txt)
@@ -61,7 +61,6 @@ features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Controls",
-    "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

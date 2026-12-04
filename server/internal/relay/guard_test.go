@@ -251,7 +251,7 @@ func TestCloudChangingThePasswordEndsOtherSessions(t *testing.T) {
 	key, wrapped, kdf := testKeys()
 	fresh := &person{email: p.email, key: key, wrapped: wrapped, kdf: kdf}
 	req := fresh.keys()
-	for k, v := range e.signedChallenge(e.browser, p.email, p.key) {
+	for k, v := range e.proof(proofPassword, e.browser, p.email, p.key) {
 		req[k] = v
 	}
 	resp, body = e.web("POST", "/api/account/password", req)

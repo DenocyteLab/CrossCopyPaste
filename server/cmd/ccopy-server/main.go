@@ -55,9 +55,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	for _, w := range cfg.Warnings {
-		log.Printf("warning: %s", w)
-	}
 	if err := dropPrivileges(cfg.DataDir, os.Getenv); err != nil {
 		return err
 	}
@@ -95,13 +92,9 @@ func run() error {
 		return err
 	}
 
-	expiry := "after " + cfg.TTL.String()
-	if cfg.TTL == 0 {
-		expiry = "never (until replaced or cleared)"
-	}
 	local := fmt.Sprintf("https://%s:%d", urlHost(cfg.Hosts[0]), cfg.Port)
 	log.Printf("CrossCopyPaste %s listening on port %d", version, cfg.Port)
-	log.Printf("clips are end-to-end encrypted and kept in memory only; they expire %s; max size %d bytes", expiry, cfg.MaxBytes)
+	log.Printf("clips are end-to-end encrypted and kept in memory only; they expire after %s; max size %d bytes", cfg.TTL, cfg.MaxBytes)
 	if !app.HasWebUI() {
 		log.Printf("warning: this build has no web UI")
 	}

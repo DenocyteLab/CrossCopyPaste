@@ -6,8 +6,8 @@ import {
   DecryptError,
   deriveKeys,
   encryptClip,
-  exportContentKey,
   newContentKey,
+  newSetupSecret,
   newUnlockKeys,
   passkeyWrapBits,
   passkeyWrapKey,
@@ -15,7 +15,9 @@ import {
   phoneWrapBits,
   phoneWrapKey,
   unlockNumber,
+  setupWrapBits,
   signChallenge,
+  StaleClipError,
   unwrapContentKey,
   wrapContentKey,
   WrongKeyError,
@@ -34,8 +36,13 @@ const V = {
   contentKey: '39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA',
   plaintext: 'Hello, 世界 👋',
   iv: 'AAECAwQFBgcICQoL',
-  data: 'WeCzm3KL6ov-kAiKK2slOmgyniQACCDvJXfkxio2yWov9A',
+  data: 'aqe-gz-d-1h_MN8vl3vllcmJ1PjTNOgdQDFkareOnaUVov9iBh6NniuP558fHRUc5SjaARiNqtgHA3yE1gc048zLfhZKv66PpYNM3-Me4Po8EkTE8i1sfogVVi6aYw',
 };
+
+/** The content key's raw bytes. */
+async function exportContentKey(content: CryptoKey): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', content)));
+}
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -92,14 +99,19 @@ describe('keys', () => {
 
   it('signs the vector challenge', async () => {
     const { signing } = await deriveKeys(parseSecret(V.secret)!);
-    expect(await signChallenge(signing, V.challenge)).toBe(V.signature);
+    expect(await signChallenge(signing, 'login', V.challenge)).toBe(V.signature);
   });
 
   it('unwraps the vector content key, which decrypts the vector clip', async () => {
     const { wrap } = await deriveKeys(parseSecret(V.secret)!);
     const content = await unwrapContentKey(V.wrappedKey, wrap);
     expect(await exportContentKey(content)).toBe(V.contentKey);
-    expect(await decryptClip(content, V.iv, V.data)).toBe(V.plaintext);
+    expect(await decryptClip(content, V.iv, V.data, Infinity)).toEqual({
+      at: 1_796_000_000_000,
+      from: 'Pixel 9',
+      app: 'android/0.3.0',
+      text: V.plaintext,
+    });
   });
 
   it('wraps content keys that unwrap again, with a fresh IV each time', async () => {
@@ -129,19 +141,23 @@ describe('keys', () => {
     expect(a.iv).not.toBe(b.iv);
     expect(fromBase64Url(a.iv).length).toBe(12);
     expect(a.chars).toBe(11);
-    expect(await decryptClip(content, a.iv, a.data)).toBe(V.plaintext);
+    const opened = await decryptClip(content, a.iv, a.data, 60_000);
+    expect(opened.text).toBe(V.plaintext);
+    expect(opened.from).toBe('Web browser');
   });
 
   it('refuses clips from another content key or tampered with', async () => {
     const mine = await newContentKey();
     const theirs = await newContentKey();
     const sealed = await encryptClip(theirs, 'not for you');
-    await expect(decryptClip(mine, sealed.iv, sealed.data)).rejects.toBeInstanceOf(DecryptError);
-    const data = fromBase64Url(sealed.data);
-    data[0] ^= 1;
-    await expect(decryptClip(theirs, sealed.iv, toBase64Url(data))).rejects.toBeInstanceOf(
+    await expect(decryptClip(mine, sealed.iv, sealed.data, Infinity)).rejects.toBeInstanceOf(
       DecryptError,
     );
+    const data = fromBase64Url(sealed.data);
+    data[0] ^= 1;
+    await expect(
+      decryptClip(theirs, sealed.iv, toBase64Url(data), Infinity),
+    ).rejects.toBeInstanceOf(DecryptError);
   });
 
   it('counts characters as people do', () => {
@@ -204,6 +220,68 @@ describe('passkeys', () => {
   });
 });
 
+describe('setup codes', () => {
+  it('make the vector key', async () => {
+    const secret = new Uint8Array(32).map((_, i) => 0x60 + i);
+    expect(hex(await setupWrapBits(secret))).toBe(
+      '98a9af6c8abd3d4e2ab21d32cf79e95d3186c182a1e1b63bd82b33f60ea0902f',
+    );
+    expect(newSetupSecret().length).toBe(32);
+  });
+});
+
+describe('a clip', () => {
+  const seal = async (content: CryptoKey, plain: string) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode('ccopy v2 clip') },
+      content,
+      new TextEncoder().encode(plain),
+    );
+    return [toBase64Url(iv), toBase64Url(new Uint8Array(data))] as const;
+  };
+
+  it('is only opened for a while', async () => {
+    const content = await newContentKey();
+    for (const [ms, fresh] of [
+      [0, true],
+      [-29, true],
+      [29, true],
+      [-31, false],
+      [31, false],
+    ] as const) {
+      const at = Date.now() + ms * 60_000;
+      const [iv, data] = await seal(content, `{"at":${at},"from":"x","app":""}\nhi`);
+      const opened = decryptClip(content, iv, data, 30 * 60_000);
+      if (fresh) expect((await opened).text).toBe('hi');
+      else await expect(opened).rejects.toThrow(StaleClipError);
+    }
+  });
+
+  it('has a header, and nothing hidden in the sender’s name', async () => {
+    const content = await newContentKey();
+    for (const plain of [
+      'hi',
+      '\nhi',
+      '{}\nhi',
+      '{"at":"1","from":"x","app":""}\nhi',
+      '{"at":1.5,"from":"x","app":""}\nhi',
+      `${' '.repeat(300)}{"at":1,"from":"x","app":""}\nhi`,
+    ]) {
+      const [iv, data] = await seal(content, plain);
+      await expect(decryptClip(content, iv, data, Infinity), plain).rejects.toThrow(DecryptError);
+    }
+    const [iv, data] = await seal(
+      content,
+      `{"at":1,"from":"a\\u202eb\\u0007${'c'.repeat(60)}","app":"Bad App"}\nline 1\nline 2`,
+    );
+    const opened = await decryptClip(content, iv, data, Infinity);
+    expect(opened.from).toBe('ab' + 'c'.repeat(38));
+    expect(opened.app).toBe('');
+    expect(opened.text).toBe('line 1\nline 2');
+  });
+});
+
 describe('unlocking with a phone', () => {
   const browserPublic = fromBase64Url(
     'BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q',
@@ -250,7 +328,10 @@ describe('unlocking with a phone', () => {
     expect(await unlockNumber(phonePublic)).not.toBe('614 742');
     const link = approveLink('AAAAAAAAAAAAAAAAAAAAAA', toBase64Url(browserPublic), 'https://x');
     const code = link.slice('https://x/approve#'.length);
-    expect(approveAppLink(code)).toBe(`ccopy://unlock#${code}`);
+    expect(approveAppLink(code, 'iPhone')).toBe(`ccopy://unlock#${code}`);
+    expect(approveAppLink(code, 'Mozilla/5.0 (Linux; Android 16) Chrome')).toBe(
+      `intent://unlock#${code}#Intent;scheme=ccopy;package=com.crosscopypaste;end`,
+    );
     for (const bad of ['', 'x', code + 'x', code.replace('.', '')])
       expect(approveAppLink(bad)).toBeNull();
   });

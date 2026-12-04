@@ -17,7 +17,6 @@ import Crypto
 public enum CloudKeys {
     static let hkdfSalt = Data("CrossCopyPaste".utf8)
     static let wrapAAD = Data("ccopy v2 wrap".utf8)
-    public static let loginPrefix = "ccopy v2 login:"
 
     /// An account's password hashing: Argon2id with its salt and costs.
     public struct KDF: Codable, Equatable, Sendable {
@@ -74,9 +73,10 @@ public enum CloudKeys {
 
         public var publicKey: Data { signing.publicKey.rawRepresentation }
 
-        /// Signs a challenge from /api/login/start.
-        public func sign(challenge: String) throws -> Data {
-            try signing.signature(for: Data((CloudKeys.loginPrefix + challenge).utf8))
+        /// Signs a challenge from /api/login/start, for one purpose: "login" or
+        /// "delete-account".
+        public func sign(_ purpose: String, challenge: String) throws -> Data {
+            try signing.signature(for: Data("ccopy v2 \(purpose):\(challenge)".utf8))
         }
 
         var seed: Data { signing.rawRepresentation }
@@ -85,6 +85,15 @@ public enum CloudKeys {
     static func hkdf(_ unlock: Data, info: String) -> Data {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: unlock), salt: hkdfSalt, info: Data(info.utf8), outputByteCount: 32)
             .withUnsafeBytes { Data($0) }
+    }
+
+    /// The content key that comes with a new device's token, opened with its setup code's secret.
+    public static func setupKey(secret: Data, wrapped: Data) throws -> Data {
+        do {
+            return try unwrap(wrapped, with: hkdf(secret, info: "ccopy v2 setup"))
+        } catch {
+            throw AppError.message("The setup code didn't open the key to your clips. Add this \(ThisDevice.name) again in the web UI.")
+        }
     }
 
     public static func newContentKey() -> Data {
@@ -99,7 +108,7 @@ public enum CloudKeys {
 
     public static func unwrap(_ wrapped: Data, with wrapKey: Data) throws -> Data {
         guard wrapped.count == 12 + E2E.keyBytes + 16 else {
-            throw AppError.message("The server's wrapped key isn't one. Is Cross Copy Paste up to date?")
+            throw AppError.message("The server's wrapped key isn't one.")
         }
         let w = Data(wrapped)
         do {
@@ -319,7 +328,7 @@ public struct CloudAPI: Sendable {
         let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
         let body: [String: Any] = [
             "challenge": challenge,
-            "signature": Base64URL.encode(try keys.sign(challenge: challenge)),
+            "signature": Base64URL.encode(try keys.sign("login", challenge: challenge)),
             "device": ["name": deviceName],
         ]
         return try session(try await request("POST", "/api/login", json: body), keys: keys, signUp: false)
@@ -350,10 +359,10 @@ public struct CloudAPI: Sendable {
     }
 
     /// A fresh signature from the password, for deleting the account.
-    public func signedChallenge(email: String, password: String) async throws -> [String: String] {
+    public func signedToDelete(email: String, password: String) async throws -> [String: String] {
         let (challenge, kdf) = try await start(email: email)
         let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
-        return ["challenge": challenge, "signature": Base64URL.encode(try keys.sign(challenge: challenge))]
+        return ["challenge": challenge, "signature": Base64URL.encode(try keys.sign("delete-account", challenge: challenge))]
     }
 
     // MARK: - HTTP
@@ -366,7 +375,7 @@ public struct CloudAPI: Sendable {
         let (status, data) = try await request("POST", "/api/login/start", json: ["email": email])
         guard status == 200 else { throw failure(status, data) }
         guard let s = try? JSONDecoder().decode(Start.self, from: data) else {
-            throw AppError.message("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+            throw AppError.message("The server's answer wasn't what this app expects.")
         }
         return (s.challenge, s.kdf)
     }
@@ -387,7 +396,7 @@ public struct CloudAPI: Sendable {
         default: throw failure(status, data)
         }
         guard let s = try? JSONDecoder().decode(Signed.self, from: data), !s.token.isEmpty, let wrapped = Base64URL.decode(s.wrappedKey) else {
-            throw AppError.message("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+            throw AppError.message("The server's answer wasn't what this app expects.")
         }
         return CloudSession(name: s.name, token: s.token, contentKey: try CloudKeys.unwrap(wrapped, with: keys.wrapKey))
     }

@@ -1,6 +1,7 @@
 //! The Cross Copy Paste protocol (docs/protocol.md): clips are encrypted here
 //! with AES-256-GCM before they're sent, and decrypted when they arrive; a
-//! setup code from the web UI gives this PC its server, token and key.
+//! setup code from the web UI gives this PC its server, and what it gets its
+//! token and the key with.
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -8,8 +9,28 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const KEY_BYTES: usize = 32;
-const AAD: &[u8] = b"ccopy v1 clip";
+const AAD: &[u8] = b"ccopy v2 clip";
 const TAG_BYTES: usize = 16;
+/// How much who sent a clip, and when, may take, with the line break after it.
+const MAX_HEADER: usize = 256;
+
+/// What a clip says about itself, encrypted with it, so that the server can't
+/// change it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Header {
+    /// When it was sent, by the sender's clock (ms since 1970).
+    pub at: i64,
+    pub from: String,
+    /// Like "windows/0.3.0"; empty for the web UI.
+    pub app: String,
+}
+
+/// A clip, decrypted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub header: Header,
+    pub text: String,
+}
 
 /// A clip as sent to the server; `chars` is only for the device list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -19,25 +40,53 @@ pub struct Sealed {
     pub chars: usize,
 }
 
-/// The clip was sealed with another key (the secret was changed), or damaged.
+/// Why a clip wasn't opened.
 #[derive(Debug, PartialEq)]
-pub struct DecryptError;
+pub enum ClipError {
+    /// Sealed with another key (the secret was changed), or damaged.
+    Decrypt,
+    /// From longer ago (or later) than one can wait: the server may have kept it.
+    Stale,
+}
 
-pub fn seal(text: &str, key: &[u8]) -> Sealed {
+pub fn seal(text: &str, key: &[u8], header: &Header) -> Sealed {
     let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).expect("a 32-byte key"));
     let mut iv = [0u8; NONCE_LEN];
     SystemRandom::new().fill(&mut iv).expect("the system's random number generator");
-    let mut data = text.as_bytes().to_vec();
+    let mut data = serde_json::to_vec(header).expect("JSON");
+    data.push(b'\n');
+    data.extend_from_slice(text.as_bytes());
     key.seal_in_place_append_tag(Nonce::assume_unique_for_key(iv), Aad::from(AAD), &mut data).expect("sealing");
     Sealed { iv: b64url(&iv), data: b64url(&data), chars: chars(text) }
 }
 
-pub fn open(iv: &str, data: &str, key: &[u8]) -> Result<String, DecryptError> {
-    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).map_err(|_| DecryptError)?);
-    let iv: [u8; NONCE_LEN] = unb64url(iv).and_then(|v| v.try_into().ok()).ok_or(DecryptError)?;
-    let mut data = unb64url(data).filter(|d| d.len() >= TAG_BYTES).ok_or(DecryptError)?;
-    let plain = key.open_in_place(Nonce::assume_unique_for_key(iv), Aad::from(AAD), &mut data).map_err(|_| DecryptError)?;
-    String::from_utf8(plain.to_vec()).map_err(|_| DecryptError)
+/// Opens a clip. `max_age` is how far its time may be from `now`.
+pub fn open(iv: &str, data: &str, key: &[u8], now: SystemTime, max_age: Duration) -> Result<Opened, ClipError> {
+    let opened = decrypt(iv, data, key).ok_or(ClipError::Decrypt)?;
+    let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+    if opened.header.at.abs_diff(now) > max_age.as_millis() as u64 {
+        return Err(ClipError::Stale);
+    }
+    Ok(opened)
+}
+
+fn decrypt(iv: &str, data: &str, key: &[u8]) -> Option<Opened> {
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let iv: [u8; NONCE_LEN] = unb64url(iv)?.try_into().ok()?;
+    let mut data = unb64url(data).filter(|d| d.len() >= TAG_BYTES)?;
+    let plain = key.open_in_place(Nonce::assume_unique_for_key(iv), Aad::from(AAD), &mut data).ok()?;
+    let end = plain.iter().take(MAX_HEADER).position(|&b| b == b'\n')?;
+    let mut header: Header = serde_json::from_slice(&plain[..end]).ok()?;
+    header.from = clean_name(&header.from);
+    if header.app.len() > 32 || !header.app.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"./_+-".contains(&b)) {
+        header.app.clear();
+    }
+    Some(Opened { header, text: String::from_utf8(plain[end + 1..].to_vec()).ok()? })
+}
+
+/// A name without characters that don't show, at most 40 long.
+pub fn clean_name(name: &str) -> String {
+    name.chars().filter(|&c| !hidden(c)).take(MAX_NAME).collect()
 }
 
 /// Characters as people count them (Unicode code points), as the other apps do.
@@ -80,13 +129,15 @@ pub fn unb64url(s: &str) -> Option<Vec<u8>> {
 }
 
 /// What the web UI's Add device window gives a new device: its server, a
-/// one-time setup token, the content key and its name, as
-/// `ccopy1-<base64url JSON>` (possibly inside a link, after `#`).
+/// one-time token, a one-time secret, which opens the content key that the
+/// server hands out for the token, and its name, as `ccopy2-<base64url JSON>`
+/// (possibly inside a link, after `#`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetupCode {
     pub url: String,
     pub token: String,
-    pub key: Vec<u8>,
+    /// Opens the content key.
+    pub secret: Vec<u8>,
     pub name: String,
     pub expires: SystemTime,
     /// The SHA-256 of the server's own CA certificate, if that's what it uses.
@@ -95,12 +146,10 @@ pub struct SetupCode {
 
 impl SetupCode {
     pub fn parse(text: &str) -> Result<SetupCode, String> {
-        let bad = || "That isn't a setup code. Copy it from the web UI's Add device window: it starts with ccopy1-".to_string();
-        let mut s = text.trim();
-        if let Some(i) = s.rfind('#') {
-            s = &s[i + 1..];
-        }
-        let raw = s.strip_prefix("ccopy1-").ok_or_else(bad)?;
+        let bad = || "That isn't a setup code. Copy it from the web UI's Add device window: it starts with ccopy2-".to_string();
+        let s = text.trim();
+        let (link, s) = s.rsplit_once('#').unwrap_or(("", s));
+        let raw = s.strip_prefix("ccopy2-").ok_or_else(bad)?;
         let json = unb64url(raw).ok_or_else(bad)?;
         #[derive(Deserialize)]
         struct Payload {
@@ -117,10 +166,10 @@ impl SetupCode {
             Some(c) => Some(unb64url(c).filter(|sum| sum.len() == 32).ok_or_else(bad)?),
             None => None,
         };
-        let key = unb64url(&p.k).filter(|k| k.len() == KEY_BYTES);
-        match key {
-            Some(key)
-                if p.v == 1
+        let secret = unb64url(&p.k).filter(|k| k.len() == KEY_BYTES);
+        match secret {
+            Some(secret)
+                if p.v == 2
                     && is_server_url(&p.u)
                     && !p.t.is_empty()
                     && p.e > 0.0
@@ -128,9 +177,11 @@ impl SetupCode {
                     && p.n.chars().count() <= MAX_NAME
                     && !p.n.chars().any(hidden)
                     // The Cloud's certificate is a public one.
-                    && (ca_sha256.is_none() || p.u != crate::cloud::CLOUD_URL) =>
+                    && (ca_sha256.is_none() || p.u != crate::cloud::CLOUD_URL)
+                    // A link to one server with a code for another: somebody put it together.
+                    && (!link.to_ascii_lowercase().starts_with("https:") || link == format!("{}/join", p.u)) =>
             {
-                Ok(SetupCode { url: p.u, token: p.t, key, name: p.n, expires: time(p.e as u64), ca_sha256 })
+                Ok(SetupCode { url: p.u, token: p.t, secret, name: p.n, expires: time(p.e as u64), ca_sha256 })
             }
             _ => Err(bad()),
         }
@@ -174,12 +225,6 @@ pub fn time(secs: u64) -> SystemTime {
     UNIX_EPOCH.checked_add(Duration::from_secs(secs)).unwrap_or(UNIX_EPOCH)
 }
 
-/// How long ago a clip was sent, from the server's `age`: nothing that isn't a
-/// time, and at most ten years.
-pub fn age(secs: f64) -> Duration {
-    Duration::try_from_secs_f64(secs).unwrap_or_default().min(Duration::from_secs(10 * 365 * 86_400))
-}
-
 /// "1 character", "1,204 characters".
 pub fn chars_label(n: usize) -> String {
     if n == 1 {
@@ -196,7 +241,7 @@ pub fn chars_label(n: usize) -> String {
     out + " characters"
 }
 
-/// "windows/0.2.0" → "Windows app", as the web UI words it. Empty for the web UI.
+/// "windows/0.3.0" → "Windows app", as the web UI words it. Empty for the web UI.
 pub fn app_label(app: &str) -> String {
     match app.split('/').next().unwrap_or("") {
         "" => "web UI".into(),
@@ -235,25 +280,74 @@ mod tests {
         unb64url("39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA").unwrap()
     }
 
+    const TEXT: &str = "Hello, 世界 👋";
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    fn header() -> Header {
+        Header { at: 1_796_000_000_000, from: "Pixel 9".into(), app: "android/0.3.0".into() }
+    }
+
+    fn sent() -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(header().at as u64)
+    }
+
     #[test]
     fn decrypts_the_protocol_vector() {
-        assert_eq!(open("AAECAwQFBgcICQoL", "WeCzm3KL6ov-kAiKK2slOmgyniQACCDvJXfkxio2yWov9A", &vector_key()).unwrap(), "Hello, 世界 👋");
+        let data = "aqe-gz-d-1h_MN8vl3vllcmJ1PjTNOgdQDFkareOnaUVov9iBh6NniuP558fHRUc5SjaARiNqtgHA3yE1gc048zLfhZKv66PpYNM3-Me4Po8EkTE8i1sfogVVi6aYw";
+        assert_eq!(open("AAECAwQFBgcICQoL", data, &vector_key(), sent(), MINUTE), Ok(Opened { header: header(), text: TEXT.into() }));
     }
 
     #[test]
     fn seals_clips_that_open_again() {
-        let key = vector_key();
-        let a = seal("Hello, 世界 👋", &key);
-        let b = seal("Hello, 世界 👋", &key);
+        let a = seal(TEXT, &vector_key(), &header());
+        let b = seal(TEXT, &vector_key(), &header());
         assert_ne!(a.iv, b.iv, "a fresh IV every time");
-        assert_eq!(unb64url(&a.iv).unwrap().len(), 12);
         assert_eq!(a.chars, 11);
-        assert_eq!(open(&a.iv, &a.data, &key).unwrap(), "Hello, 世界 👋");
-        assert_eq!(open(&a.iv, &a.data, &[7; 32]), Err(DecryptError));
-        let mut tampered = unb64url(&a.data).unwrap();
-        tampered[0] ^= 1;
-        assert_eq!(open(&a.iv, &b64url(&tampered), &key), Err(DecryptError));
-        assert_eq!(open("!!", &a.data, &key), Err(DecryptError));
+        assert_eq!(open(&a.iv, &a.data, &vector_key(), sent(), MINUTE).unwrap().text, TEXT);
+        assert_eq!(open(&a.iv, &a.data, &[7; 32], sent(), MINUTE), Err(ClipError::Decrypt));
+        let mut data = unb64url(&a.data).unwrap();
+        data[0] ^= 1;
+        assert_eq!(open(&a.iv, &b64url(&data), &vector_key(), sent(), MINUTE), Err(ClipError::Decrypt));
+        assert_eq!(open("!!", &a.data, &vector_key(), sent(), MINUTE), Err(ClipError::Decrypt));
+    }
+
+    /// The server may have kept a clip: it's only opened for a while.
+    #[test]
+    fn old_clips_are_refused() {
+        let c = seal(TEXT, &vector_key(), &header());
+        let at = |now| open(&c.iv, &c.data, &vector_key(), now, MINUTE).map(|o| o.text);
+        for now in [sent(), sent() + MINUTE, sent() - MINUTE] {
+            assert_eq!(at(now), Ok(TEXT.into()));
+        }
+        let over = MINUTE + Duration::from_millis(1);
+        for now in [sent() + over, sent() - over, UNIX_EPOCH] {
+            assert_eq!(at(now), Err(ClipError::Stale));
+        }
+    }
+
+    #[test]
+    fn the_header_is_checked() {
+        let try_open = |plain: &str| {
+            let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &vector_key()).unwrap());
+            let mut data = plain.as_bytes().to_vec();
+            key.seal_in_place_append_tag(Nonce::assume_unique_for_key([0; 12]), Aad::from(AAD), &mut data).unwrap();
+            open(&b64url(&[0; 12]), &b64url(&data), &vector_key(), UNIX_EPOCH, MINUTE)
+        };
+        let long = format!("{}{}", " ".repeat(300), "{\"at\":1,\"from\":\"x\",\"app\":\"\"}\nhi");
+        for bad in ["hi", "\nhi", "{}\nhi", "{\"at\":\"1\",\"from\":\"x\",\"app\":\"\"}\nhi", "{\"at\":1.5,\"from\":\"x\",\"app\":\"\"}\nhi", long.as_str()] {
+            assert_eq!(try_open(bad), Err(ClipError::Decrypt), "{bad}");
+        }
+        let got = try_open(&format!("{{\"at\":1,\"from\":\"a\\u202eb\\u0007{}\",\"app\":\"Bad App\"}}\nline 1\nline 2", "c".repeat(60))).unwrap();
+        assert_eq!(got, Opened { header: Header { at: 1, from: format!("ab{}", "c".repeat(38)), app: String::new() }, text: "line 1\nline 2".into() });
+    }
+
+    #[test]
+    fn links_are_for_their_own_server() {
+        let code = code(|_| {});
+        assert!(SetupCode::parse(&format!("https://clips.example.com/join#{code}")).is_ok());
+        for link in ["https://crosscopypaste.com/join#", "https://clips.example.com/other#", "https://clips.example.com.evil.example/join#", "HTTPS://evil.example/join#"] {
+            assert!(SetupCode::parse(&format!("{link}{code}")).is_err(), "{link}");
+        }
     }
 
     #[test]
@@ -267,9 +361,9 @@ mod tests {
     }
 
     fn code(edit: impl FnOnce(&mut serde_json::Value)) -> String {
-        let mut v = serde_json::json!({"v": 1, "u": "https://clips.example.com", "t": "tok-ABC_123", "k": "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", "n": "Work laptop", "e": 1_800_000_000});
+        let mut v = serde_json::json!({"v": 2, "u": "https://clips.example.com", "t": "tok-ABC_123", "k": "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", "n": "Work laptop", "e": 1_800_000_000});
         edit(&mut v);
-        format!("ccopy1-{}", b64url(v.to_string().as_bytes()))
+        format!("ccopy2-{}", b64url(v.to_string().as_bytes()))
     }
 
     #[test]
@@ -281,7 +375,7 @@ mod tests {
                 (s.url.as_str(), s.host(), s.token.as_str(), s.name.as_str()),
                 ("https://clips.example.com", "clips.example.com", "tok-ABC_123", "Work laptop")
             );
-            assert_eq!(s.key.len(), 32);
+            assert_eq!(s.secret.len(), 32);
             assert_eq!(s.expires, UNIX_EPOCH + Duration::from_secs(1_800_000_000));
         }
     }
@@ -301,11 +395,6 @@ mod tests {
     #[test]
     fn numbers_out_of_range() {
         assert_eq!(time(u64::MAX), UNIX_EPOCH);
-        assert_eq!(age(f64::NAN), Duration::ZERO);
-        assert_eq!(age(-1.0), Duration::ZERO);
-        assert_eq!(age(1e300), Duration::ZERO);
-        assert!(SystemTime::now().checked_sub(age(1e12)).is_some());
-        assert_eq!(age(120.0), Duration::from_secs(120));
     }
 
     #[test]
@@ -320,10 +409,10 @@ mod tests {
         let bad = [
             String::new(),
             "hello".into(),
-            "ccopy1-".into(),
-            "ccopy1-not base64!".into(),
-            code(|_| {}).replace("ccopy1-", "ccopy2-"),
-            code(|v| v["v"] = 2.into()),
+            "ccopy2-".into(),
+            "ccopy2-not base64!".into(),
+            code(|_| {}).replace("ccopy2-", "ccopy1-"),
+            code(|v| v["v"] = 1.into()),
             code(|v| v["u"] = "http://insecure.example".into()),
             code(|v| v["u"] = "https://h/path".into()),
             code(|v| v["k"] = "c2hvcnQ".into()),
@@ -349,7 +438,7 @@ mod tests {
         assert_eq!(chars_label(87), "87 characters");
         assert_eq!(chars_label(1204), "1,204 characters");
         assert_eq!(chars_label(1_234_567), "1,234,567 characters");
-        assert_eq!(app_label("android/0.2.0"), "Android app");
+        assert_eq!(app_label("android/0.3.0"), "Android app");
         assert_eq!(app_label(""), "web UI");
         assert_eq!(ago(Duration::from_secs(20)), "Just now");
         assert_eq!(ago(Duration::from_secs(125)), "2 min ago");

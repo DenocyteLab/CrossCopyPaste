@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.time.Instant
 
@@ -114,11 +115,38 @@ class CloudActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
-        show(if (intent.getStringExtra(EXTRA_MODE) == MODE_SIGN_UP) Step.EMAIL else Step.SIGN_IN)
+        live = this
+        if (savedInstanceState == null || !restore(savedInstanceState)) {
+            show(if (intent.getStringExtra(EXTRA_MODE) == MODE_SIGN_UP) Step.EMAIL else Step.SIGN_IN)
+        }
+    }
+
+    /** Where the person was, if this screen has to be made again (dark mode switched on, or while they read the email). */
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putString("step", step.name)
+        state.putString("email", email)
+        state.putString("code", code)
+        state.putLong("resendAt", resendAt)
+        unlocking?.let { state.putBundle("unlocking", toBundle(it)) }
+    }
+
+    private fun restore(state: Bundle): Boolean {
+        val step = state.getString("step")?.let { runCatching { Step.valueOf(it) }.getOrNull() } ?: return false
+        email = state.getString("email").orEmpty()
+        code = state.getString("code").orEmpty()
+        resendAt = state.getLong("resendAt")
+        unlocking = state.getBundle("unlocking")?.let(::fromBundle)
+        if (step == Step.UNLOCK && unlocking == null) return false
+        show(step)
+        return true
     }
 
     override fun onDestroy() {
         ticker.removeCallbacks(tick)
+        if (live === this) live = null
+        // Left for good before unlocking: this phone's place on the account is free again.
+        if (isFinishing) unlocking?.let { Clips.run({}) { it.signOut(); "" } }
         super.onDestroy()
     }
 
@@ -247,8 +275,13 @@ class CloudActivity : Activity() {
                         outcome.error is PlanFullException -> showSheet(outcome.error)
                         !outcome.ok -> showError(error, outcome.message)
                         s is PasskeySignIn.Unlock -> {
-                            unlocking = s
-                            show(Step.UNLOCK)
+                            val now = live
+                            if (now == null || now.isFinishing) {
+                                Clips.run({}) { s.signOut(); "" }
+                            } else {
+                                now.unlocking = s
+                                now.show(Step.UNLOCK)
+                            }
                         }
                         else -> finishSignedIn()
                     }
@@ -283,7 +316,10 @@ class CloudActivity : Activity() {
         busy(R.id.unlock_go, R.string.unlocking, R.string.unlock)
         Clips.run({ outcome ->
             done(R.id.unlock_go, R.string.unlock)
-            if (outcome.ok) finishSignedIn() else showError(error, outcome.message)
+            if (outcome.ok) {
+                unlocking = null // it's signed in now
+                finishSignedIn()
+            } else showError(error, outcome.message)
         }) {
             val session = pending.unlock(password)
             saveSession(session, pending.email)
@@ -631,6 +667,30 @@ class CloudActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private fun toBundle(u: PasskeySignIn.Unlock) = Bundle().apply {
+            putString("email", u.email)
+            putString("token", u.token)
+            putString("credentialId", u.credentialId)
+            putString("name", u.name)
+            putString("kdf", u.kdf.toJson().toString())
+            putByteArray("wrapped", u.wrapped)
+        }
+
+        private fun fromBundle(b: Bundle): PasskeySignIn.Unlock? = runCatching {
+            PasskeySignIn.Unlock(
+                b.getString("email")!!,
+                b.getString("token")!!,
+                b.getString("credentialId")!!,
+                b.getString("name")!!,
+                CloudKeys.Kdf.parse(JSONObject(b.getString("kdf")!!)),
+                b.getByteArray("wrapped")!!,
+            )
+        }.getOrNull()
+
+        /** The screen that's there now. */
+        @SuppressLint("StaticFieldLeak")
+        private var live: CloudActivity? = null
+
         const val EXTRA_MODE = "mode"
         const val MODE_SIGN_IN = "sign_in"
         const val MODE_SIGN_UP = "sign_up"

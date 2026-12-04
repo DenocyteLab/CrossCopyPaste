@@ -11,8 +11,9 @@ import { Bytes, concat, fromBase64Url, toBase64Url, utf8 } from './bytes';
  *   challenges. The server only knows its public half.
  * - "ccopy v2 wrap": the AES-256-GCM key that wraps (encrypts) the content key.
  *
- * The content key is random: it encrypts clips, and devices get it in their
- * setup code. The server only keeps it wrapped, so it can't read clips.
+ * The content key is random: it encrypts clips. The server only keeps it
+ * wrapped, so it can't read clips. A new device gets it wrapped with a one-time
+ * secret in its setup code (newSetupSecret).
  *
  * A Cloud passkey with the PRF extension wraps it too: HKDF of the PRF
  * output with "ccopy v2 passkey" makes that passkey's wrap key. So does a
@@ -24,7 +25,7 @@ export interface Keys {
    * with a passkey, which the password's key isn't needed for.
    */
   signing?: CryptoKey;
-  /** Encrypts and decrypts clips. Exportable, for new devices' setup codes. */
+  /** Encrypts and decrypts clips. Exportable, so that it can be wrapped. */
   content: CryptoKey;
 }
 
@@ -34,11 +35,13 @@ const WRAP_INFO = utf8('ccopy v2 wrap');
 const WRAP_AAD = utf8('ccopy v2 wrap');
 const PASSKEY_INFO = utf8('ccopy v2 passkey');
 const UNLOCK_INFO = utf8('ccopy v2 unlock');
+const SETUP_INFO = utf8('ccopy v2 setup');
 const P256 = { name: 'ECDH', namedCurve: 'P-256' } as const;
 /** What passkeys are asked to evaluate with PRF (docs/protocol.md, Passkeys). */
 export const PASSKEY_PRF_INPUT = utf8('ccopy v2 passkey');
-const LOGIN_PREFIX = 'ccopy v2 login:';
-const CLIP_AAD = utf8('ccopy v1 clip');
+const CLIP_AAD = utf8('ccopy v2 clip');
+/** How much who sent a clip, and when, may take, with the line break after it. */
+const MAX_HEADER = 256;
 const IV_BYTES = 12;
 
 /** PKCS #8 wrapping for a raw Ed25519 seed (RFC 8410). */
@@ -175,7 +178,30 @@ export async function phoneWrapKey(
   return crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['unwrapKey']);
 }
 
-/** A new random content key. Exportable, for new devices' setup codes. */
+/** A setup code's secret: 32 random bytes that only the code has. */
+export function newSetupSecret(): Bytes {
+  return crypto.getRandomValues(new Uint8Array(32));
+}
+
+/** The key a setup code's secret makes, as raw bits (for the test vectors). */
+export async function setupWrapBits(secret: Bytes): Promise<Bytes> {
+  const ikm = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'HKDF', hash: 'SHA-256', salt: SALT, info: SETUP_INFO },
+      ikm,
+      256,
+    ),
+  ) as Bytes;
+}
+
+/** What wraps the content key for the device that gets the setup code. */
+export async function setupWrapKey(secret: Bytes): Promise<CryptoKey> {
+  const bits = await setupWrapBits(secret);
+  return crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['wrapKey']);
+}
+
+/** A new random content key. Exportable, so that it can be wrapped. */
 export function newContentKey(): Promise<CryptoKey> {
   return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
@@ -223,9 +249,18 @@ export async function unwrapContentKey(wrapped: string, wrap: CryptoKey): Promis
   }
 }
 
-/** Signs a sign-in challenge from the server. */
-export async function signChallenge(signing: CryptoKey, challenge: string): Promise<string> {
-  const sig = await crypto.subtle.sign('Ed25519', signing, utf8(LOGIN_PREFIX + challenge));
+/** What a signature is for: one made for one thing is no good for another. */
+export type Purpose =
+  'login' | 'change-password' | 'delete-account' | 'add-passkey' | 'change-secret';
+
+/** Signs a challenge from the server. */
+export async function signChallenge(
+  signing: CryptoKey,
+  purpose: Purpose,
+  challenge: string,
+): Promise<string> {
+  const message = utf8(`ccopy v2 ${purpose}:${challenge}`);
+  const sig = await crypto.subtle.sign('Ed25519', signing, message);
   return toBase64Url(new Uint8Array(sig));
 }
 
@@ -242,12 +277,28 @@ export function countChars(text: string): number {
   return n;
 }
 
+/** What a clip says about itself, encrypted with it, so that the server can't change it. */
+export interface ClipHeader {
+  /** When it was sent, by the sender's clock (ms since 1970). */
+  at: number;
+  /** The sender's name. */
+  from: string;
+  /** The sender's app, like "windows/0.3.0"; "" for the web UI. */
+  app: string;
+}
+
+export interface OpenClip extends ClipHeader {
+  text: string;
+}
+
+/** Encrypts a clip: a line of JSON about it, then its text. */
 export async function encryptClip(content: CryptoKey, text: string): Promise<SealedClip> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const header: ClipHeader = { at: Date.now(), from: 'Web browser', app: '' };
   const data = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: CLIP_AAD },
     content,
-    utf8(text),
+    utf8(`${JSON.stringify(header)}\n${text}`),
   );
   return { iv: toBase64Url(iv), data: toBase64Url(new Uint8Array(data)), chars: countChars(text) };
 }
@@ -258,27 +309,48 @@ export class DecryptError extends Error {
   }
 }
 
-export async function decryptClip(content: CryptoKey, iv: string, data: string): Promise<string> {
-  let plain: ArrayBuffer;
-  try {
-    plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromBase64Url(iv), additionalData: CLIP_AAD },
-      content,
-      fromBase64Url(data),
+/** A clip from longer ago (or later) than one can wait: the server may have kept it. */
+export class StaleClipError extends Error {
+  constructor() {
+    super(
+      'This clip is too old, so it wasn’t opened. If you just sent it, check the date and time on both devices.',
     );
-  } catch {
-    throw new DecryptError();
-  }
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(plain);
-  } catch {
-    throw new DecryptError();
   }
 }
 
-/** The content key's raw bytes, for a new device's setup code. */
-export async function exportContentKey(content: CryptoKey): Promise<string> {
-  return toBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', content)));
+/** Opens a clip. maxAge is how far its time may be from this browser's (ms). */
+export async function decryptClip(
+  content: CryptoKey,
+  iv: string,
+  data: string,
+  maxAge: number,
+): Promise<OpenClip> {
+  let clip: OpenClip;
+  try {
+    const plain = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: fromBase64Url(iv), additionalData: CLIP_AAD },
+        content,
+        fromBase64Url(data),
+      ),
+    );
+    const end = plain.subarray(0, MAX_HEADER).indexOf(0x0a);
+    if (end < 0) throw new DecryptError();
+    const utf8Text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const h = JSON.parse(utf8Text.decode(plain.subarray(0, end)));
+    if (!Number.isSafeInteger(h?.at) || typeof h.from !== 'string' || typeof h.app !== 'string')
+      throw new DecryptError();
+    clip = {
+      at: h.at,
+      from: [...h.from.replace(/[\p{Cc}\p{Cf}]/gu, '')].slice(0, 40).join(''),
+      app: /^[a-z0-9./_+-]{0,32}$/.test(h.app) ? h.app : '',
+      text: utf8Text.decode(plain.subarray(end + 1)),
+    };
+  } catch {
+    throw new DecryptError();
+  }
+  if (Math.abs(Date.now() - clip.at) > maxAge) throw new StaleClipError();
+  return clip;
 }
 
 /** A Cloud account's KDF settings (docs/protocol.md, The unlock key). */

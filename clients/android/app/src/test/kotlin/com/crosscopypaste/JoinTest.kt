@@ -23,9 +23,9 @@ import org.robolectric.annotation.Config
 class JoinTest {
     private val app: Context get() = RuntimeEnvironment.getApplication()
 
-    private fun code(url: String, seconds: Long = 600) = "ccopy1-" + E2e.b64(
+    private fun code(url: String, seconds: Long = 600) = "ccopy2-" + E2e.b64(
         JSONObject()
-            .put("v", 1)
+            .put("v", 2)
             .put("u", url)
             .put("t", "token")
             .put("k", "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA")
@@ -46,7 +46,7 @@ class JoinTest {
         .putString("server_url", url).putString("device_token", "x").putString("content_key", "x").putString("cloud_email", email).commit()
 
     private fun pending(url: String, email: String?) =
-        JoinActivity.Pending(SetupCode.parse(code(url))!!, "t", DeviceInfo("id", "My phone", account = email?.let { AccountInfo(it, "free", Limits(1, 3), 1, null) }), null)
+        JoinActivity.Pending(SetupCode.parse(code(url))!!, "t", ByteArray(32), DeviceInfo("id", "My phone", account = email?.let { AccountInfo(it, "free", Limits(1, 3), 1, null) }), null)
 
     @Test
     fun showsTheWholeAddress() {
@@ -106,5 +106,16 @@ class JoinTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(activity.shown(R.id.result_view))
         assertEquals(app.getString(R.string.join_expired), activity.text(R.id.result_detail))
+    }
+
+    /** The screen is made again while the question is up (dark mode switched on, say): it stays. */
+    @Test
+    fun theQuestionStays() {
+        signedIn(CloudApi.CLOUD_URL, "ana@example.com")
+        val c = Robolectric.buildActivity(JoinActivity::class.java, Intent(app, JoinActivity::class.java).putExtra(JoinActivity.EXTRA_CODE, code(CloudApi.CLOUD_URL))).setup()
+        c.get().askAccount(pending(CloudApi.CLOUD_URL, "sam@example.com"))
+        val again = c.recreate().get()
+        assertTrue(again.shown(R.id.account_view))
+        assertEquals("sam@example.com", again.text(R.id.join_account_email))
     }
 }

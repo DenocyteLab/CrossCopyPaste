@@ -45,13 +45,21 @@ describe('format', () => {
   });
 
   it('says how a device connects', () => {
-    expect(viaLabel('local', '192.168.1.10:8443')).toBe('Local: connects at 192.168.1.10:8443, only on your home network');
-    expect(viaLabel('web', 'clips.example.com')).toBe('Web: connects through clips.example.com, from anywhere');
+    expect(viaLabel('local', '192.168.1.10:8443')).toBe(
+      'Local: connects at 192.168.1.10:8443, only on your home network',
+    );
+    expect(viaLabel('web', 'clips.example.com')).toBe(
+      'Web: connects through clips.example.com, from anywhere',
+    );
     expect(viaLabel('web', undefined)).toBe('Web: connects from anywhere');
   });
 
   it('names apps', () => {
-    expect(appInfo('android/0.2.0')).toEqual({ label: 'Android app', kind: 'android', version: '0.2.0' });
+    expect(appInfo('android/0.2.0')).toEqual({
+      label: 'Android app',
+      kind: 'android',
+      version: '0.2.0',
+    });
     expect(appInfo('windows/0.2.0').kind).toBe('desktop');
     expect(appInfo('ccopy/0.2.0').label).toBe('Linux app');
     expect(appInfo('macos/0.2.0').label).toBe('Mac app');

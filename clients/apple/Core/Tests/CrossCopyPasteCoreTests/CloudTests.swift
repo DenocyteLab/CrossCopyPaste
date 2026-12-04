@@ -43,8 +43,8 @@ final class CloudTests: XCTestCase {
         let message = Data("ccopy v2 login:test-challenge".utf8)
         let vector = Base64URL.decode("qk3yyxih2QtS_dNLU_zXgM23V5s1ocpSGCjzkpgautOjI29pqKDr-6wUtyHjLjBmqOCPTk7v9Dhl4JRX8fqFBw")!
         XCTAssertTrue(publicKey.isValidSignature(vector, for: message))
-        XCTAssertTrue(publicKey.isValidSignature(try keys.sign(challenge: "test-challenge"), for: message))
-        XCTAssertFalse(publicKey.isValidSignature(try keys.sign(challenge: "another"), for: message))
+        XCTAssertTrue(publicKey.isValidSignature(try keys.sign("login", challenge: "test-challenge"), for: message))
+        XCTAssertFalse(publicKey.isValidSignature(try keys.sign("login", challenge: "another"), for: message))
     }
 
     func testTheContentKeyUnwrapsAndWrapsAgain() throws {
@@ -59,6 +59,22 @@ final class CloudTests: XCTestCase {
 
     let browserPublic = "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
     let phonePublic = "BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSs"
+
+    func testASignatureIsForOnePurpose() throws {
+        let keys = try CloudKeys.Keys(unlock: hex(unlock))
+        let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: keys.publicKey)
+        let signature = try keys.sign("delete-account", challenge: "c")
+        XCTAssertTrue(publicKey.isValidSignature(signature, for: Data("ccopy v2 delete-account:c".utf8)))
+        XCTAssertFalse(publicKey.isValidSignature(signature, for: Data("ccopy v2 login:c".utf8)))
+    }
+
+    func testASetupCodesSecretOpensTheContentKey() throws {
+        let secret = Data((0x60 ..< 0x80).map { UInt8($0) })
+        let wrapped = Base64URL.decode("AAECAwQFBgcICQoLm554W_ilCxLpsgT8u_T6HJ9vw8a1p-3A6Is1qtdm9nxkvI-y-ts5ZZu3FRVtqVNy")!
+        XCTAssertEqual(Base64URL.encode(try CloudKeys.setupKey(secret: secret, wrapped: wrapped)), "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA")
+        XCTAssertThrowsError(try CloudKeys.setupKey(secret: Data(count: 32), wrapped: wrapped))
+        XCTAssertThrowsError(try CloudKeys.setupKey(secret: secret, wrapped: Data()))
+    }
 
     func testUnlockingABrowserMakesTheVectorKeyOnBothSides() throws {
         let browser = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data((1 ... 32).map { UInt8($0) }))

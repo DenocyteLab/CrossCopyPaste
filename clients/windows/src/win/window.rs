@@ -2,17 +2,14 @@
 //! it's closed, so it costs nothing while it isn't on screen. It shows a
 //! `View` the tray app builds, and sends every click back as a `Command`.
 
-use super::util::wide;
 use super::{keys, theme};
 use crate::config::HIDE_AFTER_CHOICES;
 use crate::ui::{self, AppWindow, Screen, Theme};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, SharedString};
 use std::cell::RefCell;
-use std::mem;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
 
 /// What the window asks the app to do.
 pub enum Command {
@@ -20,9 +17,6 @@ pub enum Command {
     Receive,
     PasteCode,
     Connect(String),
-    Trust,
-    ChooseCa(PathBuf),
-    TrustBack,
     /// "Join this account", or not.
     Join,
     JoinCancel,
@@ -82,8 +76,6 @@ pub struct View {
     pub join_host: String,
     /// What this PC leaves by joining; empty if it isn't set up.
     pub join_leaves: String,
-    pub trust_host: String,
-    pub fingerprint: String,
     pub ready: bool,
     pub status_text: String,
     pub host: String,
@@ -193,14 +185,6 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
             on_command(Command::Connect(w.get_setup_code().to_string()));
         }
     });
-    w.on_trust(move || on_command(Command::Trust));
-    let owner = weak.clone();
-    w.on_choose_ca(move || {
-        if let Some(path) = owner.upgrade().and_then(|_| hwnd()).and_then(choose_ca) {
-            on_command(Command::ChooseCa(path));
-        }
-    });
-    w.on_trust_back(move || on_command(Command::TrustBack));
     w.on_join(move || on_command(Command::Join));
     w.on_join_cancel(move || on_command(Command::JoinCancel));
     w.on_rename(move |name| on_command(Command::Rename(name.to_string())));
@@ -309,8 +293,6 @@ pub fn refresh(view: &View) {
         w.set_join_account(view.join_account.as_str().into());
         w.set_join_host(view.join_host.as_str().into());
         w.set_join_leaves(view.join_leaves.as_str().into());
-        w.set_trust_host(view.trust_host.as_str().into());
-        w.set_fingerprint(ui::fingerprint_lines(&view.fingerprint).into());
         w.set_ready(view.ready);
         w.set_status_text(view.status_text.as_str().into());
         w.set_host(view.host.as_str().into());
@@ -403,24 +385,4 @@ fn hwnd() -> Option<HWND> {
         _ => None,
     })
     .flatten()
-}
-
-/// The "Choose ca.crt…" file dialog.
-fn choose_ca(owner: HWND) -> Option<PathBuf> {
-    let mut file = vec![0u16; 1024];
-    let filter: Vec<u16> = "Certificates (*.crt, *.pem, *.cer)\0*.crt;*.pem;*.cer\0All files\0*.*\0\0".encode_utf16().collect();
-    let title = wide("Choose the server's ca.crt");
-    let mut ofn: OPENFILENAMEW = unsafe { mem::zeroed() };
-    ofn.lStructSize = mem::size_of::<OPENFILENAMEW>() as u32;
-    ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lpstrFile = file.as_mut_ptr();
-    ofn.nMaxFile = file.len() as u32;
-    ofn.lpstrTitle = title.as_ptr();
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
-        return None;
-    }
-    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
 }

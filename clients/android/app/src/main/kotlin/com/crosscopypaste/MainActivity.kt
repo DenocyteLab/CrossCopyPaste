@@ -2,6 +2,7 @@ package com.crosscopypaste
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.StatusBarManager
@@ -74,6 +75,7 @@ class MainActivity : Activity() {
 
     /** "Use your own server" was chosen on the welcome: show the setup steps. */
     private var ownServer = false
+    private var deleteDialog: AlertDialog? = null
     private var afterLocalNetwork: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +106,9 @@ class MainActivity : Activity() {
             ownServer = false
             render()
         }
-        ownServer = intent.getBooleanExtra(EXTRA_OWN_SERVER, false)
+        live = this
+        ownServer = savedInstanceState?.getBoolean("ownServer") ?: intent.getBooleanExtra(EXTRA_OWN_SERVER, false)
+        settingUpAgain = savedInstanceState?.getBoolean("settingUpAgain") ?: false
 
         // The welcome: the Cloud, or your own server.
         findViewById<View>(R.id.welcome_create).setOnClickListener { openCloud(CloudActivity.MODE_SIGN_UP) }
@@ -163,6 +167,12 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putBoolean("ownServer", ownServer)
+        state.putBoolean("settingUpAgain", settingUpAgain)
+    }
+
     override fun onResume() {
         super.onResume()
         render()
@@ -184,6 +194,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         status.stop()
+        deleteDialog?.dismiss()
+        if (live === this) live = null
         super.onDestroy()
     }
 
@@ -362,22 +374,24 @@ class MainActivity : Activity() {
                 error.visibility = View.GONE
                 Clips.run({ outcome ->
                     if (outcome.ok) {
-                        dialog.dismiss()
-                        forgetThisPhone()
+                        if (!isDestroyed) dialog.dismiss()
+                        (live ?: this).forgetThisPhone()
                         Clips.toast(this, getString(R.string.account_deleted))
-                    } else {
+                    } else if (!isDestroyed) {
                         delete.isEnabled = true
                         delete.setText(R.string.delete)
                         error.text = outcome.message
                         error.visibility = View.VISIBLE
                     }
                 }) {
-                    settings.client().deleteAccount(CloudApi().signedChallenge(email, pw))
+                    settings.client().deleteAccount(CloudApi().signedToDelete(email, pw))
                     ""
                 }
             }
         }
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        deleteDialog = dialog
+        dialog.setOnDismissListener { deleteDialog = null }
         dialog.show()
         password.requestFocus()
     }
@@ -385,6 +399,7 @@ class MainActivity : Activity() {
     /** Back to the welcome, with nothing of the old setup left. */
     private fun forgetThisPhone() {
         settings.forget()
+        if (isDestroyed) return
         status.reset()
         settingUpAgain = false
         ownServer = false
@@ -754,6 +769,10 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** The screen that's there now. */
+        @SuppressLint("StaticFieldLeak")
+        private var live: MainActivity? = null
+
         /** Set by [JoinActivity] and [CloudActivity] when a setup has just finished. */
         const val EXTRA_JUST_SET_UP = "just_set_up"
 

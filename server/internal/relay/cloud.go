@@ -383,7 +383,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request, acctI
 	if !ok {
 		return
 	}
-	acct, ok := s.recheck(w, r, acctID, req.proof)
+	acct, ok := s.recheck(w, r, acctID, proofPassword, req.proof)
 	if !ok {
 		return
 	}
@@ -402,7 +402,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request, acctID
 	if !readPasskeyJSON(w, r, &req) {
 		return
 	}
-	acct, ok := s.recheck(w, r, acctID, req)
+	acct, ok := s.recheck(w, r, acctID, proofDelete, req)
 	if !ok {
 		return
 	}
@@ -432,8 +432,8 @@ type proof struct {
 	Passkey json.RawMessage `json:"passkey"`
 }
 
-// recheck checks a fresh proof from a signed-in account.
-func (s *Server) recheck(w http.ResponseWriter, r *http.Request, acctID string, signed proof) (db.Account, bool) {
+// recheck checks a fresh proof from a signed-in account, made for this purpose.
+func (s *Server) recheck(w http.ResponseWriter, r *http.Request, acctID, purpose string, signed proof) (db.Account, bool) {
 	acct, err := s.db.Account(acctID)
 	if err != nil {
 		s.internalError(w, err)
@@ -444,12 +444,12 @@ func (s *Server) recheck(w http.ResponseWriter, r *http.Request, acctID string, 
 			apiError(w, http.StatusBadRequest, "passkeys aren't turned on here")
 			return db.Account{}, false
 		}
-		if _, ok := s.checkPasskey(w, signed.Passkey, passkeyConfirm, acct.ID); !ok {
+		if _, ok := s.checkPasskey(w, signed.Passkey, passkeyConfirm+purpose, acct.ID); !ok {
 			return db.Account{}, false
 		}
 		return acct, true
 	}
-	if err := s.auth.VerifySignature(acct.ID, clientIP(r), acct.LoginKey, signed.Challenge, signed.Signature); err != nil {
+	if err := s.auth.VerifySignature(purpose, acct.ID, clientIP(r), acct.LoginKey, signed.Challenge, signed.Signature); err != nil {
 		if errors.Is(err, errBadSignature) {
 			// 403, not 401: the session is fine, the password isn't. (A 401
 			// would tell clients to sign in again.)

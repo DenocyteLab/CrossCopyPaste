@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
+          cache: false
       - name: Test the server
         working-directory: server
         run: go vet ./... && go test ./...
@@ -38,6 +39,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,7 +60,8 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=edge
-      - uses: docker/build-push-action@v7
+      - id: push
+        uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
@@ -68,3 +72,10 @@ jobs:
           build-args: VERSION=edge-${{ steps.version.outputs.short }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste" >> "$GITHUB_OUTPUT"
+      - name: Say where it was built
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}

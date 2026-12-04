@@ -21,6 +21,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize|stateHidden">
@@ -37,12 +38,14 @@
         <!-- Cross Copy Paste Cloud: signing in, or creating an account. -->
         <activity
             android:name=".CloudActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:windowSoftInputMode="adjustResize|stateVisible" />
 
-        <!-- Adds this phone with a setup code. The web UI's join page (opened by
-             scanning the device QR code with the camera) links here with
-             ccopy://setup#<code>; the code never reaches the server. -->
+        <!-- Adds this phone with a setup code, after scanning the device QR code with
+             the camera. The Cloud's link opens this app itself; for your own server,
+             its join page links here with ccopy://setup#<code> (in a way only this
+             app can be opened with). The code never reaches the server. -->
         <activity
             android:name=".JoinActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
@@ -55,12 +58,19 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ccopy" android:host="setup" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="crosscopypaste.com" android:path="/join" />
+            </intent-filter>
         </activity>
 
-        <!-- Unlocks a browser that shows a code: the page its QR code opens links
-             here with ccopy://unlock#<code>, and the app asks first. -->
+        <!-- Unlocks a browser that shows a code: its QR code opens this app (or a
+             page that links here with ccopy://unlock#<code>), and the app asks first. -->
         <activity
             android:name=".UnlockActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop">
@@ -69,6 +79,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ccopy" android:host="unlock" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="crosscopypaste.com" android:path="/approve" />
             </intent-filter>
         </activity>
 

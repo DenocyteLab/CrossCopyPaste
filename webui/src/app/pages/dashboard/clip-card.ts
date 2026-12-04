@@ -11,13 +11,12 @@ import {
 import { Api, ApiError, ClipEnvelope } from '../../core/api';
 import { ClipboardService } from '../../core/clipboard';
 import { DeviceKind, ago, appInfo, chars, duration } from '../../core/format';
-import { countChars, decryptClip, encryptClip } from '../../core/keys';
+import { OpenClip, countChars, decryptClip, encryptClip } from '../../core/keys';
 import { poll, ticker } from '../../core/poll';
 import { Session } from '../../core/session';
 import { clipWords } from '../../core/words';
 import { unlocked } from '../../dialogs/open-unlock';
 import { Icon } from '../../ui/icon';
-import { DevicesStore } from './devices-store';
 
 const HIDE_KEY = 'ccopy-hide-clip';
 
@@ -32,7 +31,6 @@ const HIDE_KEY = 'ccopy-hide-clip';
 export class ClipCard {
   private readonly api = inject(Api);
   private readonly session = inject(Session);
-  private readonly store = inject(DevicesStore);
   protected readonly clipboard = inject(ClipboardService);
   private readonly dialog = inject(Dialog);
   private readonly injector = inject(Injector);
@@ -41,7 +39,8 @@ export class ClipCard {
   private readonly envelope = signal<ClipEnvelope | null>(null);
   private readonly fetchedAt = signal(Date.now());
   protected readonly loaded = signal(false);
-  protected readonly text = signal<string | null>(null);
+  private readonly clip = signal<OpenClip | null>(null);
+  protected readonly text = computed(() => this.clip()?.text ?? null);
   protected readonly decryptError = signal('');
   protected readonly hidden = signal(readHidden());
   protected readonly copied = signal(false);
@@ -60,26 +59,20 @@ export class ClipCard {
     const bytes = this.session.status()?.limits?.clipBytes;
     return this.session.cloud && bytes ? ` Up to ${clipWords(bytes)}.` : '';
   });
-  protected readonly from = computed(() => this.envelope()?.from ?? 'an unknown device');
+  protected readonly from = computed(() => this.clip()?.from || 'an unknown device');
   protected readonly fromKind = computed<DeviceKind>(() => {
-    const env = this.envelope();
-    if (!env?.fromId) return 'desktop';
-    return appInfo(this.store.find(env.fromId)?.app).kind;
+    const app = this.clip()?.app;
+    return app ? appInfo(app).kind : 'desktop';
   });
   protected readonly sentAgo = computed(() => {
+    const clip = this.clip();
+    return clip ? ago(clip.at, this.now()) : '';
+  });
+  protected readonly size = computed(() => chars(countChars(this.text() ?? '')));
+  protected readonly expires = computed(() => {
     const env = this.envelope();
     if (!env) return '';
-    return ago(this.fetchedAt() - env.age * 1000, this.now());
-  });
-  protected readonly size = computed(() => {
-    const env = this.envelope();
-    const text = this.text();
-    return chars(env?.chars || (text === null ? 0 : countChars(text)));
-  });
-  protected readonly expires = computed(() => {
-    const left = this.envelope()?.expiresIn;
-    if (left === undefined) return '';
-    return `Expires in ${duration(left * 1000 - (this.now() - this.fetchedAt()))}`;
+    return `Expires in ${duration(env.expiresIn * 1000 - (this.now() - this.fetchedAt()))}`;
   });
   protected readonly canSend = computed(() => this.draft().trim().length > 0 && !this.sending());
 
@@ -103,16 +96,23 @@ export class ClipCard {
       this.envelope.set(env);
       this.loaded.set(true);
       if (!env) {
-        this.text.set(null);
+        this.clip.set(null);
         this.decryptError.set('');
         return;
       }
-      if (prev?.iv === env.iv && prev.data === env.data && (this.text() !== null || this.decryptError())) return;
+      if (
+        prev?.iv === env.iv &&
+        prev.data === env.data &&
+        (this.text() !== null || this.decryptError())
+      )
+        return;
       try {
-        this.text.set(await decryptClip(this.session.contentKey, env.iv, env.data));
+        this.clip.set(
+          await decryptClip(this.session.contentKey, env.iv, env.data, this.session.maxClipAge),
+        );
         this.decryptError.set('');
       } catch (e) {
-        this.text.set(null);
+        this.clip.set(null);
         this.decryptError.set(e instanceof Error ? e.message : String(e));
       }
       this.error.set('');
@@ -150,7 +150,7 @@ export class ClipCard {
     try {
       await this.session.authed(() => this.api.clearClip());
       this.envelope.set(null);
-      this.text.set(null);
+      this.clip.set(null);
       this.decryptError.set('');
       this.refresh();
     } catch (e) {

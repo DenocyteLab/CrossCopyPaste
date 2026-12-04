@@ -146,7 +146,7 @@ func (e *testEnv) setUp() {
 }
 
 // signedChallengeFor signs a fresh challenge the way the web UI does.
-func (e *testEnv) signedChallengeFor(key ed25519.PrivateKey) map[string]string {
+func (e *testEnv) signedChallengeFor(purpose string, key ed25519.PrivateKey) map[string]string {
 	e.t.Helper()
 	resp, body := e.web("POST", "/api/login/start", map[string]string{})
 	expect(e.t, resp, body, http.StatusOK)
@@ -158,19 +158,22 @@ func (e *testEnv) signedChallengeFor(key ed25519.PrivateKey) map[string]string {
 		e.t.Fatalf("kdf: %s", start.KDF)
 	}
 	c := start.Challenge
-	return map[string]string{"challenge": c, "signature": b64url(ed25519.Sign(key, []byte(loginMessagePrefix+c)))}
+	return map[string]string{"challenge": c, "signature": b64url(ed25519.Sign(key, proofMessage(purpose, c)))}
 }
 
 func (e *testEnv) signIn(key ed25519.PrivateKey) (*http.Response, string) {
 	e.t.Helper()
-	return e.web("POST", "/api/login", e.signedChallengeFor(key))
+	return e.web("POST", "/api/login", e.signedChallengeFor(proofLogin, key))
 }
 
 // addDeviceCode adds a device in the web UI and returns its setup token (what
 // its setup code carries).
+// testSetupKey is the content key as a setup code's: the server can't tell.
+var testSetupKey = b64url(bytes.Repeat([]byte{7}, wrappedKeySize))
+
 func (e *testEnv) addDeviceCode(name string) (id, setupToken string) {
 	e.t.Helper()
-	resp, body := e.web("POST", "/api/devices", map[string]string{"name": name})
+	resp, body := e.web("POST", "/api/devices", map[string]string{"name": name, "wrappedKey": testSetupKey})
 	expect(e.t, resp, body, http.StatusCreated)
 	out := decode[struct {
 		Device deviceJSON `json:"device"`
@@ -313,7 +316,7 @@ func TestCrossSiteRequestsRejected(t *testing.T) {
 	expect(t, resp, body, http.StatusForbidden)
 	resp, body = e.web("POST", "/api/devices", "name=x", "Content-Type", "application/x-www-form-urlencoded")
 	expect(t, resp, body, http.StatusUnsupportedMediaType)
-	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "x"}, "Sec-Fetch-Site", "same-origin")
+	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "x", "wrappedKey": testSetupKey}, "Sec-Fetch-Site", "same-origin")
 	expect(t, resp, body, http.StatusCreated)
 }
 
@@ -328,7 +331,7 @@ func TestSetupCodeWorksOnce(t *testing.T) {
 	resp, body = e.device(setup, "POST", "/device/claim", nil)
 	expect(t, resp, body, http.StatusOK)
 	first := decode[map[string]string](t, body)
-	if first["id"] != id || first["name"] != "Phone" || len(first["token"]) != 43 || first["token"] == setup {
+	if first["id"] != id || first["name"] != "Phone" || len(first["token"]) != 43 || first["token"] == setup || first["wrappedKey"] != testSetupKey {
 		t.Fatalf("claim: %v", first)
 	}
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
@@ -490,7 +493,7 @@ func TestDeviceFlow(t *testing.T) {
 	got := decode[struct {
 		Clip *clipReply `json:"clip"`
 	}](t, body).Clip
-	if got == nil || string(got.Data) != "sealed-bytes-from-phone" || got.From != "Phone" || got.FromID != id || got.Chars != 5 || got.Age != 30 || got.ExpiresIn == nil || *got.ExpiresIn != 570 {
+	if got == nil || string(got.Data) != "sealed-bytes-from-phone" || got.Chars != 5 || got.ExpiresIn != 570 {
 		t.Fatalf("web clip: %+v", got)
 	}
 
@@ -498,8 +501,8 @@ func TestDeviceFlow(t *testing.T) {
 	expect(t, resp, body, http.StatusOK)
 	resp, body = e.device(token, "GET", "/clip", nil)
 	expect(t, resp, body, http.StatusOK)
-	if c := decode[clipReply](t, body); c.From != "Pixel" || c.FromApp != "android/0.2.0" || len(c.IV) != ivSize {
-		t.Fatalf("device clip after rename: %+v", c)
+	if c := decode[clipReply](t, body); string(c.Data) != "sealed-bytes-from-phone" || len(c.IV) != ivSize {
+		t.Fatalf("device clip: %+v", c)
 	}
 
 	resp, body = e.web("GET", "/api/devices", nil)
@@ -579,7 +582,7 @@ func TestClipValidation(t *testing.T) {
 		"not base64url":  {map[string]any{"iv": "!!", "data": "AAAA"}, http.StatusBadRequest},
 		"short iv":       {map[string]any{"iv": "AAAA", "data": b64url(make([]byte, 20))}, http.StatusBadRequest},
 		"only a tag":     {map[string]any{"iv": iv, "data": b64url(make([]byte, tagSize))}, http.StatusBadRequest},
-		"too large":      {map[string]any{"iv": iv, "data": b64url(make([]byte, 64+tagSize+1))}, http.StatusRequestEntityTooLarge},
+		"too large":      {map[string]any{"iv": iv, "data": b64url(make([]byte, 64+headerSize+tagSize+1))}, http.StatusRequestEntityTooLarge},
 		"way too large":  {map[string]any{"iv": iv, "data": strings.Repeat("A", 4096)}, http.StatusRequestEntityTooLarge},
 		"negative chars": {map[string]any{"iv": iv, "data": b64url(make([]byte, 20)), "chars": -1}, http.StatusBadRequest},
 		"largest":        {map[string]any{"iv": iv, "data": b64url(make([]byte, 64+tagSize)), "chars": 64}, http.StatusNoContent},
@@ -605,7 +608,7 @@ func TestWebClip(t *testing.T) {
 	expect(t, resp, body, http.StatusNoContent)
 	resp, body = e.device(token, "GET", "/clip", nil)
 	expect(t, resp, body, http.StatusOK)
-	if c := decode[clipReply](t, body); c.From != webSender || c.FromID != "" || string(c.Data) != "sealed-from-the-browser" {
+	if c := decode[clipReply](t, body); string(c.Data) != "sealed-from-the-browser" {
 		t.Fatalf("clip from the web UI: %+v", c)
 	}
 	resp, body = e.web("DELETE", "/api/clip", nil)
@@ -624,13 +627,13 @@ func TestDeviceLimit(t *testing.T) {
 	}
 	e.addDevice("Phone")
 	e.addDeviceCode("Laptop")
-	resp, body := e.web("POST", "/api/devices", map[string]string{"name": "One too many"})
+	resp, body := e.web("POST", "/api/devices", map[string]string{"name": "One too many", "wrappedKey": testSetupKey})
 	expect(t, resp, body, http.StatusForbidden)
 	if got := decode[map[string]any](t, body); got["limit"] != float64(2) || !strings.Contains(got["error"].(string), "CCOPY_MAX_DEVICES") {
 		t.Fatalf("over the limit: %s", body)
 	}
 	e.clk.advance(db.SetupTTL) // the laptop's code lapses, freeing its place
-	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "Laptop"})
+	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "Laptop", "wrappedKey": testSetupKey})
 	expect(t, resp, body, http.StatusCreated)
 }
 
@@ -660,7 +663,7 @@ func TestChangeSecret(t *testing.T) {
 
 	other, _ := cookiejar.New(nil)
 	otherBrowser := &http.Client{Transport: e.plain.Transport, Jar: other}
-	resp, body := e.request(otherBrowser, "POST", "/api/login", e.signedChallengeFor(e.key))
+	resp, body := e.request(otherBrowser, "POST", "/api/login", e.signedChallengeFor(proofLogin, e.key))
 	expect(t, resp, body, http.StatusOK)
 
 	_, newKey, _ := ed25519.GenerateKey(nil)
@@ -668,13 +671,20 @@ func TestChangeSecret(t *testing.T) {
 
 	// A session alone isn't enough: it takes a signature with the current secret.
 	newWrapped := b64url(bytes.Repeat([]byte{4}, wrappedKeySize))
-	req := e.signedChallengeFor(newKey)
+	req := e.signedChallengeFor(proofSecret, newKey)
 	req["publicKey"], req["wrappedKey"] = newPub, newWrapped
 	resp, body = e.web("POST", "/api/secret", req)
 	expect(t, resp, body, http.StatusUnauthorized)
 	e.clk.advance(loginRetryDelay)
 
-	req = e.signedChallengeFor(e.key)
+	// Nor is a signature for signing in enough.
+	req = e.signedChallengeFor(proofLogin, e.key)
+	req["publicKey"], req["wrappedKey"] = newPub, newWrapped
+	resp, body = e.web("POST", "/api/secret", req)
+	expect(t, resp, body, http.StatusUnauthorized)
+	e.clk.advance(loginRetryDelay)
+
+	req = e.signedChallengeFor(proofSecret, e.key)
 	req["publicKey"], req["wrappedKey"] = newPub, newWrapped
 	resp, body = e.web("POST", "/api/secret", req)
 	expect(t, resp, body, http.StatusNoContent)
@@ -716,7 +726,7 @@ func TestAddDeviceSaysTheCertificate(t *testing.T) {
 		e.setUp()
 		resp, body := e.web("GET", "/api/status", nil) // for its request's cookie: the jar has none for another Host
 		expect(t, resp, body, http.StatusOK)
-		resp, body = e.request(e.plain, "POST", "/api/devices", map[string]string{"name": "Phone"}, "Host", c.host, "Cookie", resp.Request.Header.Get("Cookie"))
+		resp, body = e.request(e.plain, "POST", "/api/devices", map[string]string{"name": "Phone", "wrappedKey": testSetupKey}, "Host", c.host, "Cookie", resp.Request.Header.Get("Cookie"))
 		expect(t, resp, body, http.StatusCreated)
 		if got := decode[struct{ CA string }](t, body).CA; got != c.want {
 			t.Errorf("%s: ca = %q, want %q", c.host, got, c.want)

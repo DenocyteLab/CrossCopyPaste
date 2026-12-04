@@ -11,7 +11,7 @@ import {
 const code: DeviceCode = {
   url: 'https://clips.example.com',
   token: 'tok-ABC_123',
-  key: '39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA',
+  secret: '39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA',
   name: 'Ana’s phone 📱',
   expires: 1_800_000_000_000,
 };
@@ -19,20 +19,24 @@ const code: DeviceCode = {
 describe('device codes', () => {
   it('round-trip', () => {
     const text = encodeDeviceCode(code);
-    expect(text).toMatch(/^ccopy1-[A-Za-z0-9_-]+$/);
+    expect(text).toMatch(/^ccopy2-[A-Za-z0-9_-]+$/);
     expect(decodeDeviceCode(text)).toEqual(code);
     expect(decodeDeviceCode(`  ${text}\n`)).toEqual(code);
   });
 
   it('carry the fingerprint of a self-hosted server’s certificate', () => {
     expect(encodeDeviceCode({ ...code, ca: undefined })).toBe(encodeDeviceCode(code));
-    const own: DeviceCode = { ...code, url: 'https://192.168.1.10:8443', ca: code.key };
+    const own: DeviceCode = { ...code, url: 'https://192.168.1.10:8443', ca: code.secret };
     expect(decodeDeviceCode(encodeDeviceCode(own))).toEqual(own);
   });
 
   it('make join and app links', () => {
-    expect(joinLink('ccopy1-abc', 'https://h:8443')).toBe('https://h:8443/join#ccopy1-abc');
-    expect(appLink('ccopy1-abc')).toBe('ccopy://setup#ccopy1-abc');
+    expect(joinLink('ccopy2-abc', 'https://h:8443')).toBe('https://h:8443/join#ccopy2-abc');
+    expect(appLink('ccopy2-abc', 'iPhone')).toBe('ccopy://setup#ccopy2-abc');
+    // On Android, only for our app.
+    expect(appLink('ccopy2-abc', 'Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome')).toBe(
+      'intent://setup#ccopy2-abc#Intent;scheme=ccopy;package=com.crosscopypaste;end',
+    );
   });
 
   it('take only an address exactly as a browser writes it', () => {
@@ -70,14 +74,14 @@ describe('device codes', () => {
   });
 
   it('reject anything else', () => {
-    const encode = (o: unknown) => 'ccopy1-' + toBase64Url(utf8(JSON.stringify(o)));
-    const good = { v: 1, u: code.url, t: code.token, k: code.key, n: code.name, e: 1 };
+    const encode = (o: unknown) => 'ccopy2-' + toBase64Url(utf8(JSON.stringify(o)));
+    const good = { v: 2, u: code.url, t: code.token, k: code.secret, n: code.name, e: 1 };
     for (const bad of [
       '',
-      'ccopy1-',
-      'ccopy2-' + encodeDeviceCode(code).slice('ccopy1-'.length),
-      'ccopy1-not json!',
-      encode({ ...good, v: 2 }),
+      'ccopy2-',
+      'ccopy1-' + encodeDeviceCode(code).slice('ccopy2-'.length),
+      'ccopy2-not json!',
+      encode({ ...good, v: 1 }),
       encode({ ...good, u: 'http://insecure.example' }),
       encode({ ...good, u: 'https://h/path' }),
       encode({ ...good, k: 'c2hvcnQ' }),
@@ -88,7 +92,7 @@ describe('device codes', () => {
       encode({ ...good, e: 1e30 }),
       encode({ ...good, n: 'x'.repeat(41) }),
       encode({ ...good, n: 'a\u202eb' }),
-      encode({ ...good, u: 'https://crosscopypaste.com', c: code.key }),
+      encode({ ...good, u: 'https://crosscopypaste.com', c: code.secret }),
     ]) {
       expect(decodeDeviceCode(bad), bad).toBeNull();
     }

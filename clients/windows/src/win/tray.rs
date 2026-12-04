@@ -23,7 +23,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 use std::{fs, mem, ptr, thread};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -94,8 +94,8 @@ enum Job {
         quiet: bool,
     },
     Rename(String),
-    /// Claims this PC's own token with a setup code, trusting `ca` if given.
-    Setup(SetupCode, Option<Vec<u8>>),
+    /// Claims this PC's own token with a setup code.
+    Setup(SetupCode),
     // Cross Copy Paste Cloud.
     SignIn {
         email: String,
@@ -159,12 +159,6 @@ enum Outcome {
     Checked(Device),
     Renamed(Device),
     SetUp(Joining),
-    /// The server uses its own certificate: show its fingerprint to check.
-    NeedTrust {
-        code: SetupCode,
-        pem: Vec<u8>,
-        fingerprint: String,
-    },
     SignedIn {
         session: Session,
         email: String,
@@ -188,6 +182,7 @@ enum Outcome {
 struct Joining {
     code: SetupCode,
     token: String,
+    key: Vec<u8>,
     ca: Option<Vec<u8>>,
     name: String,
     via: String,
@@ -203,7 +198,7 @@ impl Joining {
     /// Not joining after all: this PC's place on the account is free again.
     fn release(self) {
         thread::spawn(move || {
-            let c = Client::new(&self.code.url, &self.token, &self.code.key, self.ca.as_deref());
+            let c = Client::new(&self.code.url, &self.token, &self.key, self.ca.as_deref());
             let _ = c.and_then(|c| c.sign_out());
         });
     }
@@ -300,7 +295,6 @@ struct App {
     last: Option<LastClip>,
     /// "Set up again" was chosen: show the setup screen although set up.
     setting_up_again: bool,
-    trusting: Option<(SetupCode, Vec<u8>)>,
     joining: Option<Joining>,
     setup_hint: Option<(String, bool)>,
     /// The hotkey box that has focus (its hotkeys are paused meanwhile).
@@ -390,7 +384,6 @@ pub fn run() {
         device_name: String::new(),
         via: String::new(),
         setting_up_again: false,
-        trusting: None,
         joining: None,
         setup_hint: None,
         capturing: None,
@@ -414,7 +407,7 @@ pub fn run() {
         a.reload(Reason::Startup);
         a.client.is_some()
     });
-    // Not set up yet (first run, or set up with the old app): the window shows how.
+    // Not set up yet: the window shows how.
     if set_up == Some(false) {
         open_window();
     }
@@ -839,7 +832,7 @@ impl App {
             Job::Clear => JobKind::Clear,
             Job::Check { quiet } => JobKind::Check { quiet: *quiet },
             Job::Rename(_) => JobKind::Rename,
-            Job::Setup(..) => JobKind::Setup,
+            Job::Setup(_) => JobKind::Setup,
             Job::SignIn { .. } => JobKind::SignIn,
             Job::SendCode(_) => JobKind::SendCode,
             Job::CreateAccount { .. } => JobKind::CreateAccount,
@@ -865,12 +858,13 @@ impl App {
         let tx = self.tx.clone();
         let hwnd = self.hwnd as isize;
         let dir = self.dir.clone();
+        let name = self.device_name.clone();
         thread::spawn(move || {
             // If the work below panics, this still says it's over: otherwise
             // everything after would wait for it.
             let mut over = Over { tx, hwnd, job: kind, result: None };
             let result = match (job, client) {
-                (Job::Setup(code, ca), _) => run_setup(code, ca),
+                (Job::Setup(code), _) => run_setup(code, None),
                 (Job::SignIn { email, password }, _) => {
                     cloud_job(|api| Ok(signed_in(api.sign_in(&email, &password, &device_name())?, email.clone())))
                 }
@@ -907,10 +901,14 @@ impl App {
                     Err(e) => Err(e),
                 },
                 (Job::DeleteAccount { email, password }, Some(c)) => CloudApi::new(CLOUD_URL)
-                    .and_then(|api| api.signed_challenge(&email, &password).map_err(|e| Error { kind: ErrorKind::Other, message: e.message() }))
+                    .and_then(|api| api.signed_to_delete(&email, &password).map_err(|e| Error { kind: ErrorKind::Other, message: e.message() }))
                     .and_then(|signed| c.delete_account(&signed))
                     .map(|()| Outcome::AccountDeleted),
-                (Job::Send(t), Some(c)) => c.send(&t).map(|s| Outcome::Sent(s.chars)),
+                (Job::Send(t), Some(c)) => {
+                    // Not asked yet (the PC just started): the clip says who it's from.
+                    let name = if name.is_empty() { c.device().map(|d| d.name) } else { Ok(name) };
+                    name.and_then(|name| c.send(&t, &name)).map(|s| Outcome::Sent(s.chars))
+                }
                 (Job::Receive, Some(c)) => c.receive().map(Outcome::Received),
                 (Job::Clear, Some(c)) => c.clear().map(|()| Outcome::Cleared),
                 (Job::Check { .. }, Some(c)) => c.device().map(Outcome::Checked),
@@ -944,14 +942,14 @@ impl App {
                 self.remember(LastClip { sent: true, from: String::new(), app: String::new(), chars, at: SystemTime::now() });
                 self.notify("Sent", &format!("{} ready to receive on your other devices.", proto::chars_label(chars)), Kind::Info, false);
             }
-            Outcome::Received(Some(Received { text: t, from, from_app, age })) => {
+            Outcome::Received(Some(Received { text: t, from, from_app, at })) => {
                 let private = !self.settings.as_ref().is_some_and(|s| s.allow_clipboard_history);
                 match clipboard::set_text(self.hwnd, &text::to_windows(&t), private) {
                     Ok(seq) => {
                         self.flash(Badge::Ok);
                         self.schedule_clear(seq);
                         let chars = proto::chars(&t);
-                        self.remember(LastClip { sent: false, from: from.clone(), app: from_app, chars, at: SystemTime::now().checked_sub(age).unwrap_or(UNIX_EPOCH) });
+                        self.remember(LastClip { sent: false, from: from.clone(), app: from_app, chars, at });
                         let from = if from.is_empty() { String::new() } else { format!(" from {from}") };
                         let label = proto::chars_label(chars);
                         match self.paste_target.take() {
@@ -999,7 +997,6 @@ impl App {
                 window::rename_done();
             }
             Outcome::SetUp(j) => {
-                self.trusting = None;
                 self.setup_hint = None;
                 let now = self.settings.as_ref().and_then(|s| s.server.as_ref()).map(|s| s.url.as_str());
                 let email = self.account.as_ref().map_or("", |a| a.email.as_str());
@@ -1009,30 +1006,32 @@ impl App {
                     self.joining = Some(j);
                 }
             }
-            Outcome::NeedTrust { code, pem, fingerprint } => {
-                let _ = fingerprint;
-                self.trusting = Some((code, pem));
-                self.setup_hint = None;
-            }
-            Outcome::SignedIn { session, email, device } => match setup::save_setup(&self.dir, CLOUD_URL, &session.token, &session.key, None) {
-                Ok(()) => {
-                    self.unlocking = None;
-                    self.device_name = device.as_ref().map(|d| d.name.clone()).filter(|n| !n.is_empty()).unwrap_or(session.name);
-                    self.via = String::new();
-                    self.account = device.and_then(|d| d.account()).or(Some(Account { email, ..Account::default() }));
-                    self.setting_up_again = false;
-                    self.own_server = false;
-                    self.cloud_step = 0;
-                    self.cloud_error = None;
-                    self.plan_full = None;
-                    self.status = Status::Ready;
-                    self.reload(Reason::OwnChange);
-                    window::clear_secrets();
-                    let receive = self.hotkeys[1].clone().map(|k| format!(", then press {k}")).unwrap_or_default();
-                    self.notify("This PC is signed in", &format!("Try it: copy something on another device{receive}."), Kind::Info, true);
+            Outcome::SignedIn { session, email, device } => {
+                let old = self.client.clone();
+                match setup::save_setup(&self.dir, CLOUD_URL, &session.token, &session.key, None) {
+                    Ok(()) => {
+                        self.unlocking = None;
+                        self.device_name = device.as_ref().map(|d| d.name.clone()).filter(|n| !n.is_empty()).unwrap_or(session.name);
+                        self.via = String::new();
+                        self.account = device.and_then(|d| d.account()).or(Some(Account { email, ..Account::default() }));
+                        self.setting_up_again = false;
+                        self.own_server = false;
+                        self.cloud_step = 0;
+                        self.cloud_error = None;
+                        self.plan_full = None;
+                        self.status = Status::Ready;
+                        self.reload(Reason::OwnChange);
+                        leave(old);
+                        window::clear_secrets();
+                        if self.client.is_none() {
+                            return; // the window says why
+                        }
+                        let receive = self.hotkeys[1].clone().map(|k| format!(", then press {k}")).unwrap_or_default();
+                        self.notify("This PC is signed in", &format!("Try it: copy something on another device{receive}."), Kind::Info, true);
+                    }
+                    Err(e) => self.cloud_error = Some(e),
                 }
-                Err(e) => self.cloud_error = Some(e),
-            },
+            }
             Outcome::CodeSent(email) => {
                 self.cloud_email = email;
                 self.cloud_code.clear();
@@ -1077,7 +1076,8 @@ impl App {
     /// Signed out, or the account was deleted: back to the welcome.
     /// Saves a setup that was confirmed, in place of any earlier one.
     fn join(&mut self, j: Joining) {
-        match setup::save_setup(&self.dir, &j.code.url, &j.token, &j.code.key, j.ca.as_deref()) {
+        let old = self.client.clone();
+        match setup::save_setup(&self.dir, &j.code.url, &j.token, &j.key, j.ca.as_deref()) {
             Ok(()) => {
                 self.device_name = j.name;
                 self.via = j.via;
@@ -1087,6 +1087,10 @@ impl App {
                 self.setup_hint = None;
                 self.status = Status::Ready;
                 self.reload(Reason::OwnChange);
+                leave(old);
+                if self.client.is_none() {
+                    return; // the window says why
+                }
                 let receive = self.hotkeys[1].clone().map(|k| format!(", then press {k}")).unwrap_or_default();
                 self.notify("This PC is set up", &format!("Try it: copy something on another device{receive}."), Kind::Info, true);
             }
@@ -1217,31 +1221,9 @@ impl App {
                 }
                 Ok(c) => {
                     self.setup_hint = Some((format!("Connecting to {}…", c.host()), false));
-                    self.start(Job::Setup(c, None));
+                    self.start(Job::Setup(c));
                 }
             },
-            Command::Trust => {
-                if let Some((code, pem)) = self.trusting.clone() {
-                    self.start(Job::Setup(code, Some(pem)));
-                }
-            }
-            Command::ChooseCa(path) => {
-                let read = fs::read(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display())).and_then(|bytes| {
-                    if bytes.len() > 64 * 1024 {
-                        return Err("That file is too big to be a certificate.".into());
-                    }
-                    client::ca_fingerprint(&bytes).map(|_| client::to_pem(&bytes))
-                });
-                match (read, self.trusting.clone()) {
-                    (Ok(pem), Some((code, _))) => self.start(Job::Setup(code, Some(pem))),
-                    (Err(e), _) => self.setup_hint = Some((e, true)),
-                    (Ok(_), None) => {}
-                }
-            }
-            Command::TrustBack => {
-                self.trusting = None;
-                self.setup_hint = None;
-            }
             Command::Join => {
                 if let Some(j) = self.joining.take() {
                     self.join(j);
@@ -1268,7 +1250,6 @@ impl App {
             Command::CancelSetup => {
                 self.setting_up_again = false;
                 self.own_server = false;
-                self.trusting = None;
                 self.setup_hint = None;
                 self.cloud_step = 0;
                 self.cloud_error = None;
@@ -1351,7 +1332,6 @@ impl App {
             }
             Command::UseOwnServer(on) => {
                 self.own_server = on;
-                self.trusting = None;
                 self.setup_hint = None;
                 self.cloud_error = None;
                 self.plan_full = None;
@@ -1426,8 +1406,6 @@ impl App {
         let s = self.settings.as_ref();
         let screen = if self.joining.is_some() {
             Screen::Join
-        } else if self.trusting.is_some() {
-            Screen::Trust
         } else if self.client.is_none() || self.setting_up_again {
             Screen::Setup
         } else {
@@ -1436,11 +1414,7 @@ impl App {
         let cloud = self.is_cloud();
         let host = self.host();
         let (setup_hint, setup_hint_is_error) = self.setup_hint.clone().unwrap_or_default();
-        let setup_notice = match (s.is_some_and(|s| s.old_setup), &self.problem) {
-            (_, Some(p)) => p.clone(),
-            (true, None) => "Cross Copy Paste now encrypts clips end to end, so this PC needs setting up again.".into(),
-            _ => String::new(),
-        };
+        let setup_notice = self.problem.clone().unwrap_or_default();
         let last = self.last.as_ref().map(|l| {
             let age = SystemTime::now().duration_since(l.at).unwrap_or_default();
             let detail = format!("{} · {}", proto::ago(age), proto::chars_label(l.chars));
@@ -1465,8 +1439,6 @@ impl App {
                 (Some(_), Some(a)) if cloud && !a.email.is_empty() => a.email.clone(),
                 _ => host.clone(),
             },
-            trust_host: self.trusting.as_ref().map(|(c, _)| c.host().to_string()).unwrap_or_default(),
-            fingerprint: self.trusting.as_ref().and_then(|(_, pem)| client::ca_fingerprint(pem).ok()).unwrap_or_default(),
             ready: self.status != Status::Unreachable,
             status_text: match self.status {
                 Status::Unreachable => "Can't reach".into(),
@@ -1614,7 +1586,8 @@ impl App {
         self.client = None;
         match setup::load(&self.dir) {
             Ok(loaded) => {
-                let mut warnings = loaded.warnings;
+                // The file's are said when it's read, not after each change made here.
+                let mut warnings = if reason == Reason::OwnChange { Vec::new() } else { loaded.warnings };
                 if self.capturing.is_none() {
                     warnings.extend(self.register_hotkeys(&loaded.settings));
                 }
@@ -1774,32 +1747,37 @@ impl App {
     }
 }
 
-/// On a worker thread: swaps the setup code's token for this PC's own, and
-/// connects once with it (whose account it is gets confirmed next). Directly on your network, the server's own
-/// certificate isn't trusted yet: the setup code says which it is. (A code from
-/// an older server doesn't: then it's fetched for the person to check.)
+/// On a worker thread: gives up this PC's place where it was set up before, best
+/// effort: its owner sees it, and can remove it.
+fn leave(old: Option<Arc<Client>>) {
+    if let Some(c) = old {
+        thread::spawn(move || drop(c.sign_out()));
+    }
+}
+
+/// On a worker thread: swaps the setup code's token for this PC's own and the
+/// content key, and connects once with it (whose account it is gets confirmed
+/// next). Directly on your network, the server's own certificate isn't trusted
+/// yet: the setup code says which it is.
 fn run_setup(code: SetupCode, ca: Option<Vec<u8>>) -> Result<Outcome, Error> {
-    let c = Client::new(&code.url, &code.token, &code.key, ca.as_deref())?;
+    let c = Client::new(&code.url, &code.token, &[0; proto::KEY_BYTES], ca.as_deref())?;
     match c.claim() {
-        Ok((_, token)) => {
-            let me = c.with_token(&token).device()?;
+        Ok((_, token, wrapped)) => {
+            let key = cloud::setup_key(&code.secret, &wrapped).map_err(|message| Error { kind: ErrorKind::Other, message })?;
+            let me = Client::new(&code.url, &token, &key, ca.as_deref())?.device()?;
             let account = me.account();
-            Ok(Outcome::SetUp(Joining { code, token, ca, name: me.name, via: me.via, account }))
+            Ok(Outcome::SetUp(Joining { code, token, key, ca, name: me.name, via: me.via, account }))
         }
-        Err(e) if e.kind == ErrorKind::Untrusted && ca.is_none() && code.url != CLOUD_URL => match client::fetch_ca(&code.url) {
-            Ok(pem) => match &code.ca_sha256 {
-                Some(sum) if client::ca_sha256(&pem).is_ok_and(|got| got == *sum) => run_setup(code, Some(pem)),
-                Some(_) => Err(Error {
-                    kind: ErrorKind::Other,
-                    message: format!("The certificate at {} isn't your server's: something else may be answering there. Nothing was set up.", code.host()),
-                }),
-                None => {
-                    let fingerprint = client::ca_fingerprint(&pem).unwrap_or_default();
-                    Ok(Outcome::NeedTrust { code, pem, fingerprint })
-                }
-            },
-            Err(m) => Err(Error { kind: ErrorKind::Untrusted, message: format!("{} {m}", e.message) }),
-        },
+        Err(e) if e.kind == ErrorKind::Untrusted && ca.is_none() && code.ca_sha256.is_some() => {
+            let pem = client::fetch_ca(&code.url).map_err(|m| Error { kind: ErrorKind::Untrusted, message: format!("{} {m}", e.message) })?;
+            if client::ca_sha256(&pem).ok() == code.ca_sha256 {
+                return run_setup(code, Some(pem));
+            }
+            Err(Error {
+                kind: ErrorKind::Other,
+                message: format!("The certificate at {} isn't your server's: something else may be answering there. Nothing was set up.", code.host()),
+            })
+        }
         Err(e) if e.kind == ErrorKind::Removed => Err(Error {
             kind: ErrorKind::Other,
             message: "The server doesn't know this setup code. It was used already, or it expired: add the PC again in the web UI.".into(),

@@ -1,9 +1,17 @@
 import { DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { Api, ApiError } from '../core/api';
+import { toBase64Url } from '../core/bytes';
 import { encodeDeviceCode, joinLink } from '../core/device-code';
 import { countdown } from '../core/format';
-import { exportContentKey } from '../core/keys';
+import { newSetupSecret, setupWrapKey, wrapContentKey } from '../core/keys';
 import { Session } from '../core/session';
 import { DevicesStore } from '../pages/dashboard/devices-store';
 import { CodeBox } from '../ui/code-box';
@@ -14,8 +22,8 @@ type Step = 'name' | 'code' | 'connected' | 'expired';
 
 /**
  * Adds a device: a name, then a QR code (phones) and a code to paste
- * (computers). The code carries the content key, so it's made here and never
- * sent to the server. Watches for the device to connect.
+ * (computers). The code's secret opens the content key for the device, so it's
+ * made here and never sent to the server. Watches for the device to connect.
  */
 @Component({
   selector: 'ccopy-add-device-dialog',
@@ -55,15 +63,23 @@ export class AddDeviceDialog {
     this.busy.set(true);
     this.error.set('');
     try {
-      const { device, token, ca } = await this.session.authed(() => this.api.addDevice(name));
+      const secret = newSetupSecret();
+      const wrapped = await wrapContentKey(this.session.contentKey, await setupWrapKey(secret));
+      const { device, token, ca } = await this.session.authed(() =>
+        this.api.addDevice(name, wrapped),
+      );
       this.deviceId = device.id;
       this.deviceName.set(device.name);
-      this.expires.set(device.setupExpires ? Date.parse(device.setupExpires) - this.store.offset() : Date.now() + 600_000);
+      this.expires.set(
+        device.setupExpires
+          ? Date.parse(device.setupExpires) - this.store.offset()
+          : Date.now() + 600_000,
+      );
       this.code.set(
         encodeDeviceCode({
           url: location.origin,
           token,
-          key: await exportContentKey(this.session.contentKey),
+          secret: toBase64Url(secret),
           name: device.name,
           expires: this.expires(),
           ca,

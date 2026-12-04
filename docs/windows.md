@@ -54,7 +54,7 @@ In that window, choose **Use your own server**:
    Only do this if you just chose **Add device** yourself: whoever made a code
    can read what this PC sends.
 
-That's it. The code carries this PC's own token and the key that encrypts your
+That's it. The code gets this PC its own token and the key that encrypts your
 clips; they're stored in `config.ini` encrypted for your Windows account
 (DPAPI), so they only work for your user on this PC. Codes work once, for 10
 minutes.

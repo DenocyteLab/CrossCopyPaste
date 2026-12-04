@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Session } from '../../core/session';
+import { DashedPage } from '../../ui/dashed-page';
 import { HomeButton } from '../../ui/home-button';
 import { ThemeToggle } from '../../ui/theme-toggle';
 
 /** An address that isn't a page. */
 @Component({
   selector: 'ccopy-not-found',
-  imports: [HomeButton, ThemeToggle, RouterLink],
+  imports: [DashedPage, HomeButton, ThemeToggle, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     main {
@@ -28,10 +29,6 @@ import { ThemeToggle } from '../../ui/theme-toggle';
     .btn {
       margin-top: 14px;
     }
-    .front {
-      fill: var(--bg);
-      stroke: var(--text-2);
-    }
   `,
   template: `
     <div class="center-page">
@@ -40,26 +37,7 @@ import { ThemeToggle } from '../../ui/theme-toggle';
       }
       <ccopy-theme-toggle class="corner" />
       <main>
-        <svg width="104" height="104" viewBox="-16 -16 544 544" aria-hidden="true">
-          <path
-            fill="#FEA001"
-            d="M54.3 102.1L234.7 73.5A64.4 64.4 0 0 1 308.3 127L351.9 401.8A64.4 64.4 0 0 1 298.4 475.4L117.9 504A64.4 64.4 0 0 1 44.3 450.5L0.8 175.7A64.4 64.4 0 0 1 54.3 102.1Z"
-          />
-          <path
-            d="M85.3 271.7L202.2 253.1M99.9 363.9L216.8 345.4"
-            fill="none"
-            stroke="#383838"
-            stroke-linecap="round"
-            stroke-width="35.3"
-          />
-          <path
-            class="front"
-            d="M261.1 7.5L415.9 23.8L512 142.5L486.2 388.2A64.4 64.4 0 0 1 415.4 445.4L217.2 424.6A64.4 64.4 0 0 1 160 353.9L190.3 64.8A64.4 64.4 0 0 1 261.1 7.5Z"
-            stroke-width="16"
-            stroke-dasharray="44 36"
-            stroke-linecap="round"
-          />
-        </svg>
+        <ccopy-dashed-page />
         <span class="muted">404 · Page not found</span>
         <h1>There’s nothing to paste here</h1>
         <p class="muted">This page doesn’t exist, or it has moved.</p>

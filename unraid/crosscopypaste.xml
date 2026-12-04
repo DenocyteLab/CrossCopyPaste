@@ -22,7 +22,7 @@
   <Requires/>
   <Config Name="Port" Target="8443" Default="8443" Mode="tcp" Description="HTTPS port your devices connect to." Type="Port" Display="always" Required="true" Mask="false">8443</Config>
   <Config Name="Hosts" Target="CCOPY_HOSTS" Default="" Mode="" Description="Optional. IP address(es) and hostname(s) your devices use to reach this server directly, comma-separated, e.g. 192.168.1.10,tower.local. Not needed behind a Cloudflare Tunnel." Type="Variable" Display="always" Required="false" Mask="false"></Config>
-  <Config Name="Clip lifetime" Target="CCOPY_TTL" Default="10m" Mode="" Description="How long a clip is kept in memory, e.g. 30s, 10m, 2h. 0 keeps it until it is replaced or cleared." Type="Variable" Display="always" Required="false" Mask="false">10m</Config>
+  <Config Name="Clip lifetime" Target="CCOPY_TTL" Default="10m" Mode="" Description="How long a clip is kept in memory, e.g. 30s, 10m, 2h. At most 24h." Type="Variable" Display="always" Required="false" Mask="false">10m</Config>
   <Config Name="Max clip size (bytes)" Target="CCOPY_MAX_BYTES" Default="1048576" Mode="" Description="Largest clip accepted, up to 16777216." Type="Variable" Display="advanced" Required="false" Mask="false">1048576</Config>
   <Config Name="Max devices" Target="CCOPY_MAX_DEVICES" Default="24" Mode="" Description="How many devices can be added. 0 means no limit." Type="Variable" Display="advanced" Required="false" Mask="false">24</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/crosscopypaste" Mode="rw" Description="Holds the device list and certificates (never clip data)." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/crosscopypaste</Config>

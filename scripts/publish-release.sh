@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Publishes the draft that .github/workflows/release.yml made, after checking that
+# every file was built there from the tag, and signing the list of them with the
+# release key, which is only on this computer. `ccopy update` takes nothing else.
+#
+#   scripts/publish-release.sh v0.3.0
+#
+# The key: ~/.config/ccopy/release-signing.pem, or CCOPY_RELEASE_KEY.
+set -euo pipefail
+
+repo=DenocyteLab/CrossCopyPaste
+tag=${1:-}
+if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	echo "usage: $0 vX.Y.Z" >&2
+	exit 2
+fi
+key=${CCOPY_RELEASE_KEY:-$HOME/.config/ccopy/release-signing.pem}
+cd "$(dirname "$0")/.."
+
+fail() {
+	echo "$1" >&2
+	echo "Nothing was published." >&2
+	exit 1
+}
+
+[ -f "$key" ] || fail "The release key isn't at $key."
+# The public half that ccopy has. It's the last 32 bytes of the key's DER form.
+public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
+grep -qF "const releaseKey = \"$public\"" clients/cli/update.go || fail "That isn't the key in clients/cli/update.go."
+
+commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "There's no tag $tag here: git fetch --tags"
+[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft)" = true ] || fail "$tag isn't a draft."
+
+dir=$(mktemp -d)
+trap 'rm -r "$dir"' EXIT
+gh release download "$tag" --repo "$repo" --dir "$dir"
+# From a try before this one.
+rm -f "$dir/SHA256SUMS.txt.sig"
+
+echo "Checking the files…"
+want="CrossCopyPaste-Setup.exe CrossCopyPaste.apk SHA256SUMS.txt ccopy-linux-amd64 ccopy-linux-arm64 ccopy-macos-amd64 ccopy-macos-arm64 crosscopypaste.exe"
+got=$(cd "$dir" && for f in *; do echo "$f"; done | LC_ALL=C sort | paste -sd' ')
+[ "$got" = "$(tr ' ' '\n' <<<"$want" | LC_ALL=C sort | paste -sd' ')" ] || fail "The draft has: $got
+instead of: $want"
+(cd "$dir" && sha256sum --check --strict --quiet SHA256SUMS.txt) || fail "The files aren't the ones in SHA256SUMS.txt."
+
+# Made by this repository's release.yml, from this tag's commit.
+built_here() {
+	gh attestation verify "$1" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
+		--source-ref "refs/tags/$tag" --source-digest "$commit" >/dev/null
+}
+for f in "$dir"/*; do
+	case $f in
+	*/SHA256SUMS.txt) continue ;;
+	esac
+	name=$(basename "$f")
+	grep -q "^[0-9a-f]\{64\}  $name\$" "$dir/SHA256SUMS.txt" || fail "$name isn't in SHA256SUMS.txt."
+	built_here "$f" || fail "$name wasn't built from $tag."
+	echo "  $name"
+done
+built_here "oci://ghcr.io/denocytelab/crosscopypaste:${tag#v}" || fail "The server image wasn't built from $tag."
+echo "  the server image"
+
+# What's signed says which release it is: an old list can't pass for a new one.
+{ printf 'Cross Copy Paste release %s\n' "$tag" && cat "$dir/SHA256SUMS.txt"; } >"$dir/signed"
+openssl pkeyutl -sign -rawin -inkey "$key" -in "$dir/signed" -out "$dir/sig"
+openssl pkey -in "$key" -pubout -out "$dir/public.pem"
+openssl pkeyutl -verify -rawin -pubin -inkey "$dir/public.pem" -in "$dir/signed" -sigfile "$dir/sig" >/dev/null || fail "The signature isn't right."
+base64 -w 0 "$dir/sig" >"$dir/SHA256SUMS.txt.sig"
+
+echo
+echo "Built from ${commit:0:7}: $(git log -1 --format=%s "$commit")"
+read -r -p "Publish $tag? [y/N] " answer
+[[ $answer = [yY] ]] || fail "All right."
+gh release upload "$tag" --repo "$repo" --clobber "$dir/SHA256SUMS.txt.sig"
+gh release edit "$tag" --repo "$repo" --draft=false --latest
+echo "Published. In a minute or two, the image's :latest moves too."

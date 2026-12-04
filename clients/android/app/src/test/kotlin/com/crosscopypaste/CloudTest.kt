@@ -33,7 +33,7 @@ class CloudTest {
         assertEquals("3UKv9tER1PLiDcjZRRzsQKh0TPPlLaVfWB7_olja9xY", E2e.b64(keys.publicKey))
         assertEquals(
             "qk3yyxih2QtS_dNLU_zXgM23V5s1ocpSGCjzkpgautOjI29pqKDr-6wUtyHjLjBmqOCPTk7v9Dhl4JRX8fqFBw",
-            E2e.b64(keys.sign("test-challenge")),
+            E2e.b64(keys.sign("login", "test-challenge")),
         )
         assertEquals("2cc0a8282b7cb7a9dbd0493900e80fcca8a7710b9042f68765348f7443a58cc4", hexOf(keys.wrapKey))
     }
@@ -55,6 +55,16 @@ class CloudTest {
         assertEquals("cfgtw4MdXYDh4yXq11_wsHT1djeonaB7x0tHXef80Rg", E2e.b64(keys.publicKey))
         val content = CloudKeys.unwrap(keys.wrapKey, E2e.unb64("AAECAwQFBgcICQoL4x1L8IdFce-Vt-YInNICE46gw3KzvCY_2Nn_4K49wqyUi66idaiicix9Wsv4qai0"))
         assertEquals("39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", E2e.b64(content))
+    }
+
+    @Test
+    fun aSetupCodesSecret_opensTheContentKey() {
+        val secret = ByteArray(32) { (0x60 + it).toByte() }
+        val wrapped = E2e.unb64("AAECAwQFBgcICQoLm554W_ilCxLpsgT8u_T6HJ9vw8a1p-3A6Is1qtdm9nxkvI-y-ts5ZZu3FRVtqVNy")
+        assertEquals("39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", E2e.b64(CloudKeys.setupKey(secret, wrapped)))
+        val e = assertThrows(AppException::class.java) { CloudKeys.setupKey(ByteArray(32), wrapped) }
+        assertTrue(e.message!!.contains("setup code"))
+        assertThrows(AppException::class.java) { CloudKeys.setupKey(secret, ByteArray(0)) }
     }
 
     private val prf = hex("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f")
@@ -168,7 +178,8 @@ class CloudTest {
         assertEquals("614 742", PhoneUnlock.parse("ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA.$browserPublic")!!.number)
         val off = E2e.b64(E2e.unb64(browserPublic).also { it[64] = (it[64] + 1).toByte() })
         assertThrows(AppException::class.java) { PhoneUnlock.parse("ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA.$off")!!.answer(content) }
-        for (bad in listOf(null, "", "ccopy://setup#x", "ccopy://unlock#", "ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA", "ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA.${browserPublic}x")) {
+        assertEquals("614 742", PhoneUnlock.parse("https://crosscopypaste.com/approve#AAAAAAAAAAAAAAAAAAAAAA.$browserPublic")!!.number)
+        for (bad in listOf(null, "", "ccopy://setup#x", "https://evil.example/approve#AAAAAAAAAAAAAAAAAAAAAA.$browserPublic", "https://evil.example/?https://crosscopypaste.com/approve#AAAAAAAAAAAAAAAAAAAAAA.$browserPublic", "ccopy://unlock#", "ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA", "ccopy://unlock#AAAAAAAAAAAAAAAAAAAAAA.${browserPublic}x")) {
             assertEquals(null, PhoneUnlock.parse(bad))
         }
     }

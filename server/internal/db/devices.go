@@ -3,9 +3,10 @@ package db
 // Devices: each has its own random token, stored only as a SHA-256 hash.
 //
 // A new device starts with a one-time setup token (in its setup code). Its
-// first request, POST /device/claim, swaps that for the device's own token;
-// once the device has used its own token, the setup token is gone. So a setup
-// code left in a clipboard history or a screenshot no longer opens anything.
+// first request, POST /device/claim, swaps that for the device's own token and
+// the content key, wrapped with a secret that's only in the setup code. Once the
+// device has used its own token, the setup token and the wrapped key are gone. So
+// a setup code left in a clipboard history or a screenshot opens nothing.
 
 import (
 	"database/sql"
@@ -51,9 +52,10 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 
 // AddDevice adds a device to an account and returns it with its setup token,
 // which isn't stored and can't be shown again. The device must claim its own
-// token with it within SetupTTL. An account has at most limit devices,
-// counting those still setting up (ErrTooManyDevices).
-func (db *DB) AddDevice(accountID, name string, limit int) (Device, string, error) {
+// token with it within SetupTTL. wrapped is the content key, wrapped with a
+// secret in its setup code, which it gets when it does. An account has at most
+// limit devices, counting those still setting up (ErrTooManyDevices).
+func (db *DB) AddDevice(accountID, name string, wrapped []byte, limit int) (Device, string, error) {
 	token := RandomToken()
 	now := db.now().UTC()
 	d := Device{ID: randomHex(8), AccountID: accountID, Name: name, Created: now, SetupExpires: now.Add(SetupTTL)}
@@ -68,8 +70,8 @@ func (db *DB) AddDevice(accountID, name string, limit int) (Device, string, erro
 		if n >= limit {
 			return ErrTooManyDevices
 		}
-		_, err := tx.Exec(`INSERT INTO devices (id, account_id, name, setup_hash, setup_expires, created) VALUES (?, ?, ?, ?, ?, ?)`,
-			d.ID, accountID, name, hash(token), ms(d.SetupExpires), ms(now))
+		_, err := tx.Exec(`INSERT INTO devices (id, account_id, name, setup_hash, setup_key, setup_expires, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			d.ID, accountID, name, hash(token), wrapped, ms(d.SetupExpires), ms(now))
 		return err
 	})
 	if err != nil {
@@ -84,15 +86,22 @@ func purgeExpired(tx *sql.Tx, accountID string, now time.Time) error {
 	return err
 }
 
+// PruneDevices drops the devices of every account whose setup code lapsed unused,
+// and the wrapped keys that waited for them.
+func (db *DB) PruneDevices() error {
+	_, err := db.sql.Exec(`DELETE FROM devices WHERE setup_expires IS NOT NULL AND setup_expires <= ?`, db.now().UnixMilli())
+	return err
+}
+
 // ClaimDevice swaps a setup token for the device's own token. It can be
 // repeated (if the answer got lost) until the device first uses its own
-// token; each claim replaces the previous token.
-func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []byte) (Device, string, error) {
-	token := RandomToken()
+// token; each claim replaces the previous token. With the token comes the
+// content key, wrapped with a secret that's only in the setup code.
+func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []byte) (d Device, token string, wrapped []byte, err error) {
+	token = RandomToken()
 	now := db.now()
-	var d Device
 	expired := false
-	err := db.tx(func(tx *sql.Tx) error {
+	err = db.tx(func(tx *sql.Tx) error {
 		var err error
 		d, err = scanDevice(tx.QueryRow(`SELECT `+deviceColumns+` FROM devices WHERE setup_hash = ?`, hash(setupToken)))
 		switch {
@@ -103,6 +112,9 @@ func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []by
 		case !now.Before(d.SetupExpires):
 			expired = true
 			return purgeExpired(tx, d.AccountID, now)
+		}
+		if err := tx.QueryRow(`SELECT setup_key FROM devices WHERE id = ?`, d.ID).Scan(&wrapped); err != nil {
+			return err
 		}
 		// The same phone, set up again: its old place goes.
 		var which []byte
@@ -119,16 +131,17 @@ func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []by
 	})
 	switch {
 	case err != nil:
-		return Device{}, "", err
+		return Device{}, "", nil, err
 	case expired:
-		return Device{}, "", ErrUnknownSetup
+		return Device{}, "", nil, ErrUnknownSetup
 	}
-	return d, token, nil
+	return d, token, wrapped, nil
 }
 
 // AuthenticateDevice finds the device a token belongs to and notes that it
 // was seen (with which app, at which address). A new device's first request
-// with its own token completes its setup: its setup token stops working.
+// with its own token completes its setup: its setup token stops working, and
+// the wrapped content key that came with it goes.
 func (db *DB) AuthenticateDevice(token, app, host string) (Device, bool) {
 	d, err := scanDevice(db.sql.QueryRow(`SELECT `+deviceColumns+` FROM devices WHERE token_hash = ?`, hash(token)))
 	if err != nil {
@@ -141,7 +154,7 @@ func (db *DB) AuthenticateDevice(token, app, host string) (Device, bool) {
 			return Device{}, false
 		}
 		// Set up: the setup token goes for good.
-		res, err := db.sql.Exec(`UPDATE devices SET setup_hash = NULL, setup_expires = NULL WHERE id = ? AND token_hash = ?`, d.ID, hash(token))
+		res, err := db.sql.Exec(`UPDATE devices SET setup_hash = NULL, setup_key = NULL, setup_expires = NULL WHERE id = ? AND token_hash = ?`, d.ID, hash(token))
 		if err != nil {
 			return Device{}, false
 		}

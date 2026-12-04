@@ -148,13 +148,19 @@ func (e *cloudEnv) signUp(email string) *person {
 	return p
 }
 
-// signedChallenge signs a fresh challenge for an address with key.
+// signedChallenge signs a fresh challenge for an address with key, to sign in.
 func (e *cloudEnv) signedChallenge(c *http.Client, email string, key ed25519.PrivateKey) map[string]any {
+	e.t.Helper()
+	return e.proof(proofLogin, c, email, key)
+}
+
+// proof signs a fresh challenge for something else.
+func (e *cloudEnv) proof(purpose string, c *http.Client, email string, key ed25519.PrivateKey) map[string]any {
 	e.t.Helper()
 	resp, body := e.request(c, "POST", "/api/login/start", map[string]string{"email": email})
 	expect(e.t, resp, body, http.StatusOK)
 	ch := decode[map[string]any](e.t, body)["challenge"].(string)
-	return map[string]any{"challenge": ch, "signature": b64url(ed25519.Sign(key, []byte(loginMessagePrefix+ch)))}
+	return map[string]any{"challenge": ch, "signature": b64url(ed25519.Sign(key, proofMessage(purpose, ch)))}
 }
 
 // deviceSignIn signs an app in as a new device and returns its token.
@@ -250,7 +256,7 @@ func TestCloudSignUpAndSignIn(t *testing.T) {
 	if gotKDF["salt"] != kdf["salt"] || gotKDF["m"] != float64(kdfM) || gotKDF["type"] != "argon2id" {
 		t.Fatalf("kdf: %s", start.KDF)
 	}
-	resp, body = e.web("POST", "/api/login", map[string]any{"challenge": start.Challenge, "signature": b64url(ed25519.Sign(key, []byte(loginMessagePrefix+start.Challenge)))})
+	resp, body = e.web("POST", "/api/login", map[string]any{"challenge": start.Challenge, "signature": b64url(ed25519.Sign(key, proofMessage(proofLogin, start.Challenge)))})
 	expect(t, resp, body, http.StatusOK)
 	if !e.status().SignedIn {
 		t.Fatal("not signed in")
@@ -309,13 +315,13 @@ func TestCloudDevicesAndPlans(t *testing.T) {
 	}
 
 	// The free plan's clip size.
-	big := clipBody(string(bytes.Repeat([]byte{'x'}, 16<<10+tagSize+1)), 1)
+	big := clipBody(string(bytes.Repeat([]byte{'x'}, 16<<10+headerSize+tagSize+1)), 1)
 	resp, body = e.device(token, "PUT", "/clip", big)
 	expect(t, resp, body, http.StatusRequestEntityTooLarge)
 	if got := decode[map[string]any](t, body); got["limit"] != float64(16<<10) {
 		t.Fatalf("413: %s", body)
 	}
-	resp, body = e.device(token, "PUT", "/clip", clipBody(string(bytes.Repeat([]byte{'x'}, 16<<10+tagSize)), 1))
+	resp, body = e.device(token, "PUT", "/clip", clipBody(string(bytes.Repeat([]byte{'x'}, 16<<10+headerSize+tagSize)), 1))
 	expect(t, resp, body, http.StatusNoContent)
 
 	// The free plan's devices: the browser isn't one.
@@ -341,7 +347,7 @@ func TestCloudDevicesAndPlans(t *testing.T) {
 	if full.Limit != 3 || full.Plan != "free" || !strings.Contains(full.Error, "upgrade to Premium") || !slices.Equal(names, []string{"Laptop", "Phone", "Tablet"}) {
 		t.Fatalf("403: %s", body)
 	}
-	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "Also too many"})
+	resp, body = e.web("POST", "/api/devices", map[string]string{"name": "Also too many", "wrappedKey": testSetupKey})
 	expect(t, resp, body, http.StatusForbidden)
 	if strings.Contains(body, `"devices"`) {
 		t.Fatalf("403 for the web lists devices: %s", body)
@@ -441,7 +447,7 @@ func TestCloudChangePassword(t *testing.T) {
 	fresh := &person{email: p.email, key: key, wrapped: wrapped, kdf: kdf}
 
 	// A session isn't enough: it takes the current password.
-	req := e.signedChallenge(e.browser, p.email, key)
+	req := e.proof(proofPassword, e.browser, p.email, key)
 	for k, v := range fresh.keys() {
 		req[k] = v
 	}
@@ -452,7 +458,16 @@ func TestCloudChangePassword(t *testing.T) {
 	}
 	e.clk.advance(loginRetryDelay)
 
+	// Nor does a signature for signing in.
 	req = e.signedChallenge(e.browser, p.email, p.key)
+	for k, v := range fresh.keys() {
+		req[k] = v
+	}
+	resp, body = e.web("POST", "/api/account/password", req)
+	expect(t, resp, body, http.StatusForbidden)
+	e.clk.advance(loginRetryDelay)
+
+	req = e.proof(proofPassword, e.browser, p.email, p.key)
 	for k, v := range fresh.keys() {
 		req[k] = v
 	}
@@ -482,7 +497,7 @@ func TestCloudDeleteAccount(t *testing.T) {
 	expect(t, resp, body, http.StatusCreated)
 	token := decode[map[string]string](t, body)["token"]
 
-	resp, body = e.web("DELETE", "/api/account", e.signedChallenge(e.browser, p.email, p.key))
+	resp, body = e.web("DELETE", "/api/account", e.proof(proofDelete, e.browser, p.email, p.key))
 	expect(t, resp, body, http.StatusNoContent)
 	if m := e.mail.next(t); m.Kind != mailer.Deleted || m.To != "ana@example.com" {
 		t.Fatalf("email: %+v", m)
@@ -510,7 +525,7 @@ func TestCloudDeviceDeletesAccount(t *testing.T) {
 	token := decode[map[string]string](t, body)["token"]
 
 	_, wrongKey, _ := ed25519.GenerateKey(nil)
-	resp, body = e.device(token, "DELETE", "/device/account", e.signedChallenge(e.plain, p.email, wrongKey))
+	resp, body = e.device(token, "DELETE", "/device/account", e.proof(proofDelete, e.plain, p.email, wrongKey))
 	expect(t, resp, body, http.StatusForbidden)
 	if !strings.Contains(body, "wrong password") {
 		t.Fatalf("403: %s", body)
@@ -520,7 +535,7 @@ func TestCloudDeviceDeletesAccount(t *testing.T) {
 	e.mail.none(t)
 	e.clk.advance(loginRetryDelay)
 
-	resp, body = e.device(token, "DELETE", "/device/account", e.signedChallenge(e.plain, p.email, p.key))
+	resp, body = e.device(token, "DELETE", "/device/account", e.proof(proofDelete, e.plain, p.email, p.key))
 	expect(t, resp, body, http.StatusNoContent)
 	if m := e.mail.next(t); m.Kind != mailer.Deleted || m.To != "ana@example.com" {
 		t.Fatalf("email: %+v", m)

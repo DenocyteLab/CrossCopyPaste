@@ -16,6 +16,7 @@ open class SendActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return finish() // made again: it's being sent
         if (sendsClipboard) {
             // Android only lets the focused app read the clipboard: wait for focus.
             waitingForFocus = true
@@ -72,6 +73,7 @@ class ClipboardSendActivity : SendActivity() {
 class ClipboardReceiveActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return finish() // made again: it's being received
         Clips.receive(this) { outcome ->
             Clips.toast(this, outcome.message)
             finish()

@@ -11,10 +11,10 @@ import org.junit.Test
 class SetupCodeTest {
     private val key = "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA"
 
-    private fun encode(o: JSONObject) = "ccopy1-" + E2e.b64(o.toString().toByteArray())
+    private fun encode(o: JSONObject) = "ccopy2-" + E2e.b64(o.toString().toByteArray())
 
     private fun good() = JSONObject()
-        .put("v", 1)
+        .put("v", 2)
         .put("u", "https://clips.example.com")
         .put("t", "tok-ABC_123")
         .put("k", key)
@@ -33,7 +33,7 @@ class SetupCodeTest {
             assertEquals("tok-ABC_123", c.token)
             assertEquals("Ana’s phone 📱", c.name)
             assertEquals(1_800_000_000_000L, c.expires)
-            assertEquals(32, c.keyBytes.size)
+            assertEquals(32, c.secret.size)
         }
     }
 
@@ -55,16 +55,25 @@ class SetupCodeTest {
         }
     }
 
+    /** A link to one server with a code for another: somebody put it together. */
+    @Test
+    fun linksAreForTheirOwnServer() {
+        val code = encode(good())
+        for (link in listOf("https://crosscopypaste.com/join#", "https://clips.example.com/other#", "https://clips.example.com.evil.example/join#", "HTTPS://evil.example/join#")) {
+            assertNull(link, SetupCode.parse(link + code))
+        }
+    }
+
     @Test
     fun rejectsEverythingElse() {
         for (bad in listOf(
             null,
             "",
             "hello",
-            "ccopy1-",
-            "ccopy1-not json!",
-            "ccopy2-" + encode(good()).removePrefix("ccopy1-"),
-            encode(good().put("v", 2)),
+            "ccopy2-",
+            "ccopy2-not json!",
+            "ccopy1-" + encode(good()).removePrefix("ccopy2-"),
+            encode(good().put("v", 1)),
             encode(good().put("u", "http://insecure.example")),
             encode(good().put("u", "https://h/path")),
             encode(good().put("k", "c2hvcnQ")),

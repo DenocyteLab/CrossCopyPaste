@@ -55,7 +55,7 @@ type passkeyReply struct {
 // non-empty wrapped means it can unlock (PRF).
 func (e *cloudEnv) addPasskey(p *person, a *passkeytest.Authenticator, wrapped string) (*http.Response, string) {
 	e.t.Helper()
-	resp, body := e.web("POST", "/api/passkeys/start", e.signedChallenge(e.browser, p.email, p.key))
+	resp, body := e.web("POST", "/api/passkeys/start", e.proof(proofPasskey, e.browser, p.email, p.key))
 	expect(e.t, resp, body, http.StatusOK)
 	o := decode[options](e.t, body)
 	user, err := base64.RawURLEncoding.DecodeString(o.PublicKey.User.ID)
@@ -70,16 +70,21 @@ func (e *cloudEnv) addPasskey(p *person, a *passkeytest.Authenticator, wrapped s
 	return e.web("POST", "/api/passkeys", req)
 }
 
-// passkeyAnswer answers a fresh passkey request (path) with a.
-func (e *cloudEnv) passkeyAnswer(c *http.Client, path string, a *passkeytest.Authenticator) json.RawMessage {
+// passkeyAnswer answers a fresh passkey request (path) with a. purpose is what
+// it confirms, if it does.
+func (e *cloudEnv) passkeyAnswer(c *http.Client, path string, a *passkeytest.Authenticator, purpose ...string) json.RawMessage {
 	e.t.Helper()
-	ch := e.passkeyChallenge(c, path)
+	ch := e.passkeyChallenge(c, path, purpose...)
 	return a.Get(testRP.ID, testOrigin, ch)
 }
 
-func (e *cloudEnv) passkeyChallenge(c *http.Client, path string) string {
+func (e *cloudEnv) passkeyChallenge(c *http.Client, path string, purpose ...string) string {
 	e.t.Helper()
-	resp, body := e.request(c, "POST", path, map[string]any{})
+	req := map[string]any{}
+	if len(purpose) > 0 {
+		req["purpose"] = purpose[0]
+	}
+	resp, body := e.request(c, "POST", path, req)
 	expect(e.t, resp, body, http.StatusOK)
 	o := decode[options](e.t, body)
 	if o.PublicKey.RPID != testRP.ID || o.PublicKey.UserVerification != "required" || o.PublicKey.Challenge == "" {
@@ -135,13 +140,13 @@ func TestPasskeys(t *testing.T) {
 	resp, body = e.web("POST", "/api/passkeys/start", map[string]any{})
 	expect(t, resp, body, http.StatusBadRequest)
 	wrongKey, _, _ := testKeys()
-	resp, body = e.web("POST", "/api/passkeys/start", e.signedChallenge(e.browser, ana.email, wrongKey))
+	resp, body = e.web("POST", "/api/passkeys/start", e.proof(proofPasskey, e.browser, ana.email, wrongKey))
 	expect(t, resp, body, http.StatusForbidden)
 	e.clk.advance(2 * time.Second) // the pause after a wrong password
 
 	// The next one's options exclude it, and ask for a discoverable,
 	// verified passkey; another passkey can stand in for the password.
-	resp, body = e.web("POST", "/api/passkeys/start", map[string]any{"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone)})
+	resp, body = e.web("POST", "/api/passkeys/start", map[string]any{"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone, proofPasskey)})
 	expect(t, resp, body, http.StatusOK)
 	if o := decode[options](t, body); len(o.PublicKey.Exclude) != 1 || o.PublicKey.Selection.ResidentKey != "required" ||
 		o.PublicKey.Selection.UserVerification != "required" || o.PublicKey.RP.ID != testRP.ID || o.PublicKey.User.Name != ana.email {
@@ -206,18 +211,26 @@ func TestPasskeys(t *testing.T) {
 	// Someone else's passkey can't confirm a change to Ana's account.
 	bo := passkeytest.New(passkeytest.ES256)
 	bo.User = []byte("someone else")
-	ch = e.passkeyChallenge(e.browser, "/api/passkey/confirm/start")
+	ch = e.passkeyChallenge(e.browser, "/api/passkey/confirm/start", proofDelete)
 	resp, body = e.web("DELETE", "/api/account", map[string]any{"passkey": json.RawMessage(bo.Get(testRP.ID, testOrigin, ch))})
 	expect(t, resp, body, http.StatusUnauthorized)
 	// Nor can a sign-in's challenge.
 	resp, body = e.web("DELETE", "/api/account", map[string]any{"passkey": e.passkeyAnswer(e.plain, "/api/passkey/login/start", phone)})
 	expect(t, resp, body, http.StatusBadRequest)
 
+	// Nor can one that confirms something else.
+	resp, body = e.web("DELETE", "/api/account", map[string]any{"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone, proofPassword)})
+	expect(t, resp, body, http.StatusBadRequest)
+	for _, purpose := range []string{"", "login", "everything"} {
+		resp, body = e.web("POST", "/api/passkey/confirm/start", map[string]any{"purpose": purpose})
+		expect(t, resp, body, http.StatusBadRequest)
+	}
+
 	// Changing the password with a passkey instead of the old password: the
 	// passkeys stay.
 	newKey, newWrapped, newKDF := testKeys()
 	resp, body = e.web("POST", "/api/account/password", map[string]any{
-		"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone),
+		"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone, proofPassword),
 		"kdf":     newKDF, "publicKey": b64url(newKey.Public().(ed25519.PublicKey)), "wrappedKey": newWrapped,
 	})
 	expect(t, resp, body, http.StatusNoContent)
@@ -249,7 +262,7 @@ func TestPasskeys(t *testing.T) {
 	expect(t, resp, body, http.StatusUnauthorized)
 
 	// Deleting the account with a passkey.
-	resp, body = e.web("DELETE", "/api/account", map[string]any{"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone)})
+	resp, body = e.web("DELETE", "/api/account", map[string]any{"passkey": e.passkeyAnswer(e.browser, "/api/passkey/confirm/start", phone, proofDelete)})
 	expect(t, resp, body, http.StatusNoContent)
 	if m := e.mail.next(t); m.Kind != mailer.Deleted {
 		t.Fatalf("email: %+v", m)

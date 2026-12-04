@@ -91,10 +91,10 @@ If the iPhone is set up with something else already (or the code is for a Cross
 Copy Paste Cloud account), the app then shows whose account it is and what the
 iPhone leaves, and asks before it changes anything.
 
-No camera handy? Copy the setup code from the web UI's Add device window to
-the iPhone (Universal Clipboard works) and tap **Paste Setup Code** in the app.
+No camera handy? Open the web UI on the iPhone, choose **Add device**, copy the
+setup code, and tap **Paste Setup Code** in the app.
 
-The code carries the iPhone's own token and the key that encrypts your clips.
+The code gets the iPhone its own token and the key that encrypts your clips.
 They're kept in the iPhone's Keychain, readable only by the app and its
 extensions, and they don't go into backups or to other devices. Codes work
 once, for 10 minutes.

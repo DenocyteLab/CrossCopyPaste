@@ -33,11 +33,7 @@ export function formatSecret(secret: Uint8Array): string {
  * dashes and spaces, O for 0 and I or L for 1. Returns null if it isn't one.
  */
 export function parseSecret(text: string): Bytes | null {
-  const clean = text
-    .toUpperCase()
-    .replace(/[\s-]/g, '')
-    .replace(/O/g, '0')
-    .replace(/[IL]/g, '1');
+  const clean = text.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
   if (clean.length !== 24) return null;
   const out = new Uint8Array(SECRET_BYTES);
   let acc = 0;

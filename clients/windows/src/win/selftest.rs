@@ -65,7 +65,7 @@ pub fn run(log_path: Option<&str>) -> i32 {
                     }
                     step("read clipboard back", expect_clipboard(hwnd, original));
 
-                    step("encrypt and send", c.send(&text::to_wire(original)).map(|s| format!("{} characters", s.chars)).map_err(|e| e.message));
+                    step("encrypt and send", c.send(&text::to_wire(original), APP_NAME).map(|s| format!("{} characters", s.chars)).map_err(|e| e.message));
                     match c.receive() {
                         Ok(Some(r)) => {
                             step(

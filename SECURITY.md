@@ -25,6 +25,19 @@ that slow the service down for others.
 
 The newest release of each app and of the server, and crosscopypaste.com itself.
 
+## Check a download
+
+Every release file, and the server's image, says which commit of this repository
+GitHub built it from. With the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify CrossCopyPaste-Setup.exe --repo DenocyteLab/CrossCopyPaste
+gh attestation verify oci://ghcr.io/denocytelab/crosscopypaste:latest --repo DenocyteLab/CrossCopyPaste
+```
+
+`SHA256SUMS.txt.sig` is signed with a key that isn't on GitHub. `ccopy update` checks
+it by itself.
+
 ## What it protects, and what it doesn't
 
 See **Security** in the [README](README.md#security), and how it works, with test

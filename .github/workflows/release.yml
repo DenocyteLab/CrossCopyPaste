@@ -1,7 +1,9 @@
-# Push a tag like v0.2.0 (after scripts/bump-version.sh 0.2.0) to publish:
-#  - the server image to ghcr.io/<owner>/crosscopypaste (amd64 + arm64)
-#  - the Windows installer and portable crosscopypaste.exe, the Android APK and the ccopy
-#    command for Linux and macOS on a GitHub release
+# Push a tag like v0.3.0 (after scripts/bump-version.sh 0.3.0) to build a release:
+#  - the server image, ghcr.io/<owner>/crosscopypaste:0.3.0 (amd64 + arm64)
+#  - the Windows installer and portable crosscopypaste.exe, the Android APK and the
+#    ccopy command for Linux and macOS, on a draft release
+# Nobody gets any of it until scripts/publish-release.sh has checked, signed and
+# published the draft. Then latest.yml moves the image's :latest.
 #
 # Android signing: set the secrets ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, best in
@@ -20,54 +22,46 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Tag matches the versions in the repo
         run: |
           v=${GITHUB_REF_NAME#v}
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$v isn't a plain version"; exit 1; }
           grep -q "^version = \"$v\"" clients/windows/Cargo.toml || { echo "Cargo.toml is not $v"; exit 1; }
           grep -q "versionName = \"$v\"" clients/android/app/build.gradle.kts || { echo "build.gradle.kts is not $v"; exit 1; }
           grep -q "^var version = \"$v\"" clients/cli/main.go || { echo "ccopy is not $v"; exit 1; }
           grep -q "^const AppsVersion = \"$v\"" server/internal/site/site.go || { echo "the website is not $v"; exit 1; }
 
-  image:
+  # The other jobs test what they build.
+  test:
     needs: check-version
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v6
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
-          images: ghcr.io/${{ github.repository_owner }}/crosscopypaste
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
-      - uses: docker/build-push-action@v7
-        env:
-          # Otherwise its build record is uploaded as an artifact and lands on the release.
-          DOCKER_BUILD_RECORD_UPLOAD: false
+          go-version-file: server/go.mod
+          cache: false
+      - name: Test the server
+        working-directory: server
+        run: go vet ./... && go test ./...
+      - uses: actions/setup-node@v7
         with:
-          context: .
-          file: server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: VERSION=${{ github.ref_name }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          node-version: 26
+      - name: Test the web app
+        working-directory: webui
+        run: npm ci && npx ng test --watch=false
 
   windows:
     needs: check-version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: docker build -f clients/windows/Dockerfile -o dist .
       - uses: actions/upload-artifact@v7
         with:
@@ -79,6 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: docker build -f clients/cli/Dockerfile -o dist .
       - uses: actions/upload-artifact@v7
         with:
@@ -147,28 +143,88 @@ jobs:
           name: android
           path: CrossCopyPaste-*.apk
 
+  # Only once everything else is built: a failed release leaves no image.
+  image:
+    needs: [test, windows, cli, sign-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/crosscopypaste
+          # :latest and :0.3 only move once the release is published (latest.yml).
+          flavor: latest=false
+          tags: type=semver,pattern={{version}}
+      - id: push
+        uses: docker/build-push-action@v7
+        env:
+          # Otherwise its build record is uploaded as an artifact and lands on the release.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste" >> "$GITHUB_OUTPUT"
+      - name: Say where it was built
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
   release:
-    needs: [image, windows, sign-android, cli]
+    needs: image
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           pattern: "{windows,ccopy,android}"
           merge-multiple: true
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name and sum the files
         run: |
           cd artifacts
           # Names that stay the same, for the website's links.
           mv CrossCopyPaste-Setup-*.exe CrossCopyPaste-Setup.exe
           mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk
           sha256sum -- * > SHA256SUMS.txt
+      - name: Say where they were built
+        uses: actions/attest@v4
+        with:
+          subject-checksums: artifacts/SHA256SUMS.txt
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
           # Notes from .github/release-notes/<tag>.md when there are some.
           notes="$GITHUB_WORKSPACE/.github/release-notes/$GITHUB_REF_NAME.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "$@" ./*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --draft --verify-tag "$@" ./*
+          echo "A draft. Next, on your computer: scripts/publish-release.sh $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"

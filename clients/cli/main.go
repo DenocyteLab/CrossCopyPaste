@@ -13,10 +13,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // version is set by scripts/bump-version.sh.
-var version = "0.2.0"
+var version = "0.3.0"
 
 const usage = `usage: ccopy <command>
 
@@ -28,7 +29,7 @@ const usage = `usage: ccopy <command>
   login [email]    sign in to Cross Copy Paste Cloud
   logout           sign out, removing this machine from your devices
   signup           create a Cross Copy Paste Cloud account (in your browser)
-  setup [--ca FILE] [--yes]
+  setup [--yes]
                    set this machine up with a setup code from a web UI
                    (your own server, or the Cloud's Add device). If it's set up
                    already, it asks before changing that (not with --yes)
@@ -53,8 +54,10 @@ type app struct {
 	// Asks the person a yes-or-no question; nil: on the terminal.
 	confirm func(question string) (bool, error)
 	// For tests of `ccopy update`: the releases page, the binary it replaces
-	// (default: this one) and Unraid's copy on the flash drive.
+	// (default: this one), Unraid's copy on the flash drive, and what releases
+	// are signed with.
 	releases, self, flashCopy string
+	releaseKey                []byte
 }
 
 func main() {
@@ -172,15 +175,15 @@ func (a *app) pull() error {
 	if err != nil {
 		return err
 	}
-	text, k, err := c.receive()
+	k, ok, err := c.receive()
 	if err != nil {
 		return err
 	}
-	if k == nil {
+	if !ok {
 		return errNothing
 	}
-	fmt.Fprint(a.stdout, text)
-	if a.stdoutTTY && !strings.HasSuffix(text, "\n") {
+	fmt.Fprint(a.stdout, k.Text)
+	if a.stdoutTTY && !strings.HasSuffix(k.Text, "\n") {
 		fmt.Fprintln(a.stdout)
 	}
 	return nil
@@ -199,28 +202,27 @@ func (a *app) status() error {
 		fmt.Fprintln(a.stdout, "nothing waiting")
 		return nil
 	}
-	fmt.Fprintln(a.stdout, describeClip(k))
+	o, err := c.open(k)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.stdout, describeClip(o, time.Now(), k.ExpiresIn))
 	return nil
 }
 
 // describeClip: "clip waiting: 87 characters from Windows desktop (Windows app),
 // sent 2 min ago, expires in 8 min".
-func describeClip(k *clip) string {
+func describeClip(o opened, now time.Time, expiresIn float64) string {
 	var b strings.Builder
-	b.WriteString("clip waiting")
-	if k.Chars > 0 {
-		b.WriteString(": " + chars(k.Chars))
-	}
-	if k.From != "" {
-		b.WriteString(" from " + k.From)
-		if app := appLabel(k.FromApp); app != "" {
+	b.WriteString("clip waiting: " + chars(utf8.RuneCountInString(o.Text)))
+	if o.From != "" {
+		b.WriteString(" from " + o.From)
+		if app := appLabel(o.App); app != "" {
 			b.WriteString(" (" + app + ")")
 		}
 	}
-	b.WriteString(", sent " + ago(time.Duration(k.Age*float64(time.Second))))
-	if k.ExpiresIn > 0 {
-		b.WriteString(", expires in " + span(time.Duration(k.ExpiresIn*float64(time.Second))))
-	}
+	b.WriteString(", sent " + ago(max(0, now.Sub(time.UnixMilli(o.At)))))
+	b.WriteString(", expires in " + span(time.Duration(expiresIn*float64(time.Second))))
 	return b.String()
 }
 
@@ -247,44 +249,41 @@ func (a *app) name(args []string) error {
 			return err
 		}
 		fmt.Fprintln(a.stdout, d.Name)
-		return nil
+		return a.keepName(d.Name)
 	}
 	d, err := c.rename(strings.Join(args, " "))
 	if err != nil {
 		return err
 	}
 	a.say("renamed to %s", d.Name)
-	return nil
+	return a.keepName(d.Name)
 }
 
-// setup reads a setup code (argument, piped in, or typed hidden), connects
-// once with it, and saves the config. Directly on your network, where the
-// server uses its own certificate, it offers to trust that certificate after
-// you've compared its fingerprint with the server log; --ca FILE gives it.
+// keepName keeps this device's name, which its clips say they're from.
+func (a *app) keepName(name string) error {
+	cfg, err := loadConfig(a.config)
+	if err != nil || cfg.Name == cleanName(name) {
+		return err
+	}
+	cfg.Name = name
+	return cfg.save(a.config)
+}
+
+// setup reads a setup code (piped in, or typed hidden: an argument would show in
+// `ps`), connects once with it, and saves the config. Directly on your network,
+// where the server uses its own certificate, the code says which one that is.
 // A code can be somebody else's, so it asks before leaving another setup.
 func (a *app) setup(args []string) error {
-	var code, caFile string
 	yes := false
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--ca" && i+1 < len(args):
-			caFile = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--ca="):
-			caFile = strings.TrimPrefix(args[i], "--ca=")
-		case args[i] == "--yes" || args[i] == "-y":
-			yes = true
-		case strings.HasPrefix(args[i], "-"):
-			return fmt.Errorf("unknown option %s. Usage: ccopy setup [--ca FILE] [--yes] [code]", args[i])
-		default:
-			code = args[i]
+	for _, arg := range args {
+		if arg != "--yes" && arg != "-y" {
+			return fmt.Errorf("setup doesn't take %q. Run ccopy setup, and paste the code when it asks", arg)
 		}
+		yes = true
 	}
-	if code == "" {
-		var err error
-		if code, err = a.readCode(); err != nil {
-			return err
-		}
+	code, err := a.readCode()
+	if err != nil {
+		return err
 	}
 	sc, err := parseSetupCode(code)
 	if err != nil {
@@ -294,18 +293,10 @@ func (a *app) setup(args []string) error {
 		return errors.New("this setup code expired. Setup codes work for 10 minutes: add the device again in the web UI for a new one")
 	}
 
-	var ca []byte
-	if caFile != "" {
-		if ca, err = os.ReadFile(caFile); err != nil {
-			return fmt.Errorf("can't read %s: %v", caFile, err)
-		}
-		if _, err := fingerprint(ca); err != nil {
-			return fmt.Errorf("%s: %v", caFile, err)
-		}
-	}
 	// On the same server of your own, nothing changes but the keys.
 	old, err := loadConfig(a.config)
-	asks := err == nil && !yes && (old.URL != sc.URL || sc.URL == cloudAddress)
+	isSetUp := err == nil
+	asks := isSetUp && !yes && (old.URL != sc.URL || sc.URL == cloudAddress)
 	if asks && a.confirm == nil {
 		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
@@ -319,7 +310,7 @@ func (a *app) setup(args []string) error {
 			return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), err
 		}
 	}
-	me, token, ca, err := a.connect(sc, ca)
+	me, token, key, ca, err := a.connect(sc, nil)
 	if err != nil {
 		return err
 	}
@@ -334,15 +325,19 @@ func (a *app) setup(args []string) error {
 				"Only continue if you just chose Add device yourself: whoever made this code can read what this machine sends.\n"+
 				"Join? [y/N] ", where, leaves))
 			if err != nil || !ok {
-				if c, err := newClient(sc.URL, token, sc.Key, ca); err == nil {
-					c.call("DELETE", "/device", nil) //nolint:errcheck // the owner sees it, and can remove it
+				if c, err := newClient(sc.URL, token, key, ca); err == nil {
+					c.leave()
 				}
 				return errors.New("not set up: nothing changed")
 			}
 		}
 	}
 
-	cfg := config{URL: sc.URL, Token: token, Key: b64(sc.Key)}
+	var leaving *client
+	if isSetUp {
+		leaving, _ = old.client() // its certificate may be about to be replaced
+	}
+	cfg := config{URL: sc.URL, Token: token, Key: b64(key), Name: me.Name}
 	if len(ca) > 0 {
 		cfg.CA = "ca.crt"
 		if err := os.MkdirAll(filepath.Dir(a.config), 0o700); err != nil {
@@ -354,6 +349,9 @@ func (a *app) setup(args []string) error {
 	}
 	if err := cfg.save(a.config); err != nil {
 		return fmt.Errorf("couldn't save %s: %v", a.config, err)
+	}
+	if leaving != nil {
+		leaving.leave()
 	}
 	fmt.Fprintf(a.stdout, "Set up as %q: %s. Settings saved in %s.\nTry it: echo hello | ccopy push\n", me.Name, where, a.config)
 	return nil
@@ -374,36 +372,36 @@ func oldPlace(cfg config) string {
 	return hostOf(cfg.URL)
 }
 
-// connect swaps the setup code's token for this device's own, and uses that
-// once, which completes its setup on the server (the code then stops working).
-func (a *app) connect(sc setupCode, ca []byte) (me device, token string, _ []byte, err error) {
-	c, err := newClient(sc.URL, sc.Token, sc.Key, ca)
+// connect swaps the setup code's token for this device's own and the content
+// key, and uses the token once, which completes its setup on the server (the
+// code then stops working).
+func (a *app) connect(sc setupCode, ca []byte) (me device, token string, key, _ []byte, err error) {
+	fail := func(err error) (device, string, []byte, []byte, error) { return device{}, "", nil, nil, err }
+	c, err := newClient(sc.URL, sc.Token, nil, ca)
 	if err != nil {
-		return device{}, "", nil, err
+		return fail(err)
 	}
-	_, token, err = c.claim()
+	_, token, wrapped, err := c.claim()
 	if err == nil {
+		if key, err = setupKey(sc.Secret, wrapped); err != nil {
+			return fail(err)
+		}
 		c.token = token
 		me, err = c.device()
 	}
 	var untrusted errUntrusted
 	switch {
 	case err == nil:
-		return me, token, ca, nil
-	case errors.Is(err, errRemoved):
-		return device{}, "", nil, errors.New("the server doesn't know this setup code. It was used already, or it expired: add the device again in the web UI")
-	case errors.As(err, &untrusted) && len(ca) == 0 && sc.URL != cloudAddress:
-		if sc.CA != nil {
-			ca, err = knownServerCA(sc.URL, c.host, sc.CA)
-		} else {
-			ca, err = a.trustServerCA(sc.URL, c.host)
-		}
-		if err != nil {
-			return device{}, "", nil, err
+		return me, token, key, ca, nil
+	case errors.Is(err, errRemoved), errors.Is(err, errSignedOut):
+		return fail(errors.New("the server doesn't know this setup code. It was used already, or it expired: add the device again in the web UI"))
+	case errors.As(err, &untrusted) && len(ca) == 0 && sc.CA != nil:
+		if ca, err = knownServerCA(sc.URL, c.host, sc.CA); err != nil {
+			return fail(err)
 		}
 		return a.connect(sc, ca)
 	}
-	return device{}, "", nil, err
+	return fail(err)
 }
 
 // knownServerCA downloads the server's own CA, and checks that it's the one
@@ -415,29 +413,6 @@ func knownServerCA(base, host string, sum []byte) ([]byte, error) {
 	}
 	if got, err := certSum(ca); err != nil || !bytes.Equal(got, sum) {
 		return nil, fmt.Errorf("the certificate at %s isn't your server's: something else may be answering there. Nothing was set up", host)
-	}
-	return ca, nil
-}
-
-// trustServerCA downloads the server's own CA and asks the person to check it
-// (for a setup code from an older server, which doesn't say which it is).
-func (a *app) trustServerCA(base, host string) ([]byte, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, fmt.Errorf("%s uses its own certificate. Give it with --ca: ccopy setup --ca /path/to/ca.crt (from the server's data folder)", host)
-	}
-	defer tty.Close()
-	ca, err := fetchCA(base)
-	if err != nil {
-		return nil, fmt.Errorf("%s uses its own certificate, and getting it failed: %v. Give it with --ca", host, err)
-	}
-	fp, _ := fingerprint(ca)
-	fmt.Fprintf(tty, "%s uses its own certificate (you're reaching it directly, not through a tunnel).\n"+
-		"Its SHA-256 fingerprint:\n  %s\n"+
-		"Check that it matches the fingerprint in the server log. Trust it? [y/N] ", host, fp)
-	answer, err := readLine(tty)
-	if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") && !strings.EqualFold(strings.TrimSpace(answer), "yes") {
-		return nil, errors.New("not set up: the certificate wasn't trusted")
 	}
 	return ca, nil
 }

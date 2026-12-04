@@ -24,7 +24,7 @@ func newTestStore(ttl time.Duration) (*Store, *fakeClock) {
 }
 
 func testClip(data string) Clip {
-	return Clip{IV: bytes.Repeat([]byte{1}, ivSize), Data: []byte(data), Chars: len(data), FromID: "d1", From: "laptop"}
+	return Clip{IV: bytes.Repeat([]byte{1}, ivSize), Data: []byte(data), Chars: len(data)}
 }
 
 func wiped(b []byte) bool { return bytes.Equal(b, make([]byte, len(b))) }
@@ -38,7 +38,7 @@ func TestStorePutGet(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ok := s.Get("a")
-	if !ok || string(c.Data) != "ciphertext" || c.From != "laptop" || c.FromID != "d1" || c.Chars != 10 || !c.At.Equal(clk.t) {
+	if !ok || string(c.Data) != "ciphertext" || c.Chars != 10 || !c.At.Equal(clk.t) {
 		t.Fatalf("got %+v ok=%v", c, ok)
 	}
 }
@@ -134,8 +134,8 @@ func TestStoreExpiry(t *testing.T) {
 	s.Put("a", testClip("x"))
 	c, _ := s.Get("a")
 	clk.advance(4 * time.Minute)
-	if left, ok := s.ExpiresIn(c); !ok || left != 6*time.Minute {
-		t.Fatalf("ExpiresIn = %v %v", left, ok)
+	if left := s.ExpiresIn(c); left != 6*time.Minute {
+		t.Fatalf("ExpiresIn = %v", left)
 	}
 	clk.advance(6 * time.Minute)
 	if _, ok := s.Get("a"); ok {
@@ -165,18 +165,5 @@ func TestStoreExpiryTimerWipes(t *testing.T) {
 	}
 	if !wiped(c.Data) {
 		t.Fatal("expired clip was not wiped")
-	}
-}
-
-func TestStoreNoTTL(t *testing.T) {
-	s, clk := newTestStore(0)
-	s.Put("a", testClip("forever"))
-	clk.advance(1000 * time.Hour)
-	c, ok := s.Get("a")
-	if !ok {
-		t.Fatal("clip expired with TTL 0")
-	}
-	if _, ok := s.ExpiresIn(c); ok {
-		t.Fatal("ExpiresIn should report no expiry")
 	}
 }

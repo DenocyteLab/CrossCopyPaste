@@ -46,11 +46,13 @@ class PhoneUnlock private constructor(val id: String, private val browserPublic:
 
     companion object {
         private const val CURVE = "secp256r1"
+        private val LINKS = listOf("ccopy://unlock#", "${CloudApi.CLOUD_URL}/approve#")
         private val CODE = Regex("([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{87})")
 
-        /** From ccopy://unlock#<id>.<public key>; null if it isn't one. */
+        /** From ccopy://unlock#<id>.<public key>, or the site's /approve#…; null if it isn't one. */
         fun parse(link: String?): PhoneUnlock? {
-            val m = link?.substringAfter("ccopy://unlock#", "")?.let(CODE::matchEntire) ?: return null
+            val code = LINKS.firstNotNullOfOrNull { link?.substringAfter(it, "")?.takeIf { c -> c.isNotEmpty() && link.startsWith(it) } }
+            val m = code?.let(CODE::matchEntire) ?: return null
             val key = runCatching { E2e.unb64(m.groupValues[2]) }.getOrNull()
             return if (key != null && key.size == 65 && key[0] == 4.toByte()) PhoneUnlock(m.groupValues[1], key) else null
         }

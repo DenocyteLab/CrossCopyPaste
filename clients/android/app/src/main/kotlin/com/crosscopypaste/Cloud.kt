@@ -28,7 +28,6 @@ object CloudKeys {
     private val random = SecureRandom()
     private val HKDF_SALT = "CrossCopyPaste".toByteArray(Charsets.UTF_8)
     private val WRAP_AAD = "ccopy v2 wrap".toByteArray(Charsets.UTF_8)
-    const val LOGIN_PREFIX = "ccopy v2 login:"
 
     /** An account's password hashing: Argon2id with its salt and costs. */
     data class Kdf(val salt: ByteArray, val m: Int, val t: Int, val p: Int) {
@@ -85,9 +84,9 @@ object CloudKeys {
         val wrapKey: ByteArray = hkdf(unlock, "ccopy v2 wrap")
         val publicKey: ByteArray get() = signIn.generatePublicKey().encoded
 
-        /** Signs a challenge from /api/login/start. */
-        fun sign(challenge: String): ByteArray {
-            val message = (LOGIN_PREFIX + challenge).toByteArray(Charsets.UTF_8)
+        /** Signs a challenge from /api/login/start, for one purpose: "login" or "delete-account". */
+        fun sign(purpose: String, challenge: String): ByteArray {
+            val message = "ccopy v2 $purpose:$challenge".toByteArray(Charsets.UTF_8)
             return Ed25519Signer().run {
                 init(true, signIn)
                 update(message, 0, message.size)
@@ -106,6 +105,13 @@ object CloudKeys {
 
     /** The key a passkey's PRF output makes, which unwraps the content key. */
     fun passkeyWrapKey(prf: ByteArray): ByteArray = hkdf(prf, "ccopy v2 passkey")
+
+    /** The content key that comes with the phone's token, opened with the setup code's secret. */
+    fun setupKey(secret: ByteArray, wrapped: ByteArray): ByteArray = try {
+        unwrap(hkdf(secret, "ccopy v2 setup"), wrapped)
+    } catch (e: AppException) {
+        throw AppException("The setup code didn't open the key to your clips. Add this phone again in the web UI.", cause = e)
+    }
 
     fun newContentKey(): ByteArray = ByteArray(E2e.KEY_BYTES).also(random::nextBytes)
 
@@ -128,7 +134,7 @@ object CloudKeys {
     fun unwrap(wrapKey: ByteArray, wrapped: ByteArray): ByteArray = unwrap(SecretKeySpec(wrapKey, "AES"), wrapped)
 
     fun unwrap(wrapKey: SecretKey, wrapped: ByteArray): ByteArray {
-        if (wrapped.size != 12 + E2e.KEY_BYTES + 16) throw AppException("The server's wrapped key isn't one. Is Cross Copy Paste up to date?")
+        if (wrapped.size != 12 + E2e.KEY_BYTES + 16) throw AppException("The server's wrapped key isn't one.")
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, wrapKey, GCMParameterSpec(128, wrapped, 0, 12))
@@ -223,9 +229,9 @@ sealed class PasskeySignIn {
         val email: String,
         val token: String,
         val credentialId: String,
-        private val name: String,
-        private val kdf: CloudKeys.Kdf,
-        private val wrapped: ByteArray,
+        internal val name: String,
+        internal val kdf: CloudKeys.Kdf,
+        internal val wrapped: ByteArray,
     ) : PasskeySignIn() {
         fun unlock(password: String): CloudSession {
             val keys = CloudKeys.Keys(CloudKeys.unlockKey(password, kdf))
@@ -268,7 +274,7 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL, app = "a
         val challenge = start.getString("challenge")
         val body = JSONObject()
             .put("challenge", challenge)
-            .put("signature", E2e.b64(keys.sign(challenge)))
+            .put("signature", E2e.b64(keys.sign("login", challenge)))
             .put("device", device.json())
         return session(http.request("POST", "/api/login", body.toString()), keys)
     }
@@ -315,11 +321,11 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL, app = "a
     }
 
     /** A fresh signature from the password, for deleting the account. */
-    fun signedChallenge(email: String, password: String): JSONObject {
+    fun signedToDelete(email: String, password: String): JSONObject {
         val start = http.request("POST", "/api/login/start", JSONObject().put("email", email).toString()).ok().json()
         val keys = CloudKeys.Keys(CloudKeys.unlockKey(password, CloudKeys.Kdf.parse(start.getJSONObject("kdf"))))
         val challenge = start.getString("challenge")
-        return JSONObject().put("challenge", challenge).put("signature", E2e.b64(keys.sign(challenge)))
+        return JSONObject().put("challenge", challenge).put("signature", E2e.b64(keys.sign("delete-account", challenge)))
     }
 
     private fun session(r: ServerClient.Response, keys: CloudKeys.Keys, signUp: Boolean = false): CloudSession {
@@ -333,7 +339,7 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL, app = "a
         }
         val o = r.json()
         val token = o.optString("token")
-        if (token.isEmpty()) throw AppException("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+        if (token.isEmpty()) throw AppException("The server's answer wasn't what this app expects.")
         return CloudSession(o.optString("name"), token, CloudKeys.unwrap(keys.wrapKey, E2e.unb64(o.getString("wrappedKey"))))
     }
 
@@ -343,7 +349,7 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL, app = "a
         /** The server's answer to a passkey, unlocked with its PRF output or the key this phone kept, if it can be. */
         fun passkeySession(o: JSONObject, answer: PasskeyAnswer, unwrap: (ByteArray) -> ByteArray): PasskeySignIn {
             val token = o.optString("token")
-            if (token.isEmpty()) throw AppException("The server's answer wasn't what this app expects. Is Cross Copy Paste up to date?")
+            if (token.isEmpty()) throw AppException("The server's answer wasn't what this app expects.")
             val name = o.optString("name")
             val email = o.optString("email")
             fun open(field: String, unwrap: (ByteArray) -> ByteArray): ByteArray? =

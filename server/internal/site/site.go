@@ -66,7 +66,7 @@ func pagePaths() []string {
 
 // AppsVersion is the latest release of the apps, for the Download page
 // (scripts/bump-version.sh sets it).
-const AppsVersion = "0.2.0"
+const AppsVersion = "0.3.0"
 
 // notFound is the page for addresses that don't exist.
 const notFound = "404"

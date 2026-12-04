@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { SealedClip } from './keys';
+import { Purpose, SealedClip } from './keys';
 
 /** The server's API (server/internal/relay/api.go). Binary values are base64url strings. */
 export interface Status {
@@ -19,6 +19,21 @@ export interface Status {
   /** Cloud: what Premium gives, and what it costs once (like "$4.99"). */
   premium?: Limits;
   price?: string;
+}
+
+/**
+ * Whether an answer to GET /api/status is one this app understands: not, say,
+ * a sign-in page from a café's Wi-Fi.
+ */
+export function isStatus(s: unknown): s is Status {
+  if (typeof s !== 'object' || s === null) return false;
+  const v = s as Record<string, unknown>;
+  return (
+    (v['mode'] === 'cloud' || v['mode'] === 'self-hosted') &&
+    typeof v['setUp'] === 'boolean' &&
+    typeof v['signedIn'] === 'boolean' &&
+    typeof v['version'] === 'string'
+  );
 }
 
 /** What a client sends when it sets a password (docs/protocol.md). */
@@ -89,15 +104,8 @@ export interface ClipEnvelope {
   iv: string;
   data: string;
   chars?: number;
-  from?: string;
-  /** The sending device; absent when the web UI sent it. */
-  fromId?: string;
-  /** The sender's app, like "windows/0.2.0"; absent when the web UI sent it. */
-  fromApp?: string;
-  /** Seconds since it was sent. */
-  age: number;
-  /** Seconds until it expires; absent if clips don't expire. */
-  expiresIn?: number;
+  /** Seconds until it expires. */
+  expiresIn: number;
 }
 
 export interface SignedChallenge {
@@ -163,8 +171,10 @@ export class ApiError extends Error {
 
 @Injectable({ providedIn: 'root' })
 export class Api {
-  status() {
-    return this.call<Status>('GET', '/api/status');
+  async status(): Promise<Status> {
+    const s = await this.call<unknown>('GET', '/api/status');
+    if (!isStatus(s)) throw new ApiError(0, "Can't reach the server. Check your connection.");
+    return s;
   }
 
   setup(code: string, publicKey: string, wrappedKey: string) {
@@ -193,10 +203,12 @@ export class Api {
     return this.call<DeviceList>('GET', '/api/devices');
   }
 
-  addDevice(name: string) {
+  /** wrappedKey: the content key, wrapped with the setup code's secret. */
+  addDevice(name: string, wrappedKey: string) {
     // ca: for the setup code (see DeviceCode).
     return this.call<{ device: Device; token: string; ca?: string }>('POST', '/api/devices', {
       name,
+      wrappedKey,
     });
   }
 
@@ -320,9 +332,9 @@ export class Api {
     return this.call<void>('DELETE', `/api/unlock/${id}`);
   }
 
-  /** Options for confirming a change with one of the account's passkeys. */
-  passkeyConfirmStart() {
-    return this.call<PasskeyOptions>('POST', '/api/passkey/confirm/start', {});
+  /** Options for confirming something with one of the account's passkeys. */
+  passkeyConfirmStart(purpose: Purpose) {
+    return this.call<PasskeyOptions>('POST', '/api/passkey/confirm/start', { purpose });
   }
 
   passkeys() {

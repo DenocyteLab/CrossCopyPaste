@@ -124,7 +124,7 @@ class MainScreenshotTest {
         setUp()
         val account = AccountInfo("sam@example.com", "free", Limits(16L shl 10, 3), 2, null)
         val activity = join()
-        activity.askAccount(JoinActivity.Pending(SetupCode.parse(joinCode(CloudApi.CLOUD_URL))!!, "token", DeviceInfo("id", "Android phone", account = account), null))
+        activity.askAccount(JoinActivity.Pending(SetupCode.parse(joinCode(CloudApi.CLOUD_URL))!!, "token", ByteArray(32), DeviceInfo("id", "Android phone", account = account), null))
         activity.window.decorView.captureRoboImage("src/test/screenshots/join_account_dark.png")
     }
 
@@ -145,13 +145,13 @@ class MainScreenshotTest {
 
     private fun joinCode(url: String): String {
         val code = JSONObject()
-            .put("v", 1)
+            .put("v", 2)
             .put("u", url)
             .put("t", "token")
             .put("k", "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA")
             .put("n", "Android phone")
             .put("e", System.currentTimeMillis() / 1000 + 8 * 60 + 30)
-        return "ccopy1-" + E2e.b64(code.toString().toByteArray())
+        return "ccopy2-" + E2e.b64(code.toString().toByteArray())
     }
 
     /** The launcher icon as a home screen draws it (masked adaptive icon), plus the themed-icon layer. */
@@ -186,7 +186,7 @@ class MainScreenshotTest {
             .putString("device_name", "Android phone")
             .putString("via", via)
             .commit()
-        Settings(app).lastClip = LastClip(sent = false, from = "Windows desktop", fromApp = "windows/0.2.0", chars = 87, at = System.currentTimeMillis() - 2 * 60_000)
+        Settings(app).lastClip = LastClip(sent = false, from = "Windows desktop", fromApp = "windows/0.3.0", chars = 87, at = System.currentTimeMillis() - 2 * 60_000)
         Settings(app).hidePreviews = false
         // Shortcuts as someone might have them: tiles on, selected text off.
         Integration.TILES.setEnabled(app, true)

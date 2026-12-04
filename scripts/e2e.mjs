@@ -44,15 +44,21 @@ async function unwrapKey(wrap, wrapped) {
   return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12), additionalData: wrapAAD }, wrap, b.subarray(12)));
 }
 
-const aad = enc.encode('ccopy v1 clip');
-async function seal(key, text) {
+// A clip: a line about who sent it and when, then its text.
+const aad = enc.encode('ccopy v2 clip');
+async function seal(key, text, from, app = '') {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, enc.encode(text));
+  const plain = `${JSON.stringify({ at: Date.now(), from, app })}\n${text}`;
+  const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, enc.encode(plain));
   return { iv: b64url(iv), data: b64url(new Uint8Array(data)), chars: [...text].length };
 }
 async function open(key, clip) {
   const plain = await subtle.decrypt({ name: 'AES-GCM', iv: unb64url(clip.iv), additionalData: aad }, key, unb64url(clip.data));
-  return new TextDecoder('utf-8', { fatal: true }).decode(plain);
+  const all = new TextDecoder('utf-8', { fatal: true }).decode(plain);
+  const end = all.indexOf('\n');
+  const header = JSON.parse(all.slice(0, end));
+  if (Math.abs(Date.now() - header.at) > 60_000) throw new Error('an old clip');
+  return { ...header, text: all.slice(end + 1) };
 }
 
 let cookie = '';
@@ -92,27 +98,37 @@ await call('POST', '/api/setup', { body: { code: setupCode, publicKey: keys.publ
 r = await call('GET', '/api/status', { expect: 200 });
 check(r.json.setUp && r.json.signedIn && r.json.plan === 'self-hosted' && r.json.limits.clipBytes > 0, 'setup with the code from the log signs the browser in');
 
-r = await call('POST', '/api/devices', { body: { name: 'E2E device' }, expect: 201 });
+// The setup code's secret: what it wraps is all the server has.
+const setupSecret = await subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), 'HKDF', false, ['deriveKey']);
+const setupWrap = await subtle.deriveKey(
+  { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('CrossCopyPaste'), info: enc.encode('ccopy v2 setup') },
+  setupSecret, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+);
+await call('POST', '/api/devices', { body: { name: 'No key' }, expect: 400 });
+r = await call('POST', '/api/devices', { body: { name: 'E2E device', wrappedKey: await wrapKey(setupWrap, contentRaw) }, expect: 201 });
 const { device, token: setupToken } = r.json;
 check(device.pending && setupToken.length === 43, 'a new device gets a setup token');
 await call('GET', '/device', { token: setupToken, expect: 401 });
 r = await call('POST', '/device/claim', { token: setupToken, expect: 200 });
 const { token } = r.json;
 check(r.json.id === device.id && token.length === 43 && token !== setupToken, 'the setup token is swapped for the device\'s own');
+check(b64url(await unwrapKey(setupWrap, r.json.wrappedKey)) === b64url(contentRaw), 'with the content key, which only the setup code opens');
 
 r = await call('GET', '/device', { token, expect: 200 });
 await call('POST', '/device/claim', { token: setupToken, expect: 401 }); // a setup code works once
 check(r.json.name === 'E2E device' && r.json.plan === 'self-hosted' && r.json.limits.clipBytes > 0, 'the device can see its name, plan and limits');
 
 const fromDevice = 'Hello from the device 👋\nline two';
-await call('PUT', '/clip', { token, body: await seal(keys.content, fromDevice), expect: 204 });
+await call('PUT', '/clip', { token, body: await seal(keys.content, fromDevice, 'E2E device', 'ccopy/e2e'), expect: 204 });
 r = await call('GET', '/api/clip', { expect: 200 });
-check(r.json.clip.from === 'E2E device' && (await open(keys.content, r.json.clip)) === fromDevice, 'the web UI decrypts what the device sent');
+let got = await open(keys.content, r.json.clip);
+check(got.from === 'E2E device' && got.app === 'ccopy/e2e' && got.text === fromDevice && r.json.clip.from === undefined, 'the web UI decrypts what the device sent, and who sent it');
 
 const fromWeb = 'Sent from the web UI, ünïcödé';
-await call('PUT', '/api/clip', { body: await seal(keys.content, fromWeb), expect: 204 });
+await call('PUT', '/api/clip', { body: await seal(keys.content, fromWeb, 'Web browser'), expect: 204 });
 r = await call('GET', '/clip', { token, expect: 200 });
-check(r.json.from === 'Web browser' && (await open(keys.content, r.json)) === fromWeb, 'the device decrypts what the web UI sent');
+got = await open(keys.content, r.json);
+check(got.from === 'Web browser' && got.text === fromWeb && r.json.expiresIn > 0, 'the device decrypts what the web UI sent');
 
 r = await call('GET', '/api/devices', { expect: 200 });
 const listed = r.json.devices.find((d) => d.id === device.id);

@@ -46,22 +46,22 @@ open class AppException(message: String, val kind: Kind = Kind.OTHER, cause: Thr
 }
 
 sealed interface Received {
-    data class Clip(val text: String, val from: String?, val fromApp: String?, val ageSeconds: Long) : Received
+    data class Clip(val text: String, val from: String?, val fromApp: String?, val at: Long) : Received
     data object Nothing : Received
 }
 
 /**
- * [via] is "local" when the phone reaches the server directly on the home
- * network, "web" through a public address, or "" (an older server). On the
- * Cloud, [account] says what this device's account has.
+ * [via] is "local" when the phone reaches its own server directly on the home
+ * network, "web" through a public address. On the Cloud it's "", and [account]
+ * says what this device's account has.
  */
 data class DeviceInfo(val id: String, val name: String, val via: String = "", val account: AccountInfo? = null)
 
 /** A Cloud account, as a device sees it: for the home screen's Account section. */
 data class AccountInfo(val email: String, val plan: String, val limits: Limits, val deviceCount: Int, val premium: Limits?)
 
-/** A new device's own token, swapped for its setup code's. */
-data class Claimed(val device: DeviceInfo, val token: String)
+/** A new device's own token, swapped for its setup code's, and the content key, wrapped with the setup code's secret. */
+data class Claimed(val device: DeviceInfo, val token: String, val wrappedKey: ByteArray)
 
 /**
  * Talks to a CrossCopyPaste server as one device: its own token, and the
@@ -80,6 +80,8 @@ class ServerClient(
     /** Sent as X-Ccopy-App, like "android/0.2.0", for the web UI's device list. */
     private val app: String = "android",
     caSha256: ByteArray? = null,
+    /** This phone's name, for the clips it sends. */
+    private val name: String = "",
 ) {
     private val base: String = normalizeUrl(serverUrl) ?: throw AppException("The server address should look like https://clips.example.com")
     private val host: String = base.removePrefix("https://")
@@ -100,8 +102,9 @@ class ServerClient(
         val body = JSONObject().apply { if (install != null) put("install", E2e.b64(install)) }
         val o = json(call("POST", "/device/claim", body.toString()))
         val token = o.optString("token")
-        if (token.isEmpty()) throw AppException("The server didn't give this phone a token. Is the server up to date?")
-        return Claimed(DeviceInfo(o.optString("id"), o.optString("name")), token)
+        if (token.isEmpty()) throw AppException("The server didn't give this phone a token.")
+        val wrapped = runCatching { E2e.unb64(o.optString("wrappedKey")) }.getOrDefault(ByteArray(0))
+        return Claimed(DeviceInfo(o.optString("id"), o.optString("name")), token, wrapped)
     }
 
     /** This device's id and name; also checks the connection and that it's still allowed in. */
@@ -116,7 +119,7 @@ class ServerClient(
         call("DELETE", "/device")
     }
 
-    /** Deletes the whole Cloud account, with a fresh signature from the password ([CloudApi.signedChallenge]). */
+    /** Deletes the whole Cloud account, with a fresh signature from the password ([CloudApi.signedToDelete]). */
     fun deleteAccount(signed: JSONObject) {
         val r = request("DELETE", "/device/account", signed.toString())
         if (r.code == 403) throw AppException("That isn’t your password.")
@@ -148,7 +151,7 @@ class ServerClient(
 
     /** Encrypts [text] and sends it. */
     fun send(text: String): E2e.Sealed {
-        val sealed = E2e.seal(key, text)
+        val sealed = E2e.seal(key, text, E2e.Header(System.currentTimeMillis(), name, app))
         val body = JSONObject().put("iv", sealed.iv).put("data", sealed.data).put("chars", sealed.chars)
         call("PUT", "/clip", body.toString())
         return sealed
@@ -159,12 +162,12 @@ class ServerClient(
         val r = call("GET", "/clip")
         if (r.code == 204) return Received.Nothing
         val o = json(r)
-        val text = try {
-            E2e.open(key, o.getString("iv"), o.getString("data"))
+        val clip = try {
+            E2e.open(key, o.getString("iv"), o.getString("data"), System.currentTimeMillis(), if (cloud) MAX_AGE_CLOUD else MAX_AGE)
         } catch (e: JSONException) {
             throw AppException("The server sent a clip this app doesn't understand.", cause = e)
         }
-        return Received.Clip(text, o.optString("from").ifEmpty { null }, o.optString("fromApp").ifEmpty { null }, o.optLong("age"))
+        return Received.Clip(clip.text, clip.header.from.ifEmpty { null }, clip.header.app.ifEmpty { null }, clip.header.at)
     }
 
     /** An answer: its status and body. [ok] throws what a status other than 2xx means. */
@@ -177,7 +180,7 @@ class ServerClient(
         fun json(): JSONObject = try {
             JSONObject(String(body, Charsets.UTF_8))
         } catch (e: JSONException) {
-            throw AppException("The server's answer wasn't what this app expects. Is the server up to date?", cause = e)
+            throw AppException("The server's answer wasn't what this app expects.", cause = e)
         }
     }
 
@@ -247,7 +250,7 @@ class ServerClient(
         return AppException(
             when {
                 detail.isNotEmpty() -> detail.replaceFirstChar { it.uppercase() }.let { if (it.endsWith('.')) it else "$it." }
-                code == 404 || code == 405 -> "The server is too old for this app. Update the server."
+                code == 404 || code == 405 -> "The server doesn't know this request. Update this app and the server."
                 else -> "The server answered with HTTP $code."
             },
         )
@@ -278,6 +281,14 @@ class ServerClient(
     }
 
     companion object {
+        /**
+         * How far a clip's time may be from this phone's: clips wait 10 minutes on
+         * the Cloud, and a day at most on a server of your own. The rest is for
+         * clocks that are off.
+         */
+        private const val MAX_AGE_CLOUD = 30 * 60_000L
+        private const val MAX_AGE = 25 * 3600_000L
+
         /** Largest answer this app downloads (an encrypted 16 MB clip, in base64). */
         const val MAX_RESPONSE = 24 shl 20
 

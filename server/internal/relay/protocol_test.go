@@ -27,11 +27,12 @@ const (
 	vecContentKey = "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA"
 	vecChallenge  = "test-challenge"
 	vecPlaintext  = "Hello, 世界 👋"
+	vecHeader     = `{"at":1796000000000,"from":"Pixel 9","app":"android/0.3.0"}`
 	vecIV         = "AAECAwQFBgcICQoL"
-	vecData       = "WeCzm3KL6ov-kAiKK2slOmgyniQACCDvJXfkxio2yWov9A"
+	vecData       = "aqe-gz-d-1h_MN8vl3vllcmJ1PjTNOgdQDFkareOnaUVov9iBh6NniuP558fHRUc5SjaARiNqtgHA3yE1gc048zLfhZKv66PpYNM3-Me4Po8EkTE8i1sfogVVi6aYw"
 
 	kdfSalt     = "CrossCopyPaste"
-	clipAAD     = "ccopy v1 clip"
+	clipAAD     = "ccopy v2 clip"
 	crockford32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 )
 
@@ -56,8 +57,7 @@ func crockfordDecode(s string) ([]byte, bool) {
 	return out, len(out) == 15 && bits == 0
 }
 
-// The secret as people type it, and the clip vector (unchanged since
-// version 1).
+// The secret as people type it, and the clip vector.
 func TestProtocolVectors(t *testing.T) {
 	b64 := base64.RawURLEncoding
 	want, _ := hex.DecodeString(vecSecretHex)
@@ -76,7 +76,7 @@ func TestProtocolVectors(t *testing.T) {
 	iv, _ := b64.DecodeString(vecIV)
 	data, _ := b64.DecodeString(vecData)
 	plain, err := gcm.Open(nil, iv, data, []byte(clipAAD))
-	if err != nil || string(plain) != vecPlaintext {
+	if err != nil || string(plain) != vecHeader+"\n"+vecPlaintext || len(vecHeader) >= headerSize {
 		t.Fatalf("decrypting the vector: %q %v", plain, err)
 	}
 }
@@ -88,15 +88,15 @@ func TestServerAcceptsVectorSignature(t *testing.T) {
 	pub, _ := base64.RawURLEncoding.DecodeString(v2SelfPublicKey)
 	sig, _ := base64.RawURLEncoding.DecodeString(v2SelfSignature)
 	a.challenges[vecChallenge] = challenge{expires: a.now().Add(challengeTTL), account: "acct"}
-	if err := a.VerifySignature("acct", "1.2.3.4", pub, vecChallenge, sig); err != nil {
+	if err := a.VerifySignature(proofLogin, "acct", "1.2.3.4", pub, vecChallenge, sig); err != nil {
 		t.Fatal(err)
 	}
-	if loginMessagePrefix+vecChallenge != v2Challenge {
-		t.Fatalf("the server signs %q", loginMessagePrefix+vecChallenge)
+	if got := string(proofMessage(proofLogin, vecChallenge)); got != v2Challenge {
+		t.Fatalf("the server signs %q", got)
 	}
 }
 
-// Version 2 (docs/protocol.md, Test vectors): the unlock key, from the
+// docs/protocol.md, Test vectors: the unlock key, from the
 // self-hosted secret or from a Cloud password through Argon2id; the sign-in
 // and wrap keys from it; a passkey's wrap key from its PRF output; and the
 // content key wrapped by each.
@@ -121,6 +121,9 @@ const (
 	v2SharedHex                  = "4fe243908f378aa1c2a69538822e6ed908c3225d8692575507c649901245150a"
 	v2PhoneWrapHex               = "5229f6ecde8964967004fbe1f67dae5d56e3b981d684a910ef36888c78805ce3"
 	v2PhoneWrapped               = "AAECAwQFBgcICQoLCIFXn4YxGH3heyrfu4-mdeO8rwYjGgvGQKOii_uU4j1NfL1q8XeSsbuQPDfhMZeu"
+	v2SetupSecretHex             = "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+	v2SetupWrapHex               = "98a9af6c8abd3d4e2ab21d32cf79e95d3186c182a1e1b63bd82b33f60ea0902f"
+	v2SetupWrapped               = "AAECAwQFBgcICQoLm554W_ilCxLpsgT8u_T6HJ9vw8a1p-3A6Is1qtdm9nxkvI-y-ts5ZZu3FRVtqVNy"
 	v2PRFHex                     = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
 	v2PasskeyWrapHex             = "b07aace778cb44012bb2a93c94b3f9cbb1bf732bde227af19841e03e8a029ad4"
 	v2PasskeyWrapped             = "AAECAwQFBgcICQoLgTBHnuIyMAqqObX804zHxd9UYrmhBySz7wDKUHwKDkNROifiglfECAubR92mZRIg"
@@ -193,6 +196,9 @@ func TestProtocolV2Vectors(t *testing.T) {
 
 	// A passkey: its PRF output makes its own wrap key.
 	checkWrap("passkey", derive(h(v2PRFHex), "ccopy v2 passkey"), v2PasskeyWrapHex, v2PasskeyWrapped)
+
+	// A setup code: its one-time secret makes a wrap key.
+	checkWrap("setup code", derive(h(v2SetupSecretHex), "ccopy v2 setup"), v2SetupWrapHex, v2SetupWrapped)
 
 	// A phone unlocking a browser: both key pairs make the same wrap key.
 	pair := func(first byte) *ecdh.PrivateKey {

@@ -29,7 +29,7 @@ class ServerClientTest {
     fun labels() {
         assertEquals("1 character", ServerClient.charsLabel(1))
         assertEquals("1,204 characters", ServerClient.charsLabel(1204))
-        assertEquals("Windows app", ServerClient.appLabel("windows/0.2.0"))
+        assertEquals("Windows app", ServerClient.appLabel("windows/0.3.0"))
         assertEquals("Android app", ServerClient.appLabel("android"))
         assertEquals("iPhone app", ServerClient.appLabel("ios/1.0"))
         assertEquals("Linux app", ServerClient.appLabel("ccopy/0.2.0"))
@@ -85,17 +85,18 @@ class ServerClientTest {
         val code = SetupCode.parse(System.getenv("CCOPY_IT_SETUP_CODE"))
         assumeTrue("live server not configured", code != null)
         if (code!!.caSha256 != null) {
-            val other = ServerClient(code.url, code.token, code.keyBytes, caSha256 = ByteArray(32))
+            val other = ServerClient(code.url, code.token, caSha256 = ByteArray(32))
             val e = assertThrows(AppException::class.java) { other.claim() }
             assertEquals(AppException.Kind.UNTRUSTED, e.kind)
             assertTrue(e.message!!.contains("isn't your server's"))
         }
-        val setup = ServerClient(code.url, code.token, code.keyBytes, null, "android/test", code.caSha256)
+        val setup = ServerClient(code.url, code.token, app = "android/test", caSha256 = code.caSha256)
         val claimed = setup.claim()
         val ca = setup.ownCa
         assertEquals(code.caSha256 != null, ca != null)
         assertEquals(code.name, claimed.device.name)
-        val c = ServerClient(code.url, claimed.token, code.keyBytes, ca, "android/test")
+        val key = CloudKeys.setupKey(code.secret, claimed.wrappedKey)
+        val c = ServerClient(code.url, claimed.token, key, ca, "android/test", name = "Test phone")
 
         assertEquals(code.name, c.device().name)
         assertTrue(c.device().via in setOf("local", "web"))
@@ -113,11 +114,11 @@ class ServerClientTest {
         val other = ServerClient(code.url, claimed.token, ByteArray(32) { 1 }, ca)
         assertEquals(AppException.Kind.DECRYPT, assertThrows(AppException::class.java) { other.receive() }.kind)
 
-        val revoked = ServerClient(code.url, "not-a-token", code.keyBytes, ca)
+        val revoked = ServerClient(code.url, "not-a-token", key, ca)
         assertEquals(AppException.Kind.REVOKED, assertThrows(AppException::class.java) { revoked.device() }.kind)
 
         if (ca != null) {
-            val untrusted = ServerClient(code.url, claimed.token, code.keyBytes, null)
+            val untrusted = ServerClient(code.url, claimed.token, key, null)
             assertEquals(AppException.Kind.UNTRUSTED, assertThrows(AppException::class.java) { untrusted.device() }.kind)
         }
     }

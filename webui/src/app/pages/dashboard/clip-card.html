@@ -16,13 +16,15 @@
   } @else {
   @if (hasClip()) {
     <div class="clip">
-      <div class="meta">
-        <span class="icon-chip small"><ccopy-icon [name]="fromKind()" [size]="17" /></span>
-        <span class="meta-text">
-          <strong>From {{ from() }}</strong>
-          <span>{{ sentAgo() }} · {{ size() }}</span>
-        </span>
-      </div>
+      @if (!decryptError()) {
+        <div class="meta">
+          <span class="icon-chip small"><ccopy-icon [name]="fromKind()" [size]="17" /></span>
+          <span class="meta-text">
+            <strong>From {{ from() }}</strong>
+            <span>{{ sentAgo() }} · {{ size() }}</span>
+          </span>
+        </div>
+      }
       @if (decryptError()) {
         <div class="content message bad" role="alert">
           <ccopy-icon name="alert" [size]="18" />

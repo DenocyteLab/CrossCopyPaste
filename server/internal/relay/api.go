@@ -15,7 +15,8 @@ package relay
 //	                          stays signed in gets a new session: 401 if it was signed out (sessions.go)
 //	POST   /api/logout
 //	GET    /api/devices       {"devices": [...], "now": "..."}
-//	POST   /api/devices       {"name": "..."} -> {"device": {...}, "token": "..."}
+//	POST   /api/devices       {"name": "...", "wrappedKey"} -> {"device": {...}, "token": "..."};
+//	                          wrappedKey is the content key, wrapped with the setup code's secret
 //	PATCH  /api/devices/{id}  {"name": "..."}
 //	DELETE /api/devices/{id}
 //	GET    /api/browsers      the browsers signed in, to list and sign out (sessions.go)
@@ -310,7 +311,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if err := s.auth.VerifySignature(who, clientIP(r), acct.LoginKey, req.Challenge, req.Signature); err != nil {
+	if err := s.auth.VerifySignature(proofLogin, who, clientIP(r), acct.LoginKey, req.Challenge, req.Signature); err != nil {
 		s.authError(w, err)
 		return
 	}
@@ -471,18 +472,22 @@ func (s *Server) apiDevices(w http.ResponseWriter, r *http.Request, acct string)
 
 func (s *Server) apiAddDevice(w http.ResponseWriter, r *http.Request, acct string) {
 	var req struct {
-		Name string `json:"name"`
+		Name       string `json:"name"`
+		WrappedKey b64    `json:"wrappedKey"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
 	name, err := cleanName(req.Name)
+	if err == nil && len(req.WrappedKey) != wrappedKeySize {
+		err = errors.New("the wrapped key isn't one")
+	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	plan, l := s.plan(acct)
-	d, token, err := s.db.AddDevice(acct, name, deviceLimit(l.Devices))
+	d, token, err := s.db.AddDevice(acct, name, req.WrappedKey, deviceLimit(l.Devices))
 	switch {
 	case errors.Is(err, db.ErrTooManyDevices):
 		s.tooManyDevices(w, plan, l.Devices)
@@ -547,7 +552,7 @@ func (s *Server) apiGetClip(w http.ResponseWriter, r *http.Request, acct string)
 		writeJSON(w, http.StatusOK, map[string]any{"clip": nil})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"clip": s.clipReply(acct, c)})
+	writeJSON(w, http.StatusOK, map[string]any{"clip": s.clipReply(c)})
 }
 
 func (s *Server) apiPutClip(w http.ResponseWriter, r *http.Request, acct string) {
@@ -556,7 +561,7 @@ func (s *Server) apiPutClip(w http.ResponseWriter, r *http.Request, acct string)
 	if !ok {
 		return
 	}
-	if err := s.store.Put(acct, c); err != nil { // FromID "" marks the web UI
+	if err := s.store.Put(acct, c); err != nil {
 		storeFull(w)
 		return
 	}
@@ -585,7 +590,7 @@ func (s *Server) apiChangeSecret(w http.ResponseWriter, r *http.Request, acct st
 		s.internalError(w, err)
 		return
 	}
-	if err := s.auth.VerifySignature(a.ID, clientIP(r), a.LoginKey, req.Challenge, req.Signature); err != nil {
+	if err := s.auth.VerifySignature(proofSecret, a.ID, clientIP(r), a.LoginKey, req.Challenge, req.Signature); err != nil {
 		s.authError(w, err)
 		return
 	}

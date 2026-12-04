@@ -13,6 +13,7 @@ import {
   passkeyWrapKey,
   passwordUnlock,
   phoneWrapKey,
+  Purpose,
   signChallenge,
   unlockNumber,
   unwrapContentKey,
@@ -104,11 +105,27 @@ export class Session {
   /** Came from the website's Go Premium (?upgrade=1): the dashboard opens it once. */
   wantsPremium = new URLSearchParams(location.search).has('upgrade');
 
-  /** Loads the server's status and any remembered keys, once. */
-  ready(): Promise<void> {
-    this.started ??= this.start();
-    return this.started;
+  /**
+   * Loads the server's status and any remembered keys, once. False when the
+   * server can't be reached: nothing is guessed then, and the next call tries again.
+   */
+  ready(): Promise<boolean> {
+    const started = (this.started ??= this.start());
+    return started.then(
+      () => {
+        this.offline.set(false);
+        return true;
+      },
+      () => {
+        if (this.started === started) this.started = null;
+        this.offline.set(true);
+        return false;
+      },
+    );
   }
+
+  /** The last try to load the server's status failed. */
+  readonly offline = signal(false);
 
   get setUp(): boolean {
     return this.status()?.setUp ?? false;
@@ -117,6 +134,15 @@ export class Session {
   /** Cross Copy Paste Cloud (accounts), not a self-hosted server. */
   get cloud(): boolean {
     return this.status()?.mode === 'cloud';
+  }
+
+  /**
+   * How far a clip's time may be from this browser's (ms). On the Cloud clips
+   * wait 10 minutes; on a server of your own, a day at most. The rest is for
+   * clocks that are off.
+   */
+  get maxClipAge(): number {
+    return (this.cloud ? 30 : 25 * 60) * 60_000;
   }
 
   /** Where the dashboard is: on the Cloud the website has "/". */
@@ -187,7 +213,10 @@ export class Session {
     const wrappedKey = await wrapContentKey(content, unlocked.wrap);
     await this.authed(async () => {
       const { challenge } = await this.api.loginStart();
-      const signed = { challenge, signature: await signChallenge(current.signing!, challenge) };
+      const signed = {
+        challenge,
+        signature: await signChallenge(current.signing!, 'change-secret', challenge),
+      };
       return this.api.changeSecret(signed, unlocked.publicKey, wrappedKey);
     });
     const keys: Keys = { signing: unlocked.signing, content };
@@ -203,7 +232,7 @@ export class Session {
     const unlocked = await deriveKeys(await passwordUnlock(password, start.kdf));
     const { wrappedKey } = await this.api.login({
       challenge: start.challenge,
-      signature: await signChallenge(unlocked.signing, start.challenge),
+      signature: await signChallenge(unlocked.signing, 'login', start.challenge),
     });
     await this.signedInWith(
       { signing: unlocked.signing, content: await unwrapContentKey(wrappedKey, unlocked.wrap) },
@@ -256,7 +285,9 @@ export class Session {
     if (!keys) throw new ApiError(401, 'Sign in first.');
     const { keys: fresh, newKeys } = await this.keysForPassword(next, keys.content);
     const proof =
-      current === null ? await this.passkeyProof() : await this.signedByPassword(current);
+      current === null
+        ? await this.passkeyProof('change-password')
+        : await this.signedByPassword('change-password', current);
     await this.authed(() => this.api.changePassword(proof, newKeys));
     this.keys = fresh;
     if (this.remembered) await saveKeys(fresh, this.email);
@@ -266,7 +297,9 @@ export class Session {
   /** Deletes the account, after checking the password (or, with null, a passkey). */
   async deleteAccount(password: string | null): Promise<void> {
     const proof =
-      password === null ? await this.passkeyProof() : await this.signedByPassword(password);
+      password === null
+        ? await this.passkeyProof('delete-account')
+        : await this.signedByPassword('delete-account', password);
     await this.authed(() => this.api.deleteAccount(proof));
     this.keys = null;
     this.setLocked(false);
@@ -281,11 +314,16 @@ export class Session {
    * Signs in with a passkey. Resolves false if the passkey can't unlock the
    * clips (no PRF): then unlock() takes the password, without signing in
    * again. conditional: offered in the email field's autofill. stay: whether
-   * to stay signed in, asked once a passkey has been picked.
+   * to stay signed in, asked once a passkey has been picked (picked says when).
    */
-  async signInWithPasskey(stay: () => boolean, conditional?: AbortSignal): Promise<boolean> {
+  async signInWithPasskey(
+    stay: () => boolean,
+    conditional?: AbortSignal,
+    picked?: () => void,
+  ): Promise<boolean> {
     const { publicKey } = await this.api.passkeyLoginStart();
     const answer = await usePasskey(publicKey, conditional);
+    picked?.();
     const remember = stay();
     const credentialId = answer.credential['id'] as string;
     const browser = await loadBrowserKey(credentialId);
@@ -458,7 +496,9 @@ export class Session {
   async addPasskey(password: string | null): Promise<Passkey> {
     const content = this.contentKey;
     const proof =
-      password === null ? await this.passkeyProof() : await this.signedByPassword(password);
+      password === null
+        ? await this.passkeyProof('add-passkey')
+        : await this.signedByPassword('add-passkey', password);
     const { publicKey } = await this.authed(() => this.api.addPasskeyStart(proof));
     const made = await createPasskey(publicKey);
     const wrapped = made.prf
@@ -473,8 +513,8 @@ export class Session {
   }
 
   /** A fresh answer from one of the account's passkeys, in place of the password. */
-  private async passkeyProof(): Promise<Proof> {
-    const { publicKey } = await this.authed(() => this.api.passkeyConfirmStart());
+  private async passkeyProof(purpose: Purpose): Promise<Proof> {
+    const { publicKey } = await this.authed(() => this.api.passkeyConfirmStart(purpose));
     const answer = await usePasskey(publicKey);
     answer.prf?.fill(0);
     return { passkey: answer.credential };
@@ -482,13 +522,14 @@ export class Session {
 
   /** A fresh challenge signed with the key the password makes (proving it's right). */
   private async signedByPassword(
+    purpose: Purpose,
     password: string,
   ): Promise<{ challenge: string; signature: string }> {
     const start = await this.api.loginStart(this.email);
     const unlocked = await deriveKeys(await passwordUnlock(password, start.kdf));
     return {
       challenge: start.challenge,
-      signature: await signChallenge(unlocked.signing, start.challenge),
+      signature: await signChallenge(unlocked.signing, purpose, start.challenge),
     };
   }
 
@@ -592,7 +633,10 @@ export class Session {
   /** Signs a fresh challenge; the answer has the wrapped content key. */
   private async signInWith(signing: CryptoKey, again = false): Promise<{ wrappedKey: string }> {
     const { challenge } = await this.api.loginStart(this.cloud ? this.email : undefined);
-    return this.api.login({ challenge, signature: await signChallenge(signing, challenge) }, again);
+    return this.api.login(
+      { challenge, signature: await signChallenge(signing, 'login', challenge) },
+      again,
+    );
   }
 
   private async refreshStatus(): Promise<void> {
@@ -603,12 +647,7 @@ export class Session {
   }
 
   private async start(): Promise<void> {
-    try {
-      await this.refreshStatus();
-    } catch {
-      this.status.set({ mode: 'self-hosted', setUp: true, signedIn: false, version: '' });
-      return;
-    }
+    await this.refreshStatus(); // when that fails, ready() says so
     const s = this.status();
     if (!s?.setUp) return;
     const stored = await loadKeys();

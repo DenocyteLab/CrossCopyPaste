@@ -31,7 +31,7 @@ pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
     let ok = unsafe { CryptUnprotectData(&input, null_mut(), &entropy, null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out) };
     if ok == 0 {
-        return Err("Couldn't decrypt token_protected. Was config.ini copied from another PC or user? Put the token in again as: token = ...".into());
+        return Err("Its saved sign-in was made on another PC or for another Windows user. Set this PC up again.".into());
     }
     let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
     unsafe {

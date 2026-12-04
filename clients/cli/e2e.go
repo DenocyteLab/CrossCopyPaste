@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -16,13 +17,36 @@ import (
 	"unicode/utf8"
 )
 
-// Clips are AES-256-GCM with the content key from the setup code, a fresh
-// 12-byte IV each, and "ccopy v1 clip" as additional data (docs/protocol.md).
-var clipAAD = []byte("ccopy v1 clip")
+// Clips are AES-256-GCM with the content key, a fresh 12-byte IV each, and
+// "ccopy v2 clip" as additional data. Inside are a line of JSON saying who sent
+// it and when, and the text (docs/protocol.md).
+var clipAAD = []byte("ccopy v2 clip")
 
-const keyBytes = 32
+const (
+	keyBytes = 32
+	// maxHeader is how much that line may take, with the line break after it.
+	maxHeader = 256
+)
 
 var errDecrypt = errors.New("the clip couldn't be decrypted: it was sent with a different secret. If you changed the secret, set the device that sent it up again")
+
+// errStale: a clip from longer ago (or later) than one can wait, which the
+// server may have kept.
+var errStale = errors.New("the clip is too old, so it wasn't opened. If you just sent it, check the date and time on both devices")
+
+// clipHeader is what a clip says about itself, encrypted with it, so that the
+// server can't change it.
+type clipHeader struct {
+	At   int64  `json:"at"` // ms since 1970, by the sender's clock
+	From string `json:"from"`
+	App  string `json:"app"` // like "windows/0.3.0"; "" for the web UI
+}
+
+// opened is a clip, decrypted.
+type opened struct {
+	clipHeader
+	Text string
+}
 
 type sealed struct {
 	IV    string `json:"iv"`
@@ -38,7 +62,7 @@ func gcm(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func seal(text string, key []byte) (sealed, error) {
+func seal(text string, key []byte, h clipHeader) (sealed, error) {
 	aead, err := gcm(key)
 	if err != nil {
 		return sealed{}, err
@@ -47,25 +71,59 @@ func seal(text string, key []byte) (sealed, error) {
 	if _, err := rand.Read(iv); err != nil {
 		return sealed{}, err
 	}
-	data := aead.Seal(nil, iv, []byte(text), clipAAD)
+	head, err := json.Marshal(h)
+	if err != nil {
+		return sealed{}, err
+	}
+	data := aead.Seal(nil, iv, append(append(head, '\n'), text...), clipAAD)
 	return sealed{IV: b64(iv), Data: b64(data), Chars: utf8.RuneCountInString(text)}, nil
 }
 
-func open(iv, data string, key []byte) (string, error) {
+// open decrypts a clip. maxAge is how far its time may be from now.
+func open(iv, data string, key []byte, now time.Time, maxAge time.Duration) (opened, error) {
 	aead, err := gcm(key)
 	if err != nil {
-		return "", err
+		return opened{}, err
 	}
 	nonce, err1 := unb64(iv)
 	box, err2 := unb64(data)
 	if err1 != nil || err2 != nil || len(nonce) != aead.NonceSize() || len(box) < aead.Overhead() {
-		return "", errDecrypt
+		return opened{}, errDecrypt
 	}
 	plain, err := aead.Open(nil, nonce, box, clipAAD)
 	if err != nil || !utf8.Valid(plain) {
-		return "", errDecrypt
+		return opened{}, errDecrypt
 	}
-	return string(plain), nil
+	var h struct {
+		At   *int64  `json:"at"`
+		From *string `json:"from"`
+		App  *string `json:"app"`
+	}
+	end := bytes.IndexByte(plain[:min(len(plain), maxHeader)], '\n')
+	if end < 0 || json.Unmarshal(plain[:end], &h) != nil || h.At == nil || h.From == nil || h.App == nil {
+		return opened{}, errDecrypt
+	}
+	if age := now.Sub(time.UnixMilli(*h.At)); age > maxAge || age < -maxAge {
+		return opened{}, errStale
+	}
+	o := opened{clipHeader{At: *h.At, From: cleanName(*h.From)}, string(plain[end+1:])}
+	if clipApp.MatchString(*h.App) {
+		o.App = *h.App
+	}
+	return o, nil
+}
+
+var clipApp = regexp.MustCompile(`^[a-z0-9./_+-]{0,32}$`)
+
+// cleanName is a name without characters that don't show, at most 40 long.
+func cleanName(s string) string {
+	r := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s))
+	return string(r[:min(len(r), 40)])
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -76,23 +134,23 @@ func unb64(s string) ([]byte, error) {
 }
 
 // setupCode is what the web UI's Add device window gives a new device:
-// `ccopy1-<base64url JSON>`, possibly inside a link (…#ccopy1-…).
+// `ccopy2-<base64url JSON>`, possibly inside a link (…#ccopy2-…).
 type setupCode struct {
 	URL     string
 	Token   string
-	Key     []byte
+	Secret  []byte // opens the content key that the server hands out for the token
 	Name    string
 	Expires time.Time
 	CA      []byte // the SHA-256 of the server's own CA certificate, if it uses it
 }
 
 func parseSetupCode(text string) (setupCode, error) {
-	bad := errors.New("that isn't a setup code. Copy it from the web UI's Add device window (it starts with ccopy1-)")
+	bad := errors.New("that isn't a setup code. Copy it from the web UI's Add device window (it starts with ccopy2-)")
 	s := strings.TrimSpace(text)
 	if i := strings.LastIndexByte(s, '#'); i >= 0 {
 		s = s[i+1:]
 	}
-	raw, ok := strings.CutPrefix(s, "ccopy1-")
+	raw, ok := strings.CutPrefix(s, "ccopy2-")
 	if !ok {
 		return setupCode{}, bad
 	}
@@ -109,12 +167,12 @@ func parseSetupCode(text string) (setupCode, error) {
 		E float64 `json:"e"`
 		C *string `json:"c"`
 	}
-	if json.Unmarshal(js, &p) != nil || p.V != 1 || !isServerURL(p.U) || p.T == "" || p.N == nil || !(p.E > 0 && p.E <= latestCode) ||
+	if json.Unmarshal(js, &p) != nil || p.V != 2 || !isServerURL(p.U) || p.T == "" || p.N == nil || !(p.E > 0 && p.E <= latestCode) ||
 		utf8.RuneCountInString(*p.N) > 40 || strings.ContainsFunc(*p.N, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		return setupCode{}, bad
 	}
-	key, err := unb64(p.K)
-	if err != nil || len(key) != keyBytes {
+	secret, err := unb64(p.K)
+	if err != nil || len(secret) != keyBytes {
 		return setupCode{}, bad
 	}
 	var ca []byte
@@ -124,7 +182,7 @@ func parseSetupCode(text string) (setupCode, error) {
 			return setupCode{}, bad
 		}
 	}
-	return setupCode{URL: p.U, Token: p.T, Key: key, Name: *p.N, Expires: time.Unix(int64(p.E), 0), CA: ca}, nil
+	return setupCode{URL: p.U, Token: p.T, Secret: secret, Name: *p.N, Expires: time.Unix(int64(p.E), 0), CA: ca}, nil
 }
 
 // latestCode is a setup code's last second: the year 9999.

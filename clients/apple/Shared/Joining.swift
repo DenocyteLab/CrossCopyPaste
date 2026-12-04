@@ -8,13 +8,15 @@ struct Joining: Equatable, Sendable {
     let code: SetupCode
     let device: DeviceInfo
     let token: String
+    let key: Data
     let ca: Data?
 
-    /// Swaps the setup code's token for this device's own and connects once
-    /// with it (which finishes its setup on the server, and kills the code).
-    static func connect(_ code: SetupCode, trusting chosen: Data? = nil) async throws -> Joining {
-        let (device, token, ca) = try await Client.setUp(code, app: ClipActions.appLabel, trusting: chosen)
-        return Joining(code: code, device: device, token: token, ca: ca)
+    /// Swaps the setup code's token for this device's own and the content key,
+    /// and connects once with it (which finishes its setup on the server, and
+    /// kills the code).
+    static func connect(_ code: SetupCode) async throws -> Joining {
+        let (device, token, key, ca) = try await Client.setUp(code, app: ClipActions.appLabel)
+        return Joining(code: code, device: device, token: token, key: key, ca: ca)
     }
 
     var isCloud: Bool { code.url == CloudAPI.url }
@@ -41,17 +43,19 @@ struct Joining: Equatable, Sendable {
     /// Saves it, in place of any earlier setup.
     func save() -> AppState {
         var s = Store.load()
-        s.setup = DeviceSetup(url: code.url, token: token, key: code.key, name: device.name.isEmpty ? code.name : device.name, via: device.via, ca: ca)
+        let old = s
+        s.setup = DeviceSetup(url: code.url, token: token, key: key, name: device.name.isEmpty ? code.name : device.name, via: device.via, ca: ca)
         s.setup?.account = device.account
         s.lastClip = nil
         Store.save(s)
+        CloudActions.leave(old)
         return s
     }
 
     /// Not joining after all: this device's place on the account is free again.
     func release() {
         Task {
-            try? await Client(server: code.url, token: token, key: code.key, app: ClipActions.appLabel, trusting: ca).signOut()
+            try? await Client(server: code.url, token: token, app: ClipActions.appLabel, trusting: ca).signOut()
         }
     }
 }

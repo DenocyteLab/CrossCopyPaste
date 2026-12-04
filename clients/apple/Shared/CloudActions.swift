@@ -54,7 +54,7 @@ enum CloudActions {
     /// Deletes the account, after a fresh signature from the password.
     static func deleteAccount(_ state: AppState, password: String) async throws -> AppState {
         guard let email = state.setup?.account?.email else { throw AppError.notSetUp }
-        let signed = try await api.signedChallenge(email: email, password: password)
+        let signed = try await api.signedToDelete(email: email, password: password)
         try await ClipActions.client(state).deleteAccount(signed)
         return forget()
     }
@@ -77,17 +77,26 @@ enum CloudActions {
     /// the app asks again when it checks the connection).
     private static func save(_ session: CloudSession, email: String) async -> AppState {
         var s = Store.load()
+        let old = s
         var setup = DeviceSetup(url: CloudAPI.url, token: session.token, key: session.contentKey, name: session.name, via: "web")
         setup.account = AccountInfo(email: email, plan: "", limits: Limits(clipBytes: 0, devices: 0), deviceCount: 0, premium: nil)
         s.setup = setup
         s.lastClip = nil
         Store.save(s)
+        leave(old)
         if let me = try? await ClipActions.client(s).device() {
             if let account = me.account { s.setup?.account = account }
             if !me.name.isEmpty { s.setup?.name = me.name }
             Store.save(s)
         }
         return s
+    }
+
+    /// Gives up this device's place where it was set up before, best effort: its
+    /// owner sees it, and can remove it.
+    static func leave(_ old: AppState) {
+        guard let client = try? ClipActions.client(old) else { return }
+        Task { try? await client.signOut() }
     }
 
     private static func forget() -> AppState {

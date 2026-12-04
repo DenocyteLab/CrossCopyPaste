@@ -217,7 +217,7 @@ export class DevicesCard {
       });
       return;
     }
-    // Its setup code holds the key to the clips.
+    // Its setup code opens the key to the clips.
     if (!(await unlocked(this.session, this.dialog, this.injector))) return;
     const { AddDeviceDialog } = await import('../../dialogs/add-device-dialog');
     const ref = this.dialog.open(AddDeviceDialog, {

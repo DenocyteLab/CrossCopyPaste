@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -24,7 +23,7 @@ var DataFiles = db.Files
 // Options configures a Server.
 type Options struct {
 	DataDir  string        // where the database is kept
-	TTL      time.Duration // how long a clip lives; 0 = until it's replaced or cleared
+	TTL      time.Duration // how long a clip lives
 	MaxBytes int64         // the largest clip, in bytes
 	// MaxDevices is how many devices a self-hosted server allows; 0 = no limit.
 	MaxDevices int
@@ -54,9 +53,6 @@ type Options struct {
 
 // New opens the server's database in opts.DataDir. Close it when done.
 func New(opts Options) (*Server, error) {
-	if _, err := os.Stat(filepath.Join(opts.DataDir, "devices.json")); err == nil {
-		opts.Logf("note: devices.json is from an earlier version and is no longer used: set the server up again (and delete the file)")
-	}
 	store, err := db.Open(filepath.Join(opts.DataDir, db.FileName), time.Now)
 	if err != nil {
 		return nil, err
@@ -121,10 +117,13 @@ func (s *Server) Announce(local string) {
 }
 
 // Run saves devices' last-seen times every few seconds (rather than on every
-// request), and drops ended sessions and codes every hour, until ctx is done.
+// request), drops setup codes that lapsed every minute, and ended sessions and codes
+// every hour, until ctx is done.
 func (s *Server) Run(ctx context.Context) {
 	flush := time.NewTicker(10 * time.Second)
 	defer flush.Stop()
+	lapsed := time.NewTicker(time.Minute)
+	defer lapsed.Stop()
 	prune := time.NewTicker(time.Hour)
 	defer prune.Stop()
 	for {
@@ -132,6 +131,8 @@ func (s *Server) Run(ctx context.Context) {
 		select {
 		case <-flush.C:
 			err = s.db.Flush()
+		case <-lapsed.C:
+			err = s.db.PruneDevices()
 		case <-prune.C:
 			err = errors.Join(s.db.PruneSessions(), s.db.PruneBrowsers(), s.db.PruneCodes())
 		case <-ctx.Done():

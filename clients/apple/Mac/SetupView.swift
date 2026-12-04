@@ -1,12 +1,10 @@
 import AppKit
 import CrossCopyPasteCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// First run: sign in to Cross Copy Paste Cloud (or create an account). With
 /// "Use Your Own Server" (and "Set Up Again"): paste the setup code from the
-/// web UI, and directly on the home network check the server's certificate next.
-/// Last, whose account it is gets confirmed.
+/// web UI. Then whose account it is gets confirmed.
 struct SetupView: View {
     @Environment(MacModel.self) private var model
 
@@ -22,8 +20,6 @@ struct SetupView: View {
             Group {
                 if let joining = model.joining {
                     JoinStep(joining: joining)
-                } else if let trusting = model.trusting {
-                    TrustStep(trust: trusting)
                 } else if model.ownServer {
                     CodeStep()
                 } else {
@@ -51,7 +47,7 @@ struct SetupView: View {
                 HStack(spacing: 4) {
                     Text("No server yet?").foregroundStyle(.secondary)
                     Link("Setup guide", destination: URL(string: "https://crosscopypaste.com/guides/self-host")!)
-                    if !model.isSetUp, model.trusting == nil, model.joining == nil {
+                    if !model.isSetUp, model.joining == nil {
                         Text("·").foregroundStyle(.secondary)
                         Button("Back to Cross Copy Paste Cloud") { model.ownServer = false }.buttonStyle(.link)
                     }
@@ -92,7 +88,7 @@ private struct CodeStep: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Setup code").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
-                    TextField("ccopy1-…", text: $model.setupText)
+                    TextField("ccopy2-…", text: $model.setupText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
                         .focused($focused)
@@ -165,65 +161,6 @@ private struct JoinStep: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-    }
-}
-
-private struct TrustStep: View {
-    @Environment(MacModel.self) private var model
-    let trust: MacModel.Trust
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Trust your server’s certificate?").font(.system(size: 20, weight: .semibold))
-            (Text("You’re reaching ") + Text(trust.code.host).fontWeight(.semibold)
-                + Text(" directly on your network, where it uses its own certificate. Check that this fingerprint matches the one in the server log:"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.shield").font(.system(size: 18)).foregroundStyle(Color.brandAccentText)
-                Text(Self.twoLines(trust.fingerprint))
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.macField))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.macFieldBorder))
-            Text("Cross Copy Paste trusts it for this server only; nothing is added to your Mac’s keychain. Through a tunnel with a public address, like a Cloudflare Tunnel, this isn’t needed.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let error = model.setupError {
-                Text(error).font(.system(size: 12)).foregroundStyle(Color.brandBad).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 10) {
-                Button(model.connecting ? "Connecting…" : "Trust and Connect") { Task { await model.trust() } }
-                    .buttonStyle(PillButtonStyle())
-                    .disabled(model.connecting)
-                Button("Choose ca.crt…") { chooseFile() }.disabled(model.connecting)
-                Spacer()
-                Button("Back") { model.cancelTrust() }.buttonStyle(.link)
-            }
-        }
-    }
-
-    /// The fingerprint in two halves of 16 bytes, as the server log prints it.
-    static func twoLines(_ fingerprint: String) -> String {
-        let parts = fingerprint.split(separator: ":")
-        guard parts.count > 16 else { return fingerprint }
-        return parts[..<16].joined(separator: ":") + ":\n" + parts[16...].joined(separator: ":")
-    }
-
-    private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose the server’s ca.crt"
-        panel.message = "It’s in the server’s data folder."
-        panel.allowedContentTypes = [UTType(filenameExtension: "crt") ?? .data, UTType(filenameExtension: "pem") ?? .data, .x509Certificate]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await model.trust(file: url) }
     }
 }
 

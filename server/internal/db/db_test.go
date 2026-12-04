@@ -51,11 +51,11 @@ func account(t *testing.T, db *DB, email string) Account {
 // device adds a device and sets it up (claimed, and used once).
 func device(t *testing.T, db *DB, accountID, name string) (Device, string) {
 	t.Helper()
-	d, setup, err := db.AddDevice(accountID, name, 100)
+	d, setup, err := db.AddDevice(accountID, name, nil, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := db.ClaimDevice(setup, nil)
+	_, token, _, err := db.ClaimDevice(setup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,23 +123,72 @@ func TestAccounts(t *testing.T) {
 	}
 }
 
+// A setup code that isn't used takes the wrapped key with it, whoever looks.
+func TestPruneDevices(t *testing.T) {
+	db, clk, _ := open(t)
+	a := account(t, db, "")
+	used, setup, err := db.AddDevice(a.ID, "Phone", []byte("wrapped"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := db.ClaimDevice(setup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := db.AuthenticateDevice(token, "", ""); !ok {
+		t.Fatal("the device's token doesn't work")
+	}
+	if _, _, err := db.AddDevice(a.ID, "Tablet", []byte("wrapped"), 100); err != nil {
+		t.Fatal(err)
+	}
+	left := func() (ids []string) {
+		t.Helper()
+		if err := db.PruneDevices(); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.sql.Query(`SELECT id FROM devices`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	if got := left(); len(got) != 2 {
+		t.Fatalf("before it lapsed: %v", got)
+	}
+	clk.advance(SetupTTL + time.Second)
+	if got := left(); len(got) != 1 || got[0] != used.ID {
+		t.Fatalf("after: %v, want only %s", got, used.ID)
+	}
+}
+
 func TestDeviceLifecycle(t *testing.T) {
 	db, clk, path := open(t)
 	a := account(t, db, "")
 
-	d, setup, err := db.AddDevice(a.ID, "Work laptop", 100)
+	d, setup, err := db.AddDevice(a.ID, "Work laptop", []byte("wrapped"), 100)
 	if err != nil || !d.Pending() || d.AccountID != a.ID || len(setup) != 43 {
 		t.Fatalf("AddDevice: %+v %q %v", d, setup, err)
 	}
 	if _, ok := db.AuthenticateDevice(setup, "", ""); ok {
 		t.Fatal("a setup token worked as a device token")
 	}
-	claimed, token, err := db.ClaimDevice(setup, nil)
+	claimed, token, wrapped, err := db.ClaimDevice(setup, nil)
+	if string(wrapped) != "wrapped" {
+		t.Fatalf("the setup code's wrapped key: %q", wrapped)
+	}
 	if err != nil || claimed.ID != d.ID || !claimed.Pending() || len(token) != 43 || token == setup {
 		t.Fatalf("ClaimDevice: %+v %q %v", claimed, token, err)
 	}
 	// Claiming again (the answer got lost) replaces the token.
-	_, token2, err := db.ClaimDevice(setup, nil)
+	_, token2, _, err := db.ClaimDevice(setup, nil)
 	if err != nil || token2 == token {
 		t.Fatalf("claiming again: %v", err)
 	}
@@ -156,7 +205,7 @@ func TestDeviceLifecycle(t *testing.T) {
 	if !ok || got.ID != d.ID || got.Pending() || got.App != "android/0.2.0" || got.Host != "clips.example.com" || !got.LastSeen.Equal(clk.now()) {
 		t.Fatalf("AuthenticateDevice: %+v %v", got, ok)
 	}
-	if _, _, err := db.ClaimDevice(setup, nil); !errors.Is(err, ErrUnknownSetup) {
+	if _, _, _, err := db.ClaimDevice(setup, nil); !errors.Is(err, ErrUnknownSetup) {
 		t.Fatalf("the setup code worked again: %v", err)
 	}
 
@@ -212,9 +261,9 @@ func TestDeviceLifecycle(t *testing.T) {
 func TestUnusedSetupCodeExpires(t *testing.T) {
 	db, clk, _ := open(t)
 	a := account(t, db, "")
-	_, setup, _ := db.AddDevice(a.ID, "Phone", 100)
+	_, setup, _ := db.AddDevice(a.ID, "Phone", nil, 100)
 	clk.advance(SetupTTL)
-	if _, _, err := db.ClaimDevice(setup, nil); !errors.Is(err, ErrUnknownSetup) {
+	if _, _, _, err := db.ClaimDevice(setup, nil); !errors.Is(err, ErrUnknownSetup) {
 		t.Fatalf("an expired setup code worked: %v", err)
 	}
 	if list, _ := db.Devices(a.ID); len(list) != 0 {
@@ -222,16 +271,16 @@ func TestUnusedSetupCodeExpires(t *testing.T) {
 	}
 
 	// Claimed but never used: it lapses too.
-	_, setup, _ = db.AddDevice(a.ID, "Phone", 100)
-	_, token, _ := db.ClaimDevice(setup, nil)
+	_, setup, _ = db.AddDevice(a.ID, "Phone", nil, 100)
+	_, token, _, _ := db.ClaimDevice(setup, nil)
 	clk.advance(SetupTTL)
 	if _, ok := db.AuthenticateDevice(token, "", ""); ok {
 		t.Fatal("a token claimed but unused past the setup time worked")
 	}
 
-	_, setup, _ = db.AddDevice(a.ID, "Phone", 100)
+	_, setup, _ = db.AddDevice(a.ID, "Phone", nil, 100)
 	clk.advance(SetupTTL - 2*time.Second)
-	_, token, _ = db.ClaimDevice(setup, nil)
+	_, token, _, _ = db.ClaimDevice(setup, nil)
 	clk.advance(time.Second)
 	if _, ok := db.AuthenticateDevice(token, "", ""); !ok {
 		t.Fatal("a setup code was refused before it expired")
@@ -246,21 +295,21 @@ func TestDeviceLimit(t *testing.T) {
 	db, clk, _ := open(t)
 	a := account(t, db, "")
 	for i := range 3 {
-		if _, _, err := db.AddDevice(a.ID, "d", 3); err != nil {
+		if _, _, err := db.AddDevice(a.ID, "d", nil, 3); err != nil {
 			t.Fatalf("device %d: %v", i, err)
 		}
 	}
-	if _, _, err := db.AddDevice(a.ID, "one too many", 3); !errors.Is(err, ErrTooManyDevices) {
+	if _, _, err := db.AddDevice(a.ID, "one too many", nil, 3); !errors.Is(err, ErrTooManyDevices) {
 		t.Fatalf("over the limit: %v", err)
 	}
 	// Setup codes that lapse free their places.
 	clk.advance(SetupTTL)
-	if _, _, err := db.AddDevice(a.ID, "d", 3); err != nil {
+	if _, _, err := db.AddDevice(a.ID, "d", nil, 3); err != nil {
 		t.Fatalf("after the codes lapsed: %v", err)
 	}
 	// Other accounts have their own limit.
 	b := account(t, db, "b@example.com")
-	if _, _, err := db.AddDevice(b.ID, "d", 1); err != nil {
+	if _, _, err := db.AddDevice(b.ID, "d", nil, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -698,11 +747,11 @@ func TestTheSamePhoneAgain(t *testing.T) {
 	}
 
 	// Set up with a code instead.
-	d, setup, err := db.AddDevice(a.ID, "Pixel", 100)
+	d, setup, err := db.AddDevice(a.ID, "Pixel", nil, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.ClaimDevice(setup, func(id string) []byte {
+	if _, _, _, err := db.ClaimDevice(setup, func(id string) []byte {
 		if id != a.ID {
 			t.Errorf("asked for account %q", id)
 		}

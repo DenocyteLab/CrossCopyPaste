@@ -43,9 +43,10 @@ password or passkey in place of the secret.
   expire after `CCOPY_TTL` (10 minutes by default). They are never written to
   disk or to logs, and they disappear when the container stops.
 - **Each device has its own token.** You add devices in the web UI: a QR code
-  for phones, a code to paste for computers. The code carries the device's token
-  and the content key; it's made in your browser and never sent to the server.
-  Revoke a device and its token stops working at once.
+  for phones, a code to paste for computers. The code works once: it gets the device
+  its token and the content key, and then it's worth nothing. It's made in your
+  browser and never sent to the server. Revoke a device and its token stops working
+  at once.
 - **Sign-in without sending the secret.** The secret also derives a signing key.
   The server keeps only its public half and checks a signed, single-use challenge
   when you sign in to the web UI.
@@ -81,7 +82,7 @@ All optional.
 | Variable | Default | |
 |---|---|---|
 | `CCOPY_HOSTS` | `localhost` | Comma-separated IPs and hostnames your devices use to reach the server directly, e.g. `192.168.1.10,tower.local`. They go into its certificate. Not needed behind a Cloudflare Tunnel. |
-| `CCOPY_TTL` | `10m` | How long a clip is kept: `30s`, `10m`, `2h`… `0` keeps it until it's replaced, cleared or the server restarts. |
+| `CCOPY_TTL` | `10m` | How long a clip is kept: `30s`, `10m`, `2h`… At most `24h`. |
 | `CCOPY_MAX_BYTES` | `1048576` | Largest clip accepted (max 16 MiB). |
 | `CCOPY_MAX_DEVICES` | `24` | How many devices can be added. `0` means no limit. |
 | `CCOPY_PORT` | `8443` | Port inside the container. |
@@ -103,15 +104,18 @@ which one it is, so your devices trust it without any extra step.
 
 - *Your clips, from the server and anything in between*: they're encrypted on
   your devices with a key the server never has. Someone who gets the server, its
-  data folder, its memory or its traffic sees only ciphertext.
+  data folder, its memory or its traffic sees only ciphertext. Who sent a clip and
+  when are encrypted with it, so a server can't change them, or pass off an old clip
+  as a new one.
 - *Your secret* (on the Cloud, your password): it never leaves your device. The
   server stores only a public key to check sign-ins. A secret is too long to
   guess from that. A password isn't always: someone with a copy of the Cloud's
   database could try guesses at it, slowed down by Argon2id, so choose a strong
   one, or sign in with a passkey.
 - *Sign-in*: setup needs the code from the server's log; sign-in is a signed,
-  single-use challenge, so a recorded sign-in can't be replayed. Changing the
-  secret needs a fresh signature, not just a session.
+  single-use challenge, so a recorded sign-in can't be replayed, and a signature made
+  for one thing is no good for another. Changing the secret needs a fresh signature,
+  not just a session.
 - *Your disks, backups and logs*: clips only ever live in RAM. Core dumps are off
   in the provided configs. Logs never contain clips, tokens or the secret.
 - *Third parties*: a self-hosted server has none. Nothing phones home, the web UI loads nothing
@@ -137,7 +141,7 @@ to make the token and key from a setup code, and how to encrypt.
 | Request | Result |
 |---|---|
 | `PUT /clip` (or `POST`) with `{"iv": "...", "data": "...", "chars": 12}` | `204` stored; `400` malformed; `413` too large |
-| `GET /clip` | `200 {"iv", "data", "chars", "from", "fromId", "fromApp", "age", "expiresIn"}`; `204` nothing waiting |
+| `GET /clip` | `200 {"iv", "data", "chars", "expiresIn"}`; `204` nothing waiting |
 | `DELETE /clip` | `204` cleared |
 | `GET /device` | `200 {"id", "name"}` |
 | `PATCH /device` (or `POST`) with `{"name": "..."}` | `200 {"id", "name"}`: rename this device |

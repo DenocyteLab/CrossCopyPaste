@@ -13,18 +13,18 @@ import (
 type Config struct {
 	Hosts         []string      // CCOPY_HOSTS: IPs/hostnames devices use to reach the server directly (go into the TLS cert)
 	HostsSet      bool          // whether CCOPY_HOSTS was given (otherwise Hosts is just localhost)
-	TTL           time.Duration // CCOPY_TTL: how long a clip lives; 0 = until replaced, cleared or restarted
+	TTL           time.Duration // CCOPY_TTL: how long a clip lives, at most a day
 	MaxBytes      int64         // CCOPY_MAX_BYTES: largest accepted clip in bytes
 	MaxDevices    int           // CCOPY_MAX_DEVICES: how many devices may be added; 0 = no limit
 	Port          int           // CCOPY_PORT: HTTPS port inside the container
 	DataDir       string        // CCOPY_DATA_DIR: where the CA and server certificate live (never clip data)
 	CAConstrained bool          // CCOPY_CA_NAME_CONSTRAINTS: limit a newly generated CA to local names/IPs
-	Warnings      []string      // settings that are ignored, to mention in the log
 }
 
 const (
 	defaultTTL      = 10 * time.Minute
-	defaultMaxBytes = 1 << 20 // like premium on the Cloud
+	maxTTL          = 24 * time.Hour // apps refuse older clips
+	defaultMaxBytes = 1 << 20        // like premium on the Cloud
 	maxMaxBytes     = 16 << 20
 	defaultMaxDevs  = 24 // like premium on the Cloud
 	maxMaxDevs      = 100_000
@@ -43,10 +43,6 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 	}
 	var errs []error
 
-	if strings.TrimSpace(getenv("CCOPY_TOKEN")) != "" {
-		c.Warnings = append(c.Warnings, "CCOPY_TOKEN is no longer used and can be removed: each device now gets its own token from the web UI")
-	}
-
 	c.Hosts = []string{"localhost"}
 	if v := strings.TrimSpace(getenv("CCOPY_HOSTS")); v != "" {
 		hosts, err := parseHosts(v)
@@ -60,9 +56,9 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		d, err := time.ParseDuration(v)
 		switch {
 		case err != nil:
-			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q is not a duration: use values like 30s, 10m or 2h (0 = never expire)", v))
-		case d < 0:
-			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q must not be negative", v))
+			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q is not a duration: use values like 30s, 10m or 2h", v))
+		case d < time.Second || d > maxTTL:
+			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q must be between 1s and 24h", v))
 		default:
 			c.TTL = d
 		}

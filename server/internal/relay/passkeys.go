@@ -12,7 +12,7 @@ package relay
 //	                                   "browserWrappedKey" (if this browser has a key for it)}
 //	POST   /api/passkey/browser        {"credentialId", "browser", "wrappedKey"} (signed in)
 //	POST   /device/passkey             the same, for an app (its device token)
-//	POST   /api/passkey/confirm/start  -> {"publicKey": request options for the account's passkeys} (signed in)
+//	POST   /api/passkey/confirm/start  {"purpose"} -> {"publicKey": request options for the account's passkeys} (signed in)
 //	GET    /api/passkeys               {"passkeys": [...], "rpId", "userId", "now"} (signed in)
 //	POST   /api/passkeys/start         {"challenge", "signature"} or {"passkey"} -> {"publicKey": creation options} (signed in)
 //	POST   /api/passkeys               {"credential", "wrappedKey"?} -> 201 {"passkey"} (signed in)
@@ -206,6 +206,18 @@ func (s *Server) apiPasskeyBrowser(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *Server) apiPasskeyConfirmStart(w http.ResponseWriter, r *http.Request, acct string) {
+	var req struct {
+		Purpose string `json:"purpose"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	switch req.Purpose {
+	case proofPassword, proofDelete, proofPasskey:
+	default:
+		apiError(w, http.StatusBadRequest, "there's nothing like that to confirm")
+		return
+	}
 	list, err := s.db.Passkeys(acct)
 	if err != nil {
 		s.internalError(w, err)
@@ -215,7 +227,7 @@ func (s *Server) apiPasskeyConfirmStart(w http.ResponseWriter, r *http.Request, 
 		apiError(w, http.StatusConflict, "this account has no passkeys: use the password")
 		return
 	}
-	ch := s.auth.PasskeyChallenge(passkeyConfirm, acct)
+	ch := s.auth.PasskeyChallenge(passkeyConfirm+req.Purpose, acct)
 	writeJSON(w, http.StatusOK, map[string]any{"publicKey": s.passkeys.RequestOptions(ch, credentialsOf(list))})
 }
 
@@ -261,7 +273,7 @@ func (s *Server) apiAddPasskeyStart(w http.ResponseWriter, r *http.Request, acct
 	if !readPasskeyJSON(w, r, &req) {
 		return
 	}
-	acct, ok := s.recheck(w, r, acctID, req)
+	acct, ok := s.recheck(w, r, acctID, proofPasskey, req)
 	if !ok {
 		return
 	}

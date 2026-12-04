@@ -28,21 +28,11 @@ var errRemoved = errors.New("this device was removed in the web UI, or the secre
 // errSignedOut is errRemoved on the Cloud.
 var errSignedOut = errors.New("this computer was signed out: removed in the web app, or the password was reset. Sign in again: ccopy logout, then ccopy login")
 
-// errUnknownRequest: the server is older than this ccopy.
-type errUnknownRequest struct {
-	host   string
-	status int
-}
-
-func (e errUnknownRequest) Error() string {
-	return fmt.Sprintf("%s doesn't know this request (HTTP %d). Is the server up to date?", e.host, e.status)
-}
-
 // errUntrusted: TLS failed because the server uses its own certificate.
 type errUntrusted struct{ host string }
 
 func (e errUntrusted) Error() string {
-	return e.host + "'s certificate isn't trusted. Directly on your network, the server uses its own: run `ccopy setup` to trust it, or use your tunnel's address"
+	return e.host + "'s certificate isn't trusted. Directly on your network, the server uses its own: set this machine up with a code made at that address (ccopy setup), or use your tunnel's"
 }
 
 type client struct {
@@ -50,18 +40,29 @@ type client struct {
 	host  string
 	token string // none for signing in
 	key   []byte
-	cloud bool // Cross Copy Paste Cloud: signing in again is ccopy login
+	name  string // this device's, for the clips it sends
+	cloud bool   // Cross Copy Paste Cloud: signing in again is ccopy login
 	http  *http.Client
 }
 
 type clip struct {
 	IV        string  `json:"iv"`
 	Data      string  `json:"data"`
-	Chars     int     `json:"chars"`
-	From      string  `json:"from"`
-	FromApp   string  `json:"fromApp"`
-	Age       float64 `json:"age"`
 	ExpiresIn float64 `json:"expiresIn"`
+}
+
+// maxAge is how far a clip's time may be from this machine's: clips wait 10
+// minutes on the Cloud, and a day at most on a server of your own. The rest is
+// for clocks that are off.
+func (c *client) maxAge() time.Duration {
+	if c.cloud {
+		return 30 * time.Minute
+	}
+	return 25 * time.Hour
+}
+
+func (c *client) open(k *clip) (opened, error) {
+	return open(k.IV, k.Data, c.key, time.Now(), c.maxAge())
 }
 
 type device struct {
@@ -187,8 +188,6 @@ func (c *client) failure(resp *http.Response, data []byte) error {
 			return errSignedOut
 		}
 		return errRemoved
-	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		return errUnknownRequest{c.host, resp.StatusCode}
 	}
 	var e struct {
 		Error string `json:"error"`
@@ -247,7 +246,7 @@ func (c *client) rename(name string) (device, error) {
 }
 
 func (c *client) send(text string) (sealed, error) {
-	s, err := seal(text, c.key)
+	s, err := seal(text, c.key, clipHeader{At: time.Now().UnixMilli(), From: cleanName(c.name), App: appName() + "/" + version})
 	if err != nil {
 		return s, err
 	}
@@ -255,20 +254,22 @@ func (c *client) send(text string) (sealed, error) {
 	return s, err
 }
 
-// claim swaps the setup code's token (c.token) for the device's own.
-func (c *client) claim() (device, string, error) {
+// claim swaps the setup code's token (c.token) for the device's own, and the
+// content key, wrapped with the setup code's secret.
+func (c *client) claim() (d device, token, wrapped string, err error) {
 	var out struct {
 		device
-		Token string `json:"token"`
+		Token      string `json:"token"`
+		WrappedKey string `json:"wrappedKey"`
 	}
 	data, err := c.call(http.MethodPost, "/device/claim", nil)
 	if err == nil {
 		err = json.Unmarshal(data, &out)
 	}
 	if err == nil && out.Token == "" {
-		err = errors.New("the server didn't give this device a token. Is the server up to date?")
+		err = errors.New("the server didn't give this device a token")
 	}
-	return out.device, out.Token, err
+	return out.device, out.Token, out.WrappedKey, err
 }
 
 // peek returns the waiting clip still encrypted (without counting it as
@@ -282,19 +283,24 @@ func (c *client) getClip(path string) (*clip, error) {
 	}
 	var k clip
 	if err := json.Unmarshal(data, &k); err != nil {
-		return nil, errors.New("the server's answer wasn't a clip. Is the server up to date?")
+		return nil, errors.New("the server's answer wasn't a clip")
 	}
 	return &k, nil
 }
 
-// receive returns the waiting clip's text, or a nil clip if none is waiting.
-func (c *client) receive() (text string, k *clip, err error) {
-	k, err = c.getClip("/clip")
+// receive returns the waiting clip, or false if none is waiting.
+func (c *client) receive() (opened, bool, error) {
+	k, err := c.getClip("/clip")
 	if err != nil || k == nil {
-		return "", nil, err
+		return opened{}, false, err
 	}
-	text, err = open(k.IV, k.Data, c.key)
-	return text, k, err
+	o, err := c.open(k)
+	return o, true, err
+}
+
+// leave removes this device from its account, best effort.
+func (c *client) leave() {
+	c.call(http.MethodDelete, "/device", nil) //nolint:errcheck // the owner sees it, and can remove it
 }
 
 func (c *client) clear() error {
@@ -303,14 +309,14 @@ func (c *client) clear() error {
 }
 
 // fetchCA downloads the server's CA certificate *without* verifying TLS: we
-// don't trust anything yet. The caller checks its fingerprint (the setup
-// code's, or the person does) before trusting it.
+// don't trust anything yet. The caller checks it against the setup code's
+// fingerprint before trusting it.
 func fetchCA(base string) ([]byte, error) {
 	hc := &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // checked by the person, by fingerprint
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // checked by its fingerprint
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -350,17 +356,4 @@ func certSum(pemBytes []byte) ([]byte, error) {
 	}
 	sum := sha256.Sum256(block.Bytes)
 	return sum[:], nil
-}
-
-// fingerprint is the certificate's SHA-256, as the server logs it: "4B:29:DF:…".
-func fingerprint(pemBytes []byte) (string, error) {
-	sum, err := certSum(pemBytes)
-	if err != nil {
-		return "", err
-	}
-	parts := make([]string, len(sum))
-	for i, b := range sum {
-		parts[i] = fmt.Sprintf("%02X", b)
-	}
-	return strings.Join(parts, ":"), nil
 }

@@ -59,7 +59,7 @@ object Clips {
                 is Received.Clip -> {
                     main.post { write(app, r.text, settings.hidePreviews) }
                     val chars = E2e.chars(r.text)
-                    settings.lastClip = LastClip(false, r.from, r.fromApp, chars, System.currentTimeMillis() - r.ageSeconds.coerceIn(0, 10L * 365 * 86_400) * 1000)
+                    settings.lastClip = LastClip(false, r.from, r.fromApp, chars, minOf(r.at, System.currentTimeMillis()))
                     "Received ${ServerClient.charsLabel(chars)}" + (r.from?.let { " from $it" } ?: "")
                 }
                 Received.Nothing -> NOTHING

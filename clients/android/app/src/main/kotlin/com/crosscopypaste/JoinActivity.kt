@@ -1,5 +1,6 @@
 package com.crosscopypaste
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,7 +26,7 @@ class JoinActivity : Activity() {
     private var code: SetupCode? = null
 
     /** Connected, but not saved: the account is yet to be confirmed. */
-    internal class Pending(val code: SetupCode, val token: String, val device: DeviceInfo, val ownCa: ByteArray?)
+    internal class Pending(val code: SetupCode, val token: String, val key: ByteArray, val device: DeviceInfo, val ownCa: ByteArray?)
 
     private var pending: Pending? = null
     private val ticker = Handler(Looper.getMainLooper())
@@ -45,6 +46,7 @@ class JoinActivity : Activity() {
         setContentView(R.layout.activity_join)
         applyInsets(findViewById(R.id.root))
         settings = Settings(this)
+        live = this
         connect = findViewById(R.id.connect)
         error = findViewById(R.id.join_error)
 
@@ -72,6 +74,7 @@ class JoinActivity : Activity() {
 
     override fun onDestroy() {
         if (isFinishing) release()
+        if (live === this) live = null
         super.onDestroy()
     }
 
@@ -101,6 +104,7 @@ class JoinActivity : Activity() {
         findViewById<TextView>(R.id.join_name).text = code.name
         findViewById<TextView>(R.id.join_host).text = code.host
         error.visibility = View.GONE
+        showConnecting()
         showLeft()
     }
 
@@ -126,33 +130,47 @@ class JoinActivity : Activity() {
             requestPermissions(arrayOf(LocalNetwork.PERMISSION), REQUEST_LOCAL_NETWORK)
             return
         }
-        connect.isEnabled = false
-        connect.setText(R.string.join_connecting)
+        connecting = code.token
+        showConnecting()
         error.visibility = View.GONE
         var got: Pending? = null
+        val app = applicationContext
+        val settings = settings
         Clips.run({ outcome ->
-            connect.isEnabled = true
-            connect.setText(R.string.join_connect)
+            connecting = null
+            // This screen may have been made again meanwhile (dark mode switched on, say).
+            val now = live?.takeIf { !it.isFinishing && it.code?.token == code.token }
             val p = got
-            if (outcome.ok && p != null) {
-                when {
-                    isFinishing || isDestroyed || this.code !== code -> release(p)
-                    asksAccount(p) -> askAccount(p)
-                    else -> save(p)
-                }
-            } else {
+            if (now != null) now.connected(outcome, p) else if (p != null) release(p)
+        }) {
+            // Swap the setup code's token for the phone's own and the content key;
+            // the first request with it finishes its setup on the server, and the
+            // code is dead.
+            val claimed = settings.client(code).claim(phoneId(app))
+            val key = CloudKeys.setupKey(code.secret, claimed.wrappedKey)
+            val client = settings.client(code, claimed.token)
+            got = Pending(code, claimed.token, key, client.device(), client.ownCa)
+            ""
+        }
+    }
+
+    private fun connected(outcome: Clips.Outcome, p: Pending?) {
+        showConnecting()
+        when {
+            p == null -> {
                 val e = outcome.error
                 error.text = if (e?.kind == AppException.Kind.REVOKED) getString(R.string.join_unknown_device) else outcome.message
                 error.visibility = View.VISIBLE
             }
-        }) {
-            // Swap the setup code's token for the phone's own; the first request
-            // with that finishes its setup on the server, and the code is dead.
-            val token = settings.client(code).claim(phoneId(this)).token
-            val client = settings.client(code, token)
-            got = Pending(code, token, client.device(), client.ownCa)
-            ""
+            asksAccount(p) -> askAccount(p)
+            else -> save(p)
         }
+    }
+
+    private fun showConnecting() {
+        val busy = connecting != null && connecting == code?.token
+        connect.isEnabled = !busy
+        connect.setText(if (busy) R.string.join_connecting else R.string.join_connect)
     }
 
     /** Whose account it is gets asked for the Cloud's, and whenever the phone leaves another. */
@@ -181,7 +199,7 @@ class JoinActivity : Activity() {
     }
 
     private fun save(p: Pending) {
-        settings.saveSetup(p.code, p.token, p.device, p.ownCa)
+        settings.saveSetup(p.code, p.token, p.key, p.device, p.ownCa)
         showResult(ok = true, R.string.join_done_title, getText(R.string.join_done_detail))
     }
 
@@ -229,5 +247,10 @@ class JoinActivity : Activity() {
         /** A pasted setup code (or link). */
         const val EXTRA_CODE = "code"
         private const val REQUEST_LOCAL_NETWORK = 3
+
+        /** The screen that's there now, and the code it's connecting with. */
+        @SuppressLint("StaticFieldLeak")
+        private var live: JoinActivity? = null
+        private var connecting: String? = null
     }
 }

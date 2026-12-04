@@ -131,33 +131,55 @@ export class CloudLogin implements OnDestroy {
   protected readonly passkeyError = signal('');
   /** Passkeys are on, and this browser can use them. */
   protected readonly passkeys = (this.session.status()?.passkeys ?? false) && passkeysSupported();
-  /** Offers passkeys in the email field's autofill, until a button is used. */
+  /** Offers passkeys in the email field's autofill, except while a button is used. */
   private autofill: AbortController | null = null;
+  private offered = 0;
+  private readonly offerAgain = () => {
+    // A challenge works for three minutes, and the page may be open for longer.
+    if (this.autofill && Date.now() - this.offered > 2 * 60_000 && !document.hidden)
+      void this.offerAutofill();
+  };
+  private readonly timer = setInterval(this.offerAgain, 10_000);
 
   constructor() {
+    document.addEventListener('visibilitychange', this.offerAgain);
     if (this.passkeys) void this.offerAutofill();
   }
 
   ngOnDestroy(): void {
+    clearInterval(this.timer);
+    document.removeEventListener('visibilitychange', this.offerAgain);
+    this.stopOffering();
+  }
+
+  private stopOffering(): void {
     this.autofill?.abort();
+    this.autofill = null;
   }
 
   private async offerAutofill(): Promise<void> {
     if (!(await autofillSupported())) return;
-    this.autofill = new AbortController();
+    this.stopOffering();
+    const mine = (this.autofill = new AbortController());
+    this.offered = Date.now();
+    let again = false;
     try {
       const unlocked = await this.session.signInWithPasskey(
         () => this.remember(),
-        this.autofill.signal,
+        mine.signal,
+        () => this.busy.set('passkey'),
       );
-      this.busy.set('passkey');
       await this.router.navigateByUrl(unlocked ? this.session.home : '/unlock');
     } catch (e) {
-      if (!(e instanceof PasskeyCancelled) && !this.autofill?.signal.aborted)
+      if (mine.signal.aborted) return; // another offer, or a button
+      if (!(e instanceof PasskeyCancelled)) {
         this.passkeyError.set(passkeyMessage(e));
+        again = true;
+      }
     } finally {
-      this.busy.set('');
+      if (this.autofill === mine) this.busy.set('');
     }
+    if (again) void this.offerAutofill();
   }
 
   protected async submit(event: Event): Promise<void> {
@@ -172,7 +194,7 @@ export class CloudLogin implements OnDestroy {
     this.passkeyError.set('');
     try {
       await this.session.signInCloud(this.email().trim(), this.password(), this.remember());
-      this.autofill?.abort();
+      this.stopOffering();
       await this.router.navigateByUrl(this.session.home);
     } catch (e) {
       this.error.set(cloudError(e));
@@ -184,8 +206,7 @@ export class CloudLogin implements OnDestroy {
   protected async passkey(): Promise<void> {
     if (this.busy()) return;
     // A browser asks for one passkey at a time: stop offering it in autofill.
-    this.autofill?.abort();
-    this.autofill = null;
+    this.stopOffering();
     this.busy.set('passkey');
     this.error.set('');
     this.passkeyError.set('');
@@ -197,6 +218,7 @@ export class CloudLogin implements OnDestroy {
     } finally {
       this.busy.set('');
     }
+    void this.offerAutofill();
   }
 }
 

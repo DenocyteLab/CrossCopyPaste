@@ -54,18 +54,6 @@ struct AppState: Codable, Equatable {
     /// What the plans give: as the server last said, or until it has, as when
     /// this version was made, so that the welcome is whole from the start.
     var plans: CloudPlans { cloudPlans ?? .usual }
-
-    init() {}
-
-    // Missing keys (from an older version) take their defaults instead of
-    // failing the whole decode, which would lose the setup.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        setup = try c.decodeIfPresent(DeviceSetup.self, forKey: .setup)
-        lastClip = try c.decodeIfPresent(LastClip.self, forKey: .lastClip)
-        keepLocal = try c.decodeIfPresent(Bool.self, forKey: .keepLocal) ?? true
-        cloudPlans = try? c.decodeIfPresent(CloudPlans.self, forKey: .cloudPlans)
-    }
 }
 
 enum Store {

@@ -25,19 +25,11 @@ final class MacModel {
     var setupText = ""
     private(set) var connecting = false
     private(set) var setupError: String?
-    /// Waiting for the person to check the server's certificate.
-    private(set) var trusting: Trust?
     /// Connected with a code, but not saved: the account is yet to be confirmed.
     private(set) var joining: Joining?
     /// "Use Your Own Server" in the setup window: a setup code instead of the Cloud.
     var ownServer = false
     private(set) var signingOut = false
-
-    struct Trust: Equatable {
-        let code: SetupCode
-        let ca: Data
-        var fingerprint: String { Client.fingerprint(ca) }
-    }
 
     enum Status: Equatable {
         case idle
@@ -83,7 +75,6 @@ final class MacModel {
         guard SetupCode.parse(url.absoluteString) != nil else { return }
         cancelJoin()
         setupText = url.absoluteString
-        trusting = nil
         setupError = nil
         ownServer = true
         openSetup()
@@ -91,7 +82,6 @@ final class MacModel {
 
     func setUpAgain() {
         cancelJoin()
-        trusting = nil
         setupError = nil
         if isCloud, case .problem(.revoked) = status {
             // Signed out elsewhere: forget this Mac's setup and sign in again.
@@ -150,55 +140,25 @@ final class MacModel {
 
     func connect() async {
         guard let code = SetupCode.parse(setupText) else {
-            setupError = "That isn't a setup code. Copy it from the web UI's Add device window: it starts with ccopy1-"
+            setupError = "That isn't a setup code. Copy it from the web UI's Add device window: it starts with ccopy2-"
             return
         }
         guard !code.isExpired else {
             setupError = "This setup code has expired. Add this Mac again in the web UI for a new one."
             return
         }
-        await connect(code, ca: nil)
-    }
-
-    /// Trusts the certificate the server sent, after the person checked its fingerprint.
-    func trust() async {
-        guard let trusting else { return }
-        await connect(trusting.code, ca: trusting.ca)
-    }
-
-    /// Trusts a ca.crt from the server's data folder instead.
-    func trust(file: URL) async {
-        guard let code = trusting?.code ?? SetupCode.parse(setupText) else { return }
-        guard let data = try? Data(contentsOf: file), let der = Client.certificate(data) else {
-            setupError = "That file isn't a certificate. Choose ca.crt from the server's data folder."
-            return
-        }
-        await connect(code, ca: der)
-    }
-
-    func cancelTrust() {
-        trusting = nil
-        setupError = nil
+        await connect(code)
     }
 
     /// Connects once with the code; joins once the account is confirmed.
-    private func connect(_ code: SetupCode, ca chosen: Data?) async {
+    private func connect(_ code: SetupCode) async {
         connecting = true
         setupError = nil
         defer { connecting = false }
         do {
-            let got = try await Joining.connect(code, trusting: chosen)
-            trusting = nil
+            let got = try await Joining.connect(code)
             setupText = ""
             if got.staysWhere(state.setup) { finish(got) } else { joining = got }
-        } catch AppError.untrusted where chosen == nil && code.caSHA256 == nil && code.url != CloudAPI.url {
-            // A code from an older server, which doesn't say which certificate
-            // is its own: let the person compare the fingerprint with the log.
-            do {
-                trusting = Trust(code: code, ca: try await Client.fetchCA(server: code.url))
-            } catch {
-                setupError = message(error)
-            }
         } catch {
             setupError = message(error)
         }

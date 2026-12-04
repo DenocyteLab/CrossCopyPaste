@@ -112,9 +112,6 @@ func (s *Server) apiBrowsers(w http.ResponseWriter, r *http.Request, acct string
 	}
 	out := []browserJSON{}
 	for _, b := range list {
-		if b.Browser == "" { // from before names were kept
-			b.Browser = "A browser"
-		}
 		out = append(out, browserJSON(b))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"browsers": out, "now": s.auth.now().UTC()})

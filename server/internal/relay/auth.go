@@ -31,9 +31,19 @@ const (
 	maxSetupFailures = 5      // then a new setup code is printed
 	setupRetryDelay  = 2 * time.Second
 
-	// loginMessagePrefix is what the browser signs, followed by the challenge.
-	loginMessagePrefix = "ccopy v2 login:"
+	// What a signature is for: it says so, so that one made for one thing can't
+	// be used for another.
+	proofLogin    = "login"
+	proofPassword = "change-password"
+	proofDelete   = "delete-account"
+	proofPasskey  = "add-passkey"
+	proofSecret   = "change-secret"
 )
+
+// proofMessage is what's signed.
+func proofMessage(purpose, challenge string) []byte {
+	return []byte("ccopy v2 " + purpose + ":" + challenge)
+}
 
 var (
 	ErrAlreadySetUp   = errors.New("the server is already set up")
@@ -202,7 +212,7 @@ func (a *Auth) ChallengeAccount(c string) (string, bool) {
 // for this account, and be signed with the account's key. The challenge is
 // used up either way. After a wrong signature the client has to wait, longer
 // each time (guard.go).
-func (a *Auth) VerifySignature(account, client string, pub ed25519.PublicKey, challenge string, sig []byte) error {
+func (a *Auth) VerifySignature(purpose, account, client string, pub ed25519.PublicKey, challenge string, sig []byte) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -218,7 +228,7 @@ func (a *Auth) VerifySignature(account, client string, pub ed25519.PublicKey, ch
 	if !real {
 		pub = noKey
 	}
-	if !ed25519.Verify(pub, []byte(loginMessagePrefix+challenge), sig) || !real {
+	if !ed25519.Verify(pub, proofMessage(purpose, challenge), sig) || !real {
 		a.guard.failed(account, client, now)
 		return errBadSignature
 	}
@@ -228,9 +238,9 @@ func (a *Auth) VerifySignature(account, client string, pub ed25519.PublicKey, ch
 
 // What a passkey challenge is for.
 const (
-	passkeyAdd     = "add"     // adding a passkey to the account
-	passkeyLogin   = "login"   // signing in (any account)
-	passkeyConfirm = "confirm" // confirming a change, instead of the password
+	passkeyAdd     = "add"      // adding a passkey to the account
+	passkeyLogin   = "login"    // signing in (any account)
+	passkeyConfirm = "confirm " // confirming a change, instead of the password; followed by which (proofPassword…)
 )
 
 // passkeyChallengeTTL is a little longer than browsers are given

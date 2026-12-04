@@ -14,9 +14,8 @@ content key or a clip in the clear.
 Binary values are written as **unpadded base64url** (RFC 4648 §5) everywhere:
 in JSON, in setup codes and in links. Readers should also accept padding.
 
-Labels starting `ccopy v1` belong to formats unchanged since version 1 (clips
-and setup codes); `ccopy v2` labels belong to version 2's sign-in and key
-wrapping.
+Every label starts with `ccopy v2`, and says what it's for, so nothing made for one
+use passes for another.
 
 ## Which kind of server
 
@@ -40,6 +39,8 @@ password ──Argon2id──┐
 secret (self-hosted)─┘              └─HKDF "ccopy v2 wrap"───▶ wrap key ──▶ wrapped content key (the server keeps it)
 
 passkey's PRF output ──HKDF "ccopy v2 passkey"──▶ passkey wrap key ──▶ that passkey's wrapped content key
+
+setup code's secret ──HKDF "ccopy v2 setup"──▶ setup wrap key ──▶ the content key, wrapped for one new device
 ```
 
 ## The unlock key
@@ -156,8 +157,8 @@ Instead of the password, after a passkey that can't unlock:
    `201 {"id", "expiresIn"}` (5 minutes). It shows a QR code of
    `https://crosscopypaste.com/approve#<id>.<public key>` (uncompressed, 65 bytes).
    The `#` part never reaches the server, which so never sees that public key.
-2. A phone on the same account scans it. The page hands it to the app as
-   `ccopy://unlock#<id>.<public key>`. The app asks what's waiting, `GET
+2. A phone on the same account scans it. The link opens the app, or the page hands it
+   to the app ([Links to the apps](#links-to-the-apps)). The app asks what's waiting, `GET
    /device/unlock/<id>` → `{"browser": "Chrome on Windows", "age"}`
    (`404` if it's another account's, or expired; `age` in seconds), and then the
    person. Both screens show a number to compare: the first 4 bytes of SHA-256 of
@@ -187,7 +188,8 @@ The same in both modes: prove you hold the sign-in key by signing a challenge.
      find out who has an account.
    - Self-hosted: `"kdf": {"type": "secret"}`.
 2. Sign the UTF-8 bytes of `ccopy v2 login:` followed by the challenge with the
-   sign-in key.
+   sign-in key. (The word is what the signature is for: see
+   [Proofs](#proofs).)
 3. `POST /api/login` with `{"challenge", "signature"}` →
    `{"wrappedKey"}` and a session cookie (`HttpOnly`, `Secure`,
    `SameSite=Strict`). A wrong password or an unknown address both get
@@ -233,6 +235,25 @@ address without an account is treated just the same. An account guessed at from
 very many addresses takes passwords only from those that have signed in to it
 before, until a day is over; passkeys and **Forgot password** carry on.
 
+### Proofs
+
+A signature is good for one thing. It's over the UTF-8 bytes of
+`ccopy v2 <purpose>:<challenge>`, with a challenge from `POST /api/login/start`:
+
+| Purpose | For |
+|---|---|
+| `login` | Signing in |
+| `change-password` | `POST /api/account/password` |
+| `delete-account` | `DELETE /api/account`, `DELETE /device/account` |
+| `add-passkey` | `POST /api/passkeys/start` |
+| `change-secret` | `POST /api/secret` (self-hosted) |
+
+Signed in to the web UI, a passkey can stand in for the signature when changing the
+password, deleting the account or adding a passkey. Ask `POST
+/api/passkey/confirm/start` with `{"purpose"}` → `{"publicKey": ...}` (the account's
+passkeys only), and send `{"passkey": <answer>}`. That answer, too, is good for that
+purpose alone.
+
 ## Accounts (Cloud)
 
 Email codes are 6 digits, work for 15 minutes and allow 5 tries. After 10 wrong
@@ -253,15 +274,14 @@ ones in a day, for one address and purpose, none works until the day is over
      sessions and passkeys are removed. The answer is the same as signing in,
      and an email says the password was reset.
 - **Change password** (signed in): `POST /api/account/password` with a fresh
-  `{"challenge", "signature"}` from the current sign-in key (or a passkey's,
-  below), plus the new `{"kdf", "publicKey", "wrappedKey"}`. Devices carry on, the account's other sessions end, and an
+  [proof](#proofs) from the current sign-in key (or a passkey's), plus the new
+  `{"kdf", "publicKey", "wrappedKey"}`. Devices carry on, the account's other sessions end, and an
   email says the password was changed (and from which app, by `X-Ccopy-App`).
   A wrong current password gets `403` "wrong password" (not `401`: the
   session is still good).
 - **Passkeys** (signed in):
-  - **Add:** `POST /api/passkeys/start` with a fresh proof, like changing
-    the password (`{"challenge", "signature"}` or `{"passkey"}`), since a
-    passkey can sign in and unlock →
+  - **Add:** `POST /api/passkeys/start` with a fresh [proof](#proofs), since
+    a passkey can sign in and unlock →
     `{"publicKey": <PublicKeyCredentialCreationOptions>}`, then
     `POST /api/passkeys` with `{"credential", "wrappedKey"?}` (the content key
     wrapped with the passkey's PRF key) → `201 {"passkey"}`. The server names
@@ -274,13 +294,8 @@ ones in a day, for one address and purpose, none works until the day is over
     `PublicKeyCredential.signalAllAcceptedCredentials`, so password managers
     can tidy away removed ones.
   - **Remove:** `DELETE /api/passkeys/{id}`.
-  - **Confirm with one:** changing the password and deleting the account take
-    `{"passkey": <answer>}` instead of `{"challenge", "signature"}`, from
-    `POST /api/passkey/confirm/start` → `{"publicKey": ...}` (the account's
-    passkeys only).
 - **Delete the account** (signed in): `DELETE /api/account` with a fresh
-  `{"challenge", "signature"}` (or a passkey's answer); a wrong password gets
-  `403`, as above.
+  [proof](#proofs); a wrong password gets `403`, as above.
 
 For each account the server keeps the email address, the KDF salt and
 parameters, the sign-in public key and the wrapped content key; for each
@@ -292,7 +307,7 @@ device, its name and a hash of its token; and the account's purchases.
 The browser sends the public sign-in key, the wrapped content key and the
 8-digit setup code from the server's log: `POST /api/setup` with
 `{"code", "publicKey", "wrappedKey"}`. Changing the secret (`POST /api/secret`)
-needs a fresh `{"challenge", "signature"}` from the current sign-in key, plus
+needs a fresh [proof](#proofs) from the current sign-in key, plus
 the new `publicKey` and `wrappedKey`, and removes every device.
 
 ## Plans and limits
@@ -313,8 +328,8 @@ These are defaults. The Cloud's are settings its admins can change at any
 time, and a self-hosted server's owner can set its own. So clients never
 build them in; they use the `limits` the server sends.
 
-- **Clip size** is the plaintext's size: the data's length minus its 16-byte
-  tag. A bigger clip gets `413` with `{"error", "limit"}`. Apps check before
+- **Clip size** is the text's size: the data's length minus its 16-byte tag and
+  256 bytes for who sent it and when. A bigger clip gets `413` with `{"error", "limit"}`. Apps check before
   sending and say what the limit is.
 - **Devices:** adding one past the limit gets `403` with `{"error", "plan", "limit"}`:
   signing in as a device, claiming a setup code, or making one. A browser
@@ -326,22 +341,44 @@ build them in; they use the `limits` the server sends.
 ## Clips
 
 AES-256-GCM with the content key, a fresh random 12-byte IV for every clip,
-and the UTF-8 bytes `ccopy v1 clip` as additional authenticated data. The
-plaintext is the clip's text in UTF-8. On the wire:
+and the UTF-8 bytes `ccopy v2 clip` as additional authenticated data. The
+plaintext is a line of JSON, a line break (`0x0a`), and the clip's text in UTF-8:
+
+```
+{"at":1796000000000,"from":"Pixel 9","app":"android/0.3.0"}
+Hello, 世界 👋
+```
+
+| Field | |
+|---|---|
+| `at` | When it was sent, by the sender's clock, in milliseconds since 1970 (a whole number). |
+| `from` | The sender's name, as `GET /device` gives it; `Web browser` for the web UI. At most 40 characters. |
+| `app` | The sender's `X-Ccopy-App`; empty for the web UI. Readers treat one that isn't 0 to 32 of `a`–`z`, `0`–`9` and `./_+-` as empty. |
+
+The line takes at most 256 bytes, its line break included. Readers drop invisible
+characters from `from`, and what's past 40, and refuse a clip whose line is longer,
+missing, or lacks a field. On the wire:
 
 ```json
 { "iv": "<12 bytes>", "data": "<ciphertext with its 16-byte tag at the end>", "chars": 87 }
 ```
 
-`chars` is the text's length in Unicode code points. It's optional and only
-used for the device list ("↗ 87 characters").
+`chars` is the text's length in Unicode code points. It's optional, not encrypted,
+and only used for the device list ("↗ 87 characters").
 
-A device sends with `PUT /clip` and receives with `GET /clip` (`204` when
-nothing is waiting). The server adds `from` (the sender's current name, or
-`Web browser`), `fromId`, `fromApp` (the sender's `X-Ccopy-App`, absent for the
-web UI), `age` (seconds since it was sent) and `expiresIn` (seconds left;
-absent if clips don't expire). A clip that fails to decrypt was sent with a
-different content key: tell the person, don't show garbage.
+A device sends with `PUT /clip` and receives with `GET /clip` → `{"iv", "data",
+"chars"?, "expiresIn"}` (`expiresIn` in seconds), or `204` when nothing is waiting.
+Who sent it and when are only inside, where the server can't change them.
+
+**Old clips are refused.** A server could keep a clip, and hand it out again much
+later. So readers compare `at` with their own clock, and refuse a clip that's
+further away, either way, than one can wait: 30 minutes on the Cloud (where clips
+wait 10), 25 hours on a self-hosted server (`CCOPY_TTL` is at most 24). The rest is
+for clocks that are off. Say that it's too old, and to check the date and time on
+both devices.
+
+A clip that fails to decrypt was sent with a different content key: tell the
+person, don't show garbage.
 
 ## Devices
 
@@ -367,17 +404,20 @@ Cloud leaves it out: every device reaches it the same way. The apps show it as
 a badge on their device icon, and the web UI's device list shows it for every
 device (with the address, from the device's last request).
 
+An app that's set up again, with another account or server, removes itself from the
+one before (`DELETE /device` with the old token), as far as it can reach it.
+
 A setup code carries a one-time **setup token**, not the device's own. The
 device's first request is `POST /device/claim` with the setup token as its
-bearer token; the answer, `{"id", "name", "token"}`, holds the device's own
-token, which it keeps from then on. As soon as the device uses its own token,
-the setup token stops working, so a setup code left in a clipboard history or
-a screenshot adds no device. It still holds the content key, so it's a secret:
-someone who also got hold of the encrypted clips could read them. If the answer to a claim gets lost, claiming again
-works (and replaces the token from before) until then. A setup code that isn't
-used within 10 minutes lapses. A claim may have `{"install"}`, as when signing in:
-if the account already has that phone, its old place goes. A revoked device gets
-`401` on everything.
+bearer token; the answer, `{"id", "name", "token", "wrappedKey"}`, holds the device's
+own token, which it keeps from then on, and the content key, wrapped (next section).
+As soon as the device uses its own token, the setup token stops working, and the
+server deletes the wrapped key. So a setup code left in a clipboard history or a
+screenshot is worth nothing: it adds no device, and its secret opens nothing. If the
+answer to a claim gets lost, claiming again works (and replaces the token from before)
+until then. A setup code that isn't used within 10 minutes lapses. A claim may have
+`{"install"}`, as when signing in: if the account already has that phone, its old
+place goes. A revoked device gets `401` on everything.
 
 `GET /clip?peek=1` returns the clip without counting it as received, for
 status displays.
@@ -385,23 +425,26 @@ status displays.
 ### Setup codes
 
 The web UI gives a new device everything it needs in one code, on the Cloud
-and self-hosted alike. It's made in the browser, because it contains the
-content key, and never sent to the server:
+and self-hosted alike. The browser makes a one-time secret, 32 random bytes, and
+wraps the content key with it, as above: the wrap key is HKDF-SHA256 of the secret
+(salt `CrossCopyPaste`, info `ccopy v2 setup`). `POST /api/devices` with
+`{"name", "wrappedKey"}` adds the device, and the server keeps the wrapped key until
+the device has it. The code has the secret, and never goes to the server:
 
 ```
-ccopy1-<base64url of the UTF-8 JSON below>
+ccopy2-<base64url of the UTF-8 JSON below>
 
-{"v":1,"u":"https://clips.example.com","t":"<token>","k":"<content key>","n":"Work laptop","e":1796000000}
+{"v":2,"u":"https://clips.example.com","t":"<token>","k":"<secret>","n":"Work laptop","e":1796000000}
 ```
 
 A self-hosted server used directly on the network adds `"c"`.
 
 | Field | |
 |---|---|
-| `v` | Version, `1`. |
+| `v` | Version, `2`. |
 | `u` | The server's address, exactly as a browser writes it: `https://` and a host (and port), in lower case, without `:443`, a user name or a trailing dot. Apps refuse any other. |
 | `t` | The device's setup token, swapped for its own on first use. |
-| `k` | The content key, 32 bytes. |
+| `k` | The one-time secret, 32 bytes. |
 | `n` | The device's name: at most 40 characters, none of them invisible. |
 | `e` | When the setup token lapses if unused, in Unix seconds. |
 | `c` | Never for the Cloud. Only for a self-hosted server, at an address in its own certificate: the SHA-256 of its CA certificate (the DER), 32 bytes. `POST /api/devices` answers with it, as `"ca"`. |
@@ -410,12 +453,14 @@ With `c`, a device that the server's certificate isn't trusted on (by the
 system) trusts that CA by itself, for this server only: it takes the one with
 this fingerprint from `GET /ca.crt`, or from the certificates the server sends
 when connecting, and keeps it with its setup. If there's no such certificate,
-something else is answering, and it stops. Without `c` (from an older server),
-the computers' apps show the certificate's fingerprint for the person to check.
+something else is answering, and it stops.
 
 Phones get it as a QR code of `https://<server>/join#<code>`. The browser never
-sends the part after `#`, and the join page hands the code to the app as
-`ccopy://setup#<code>`. Computers paste the code into the app (or `ccopy setup`).
+sends the part after `#`. The link opens the app, or the join page hands the code to
+it ([Links to the apps](#links-to-the-apps)). Apps refuse an `https:` link that isn't
+`<u>/join`: one server's link with a code for another. Computers paste the code into
+the app; `ccopy setup` asks for it, or reads it from its input, never from the
+command line, where other programs could see it.
 
 A code can be somebody else's, who could then read what the device sends. So apps
 show the server's whole address before they connect. Once connected, before they
@@ -424,6 +469,14 @@ email address) unless the device is on it already, and whenever the device would
 leave another setup. (On Windows and Mac, which show no page before connecting,
 they ask on any new server; `ccopy` asks only before leaving another setup.) The answer "no" removes the device again (`DELETE /device`).
 Only the Cloud's own answer names an account, since another server could claim any.
+
+### Links to the apps
+
+| Link | Opens |
+|---|---|
+| `https://crosscopypaste.com/join#<code>`, `…/approve#<id>.<public key>` | On Android, the app itself, if it's installed: the site's `/.well-known/assetlinks.json` names the app's certificate, so no other app can take them. |
+| `intent://setup#<code>#Intent;scheme=ccopy;package=com.crosscopypaste;end` (and `unlock`) | The button on those pages, on Android: only this app. |
+| `ccopy://setup#<code>`, `ccopy://unlock#<id>.<public key>` | The same button elsewhere. |
 
 ## Purchases (Cloud)
 
@@ -510,11 +563,20 @@ Values are base64url unless marked hex.
 | Number on both screens | `614 742` |
 | Wrapped content key | `AAECAwQFBgcICQoLCIFXn4YxGH3heyrfu4-mdeO8rwYjGgvGQKOii_uU4j1NfL1q8XeSsbuQPDfhMZeu` |
 
+**A setup code's secret**
+
+| | |
+|---|---|
+| Secret (hex) | `606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f` |
+| Wrap key (hex) | `98a9af6c8abd3d4e2ab21d32cf79e95d3186c182a1e1b63bd82b33f60ea0902f` |
+| Wrapped content key | `AAECAwQFBgcICQoLm554W_ilCxLpsgT8u_T6HJ9vw8a1p-3A6Is1qtdm9nxkvI-y-ts5ZZu3FRVtqVNy` |
+
 **Content key and a clip** (every wrapped key above uses IV `AAECAwQFBgcICQoL`)
 
 | | |
 |---|---|
 | Content key | `39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA` |
+| Clip's first line | `{"at":1796000000000,"from":"Pixel 9","app":"android/0.3.0"}` |
 | Clip text | `Hello, 世界 👋` (11 characters) |
 | IV | `AAECAwQFBgcICQoL` |
-| Data | `WeCzm3KL6ov-kAiKK2slOmgyniQACCDvJXfkxio2yWov9A` |
+| Data | `aqe-gz-d-1h_MN8vl3vllcmJ1PjTNOgdQDFkareOnaUVov9iBh6NniuP558fHRUc5SjaARiNqtgHA3yE1gc048zLfhZKv66PpYNM3-Me4Po8EkTE8i1sfogVVi6aYw` |

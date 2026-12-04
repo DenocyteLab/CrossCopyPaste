@@ -20,11 +20,6 @@ class Settings(private val context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val caFile = File(context.filesDir, "ca.crt")
 
-    init {
-        // v0.1 kept a shared token for the whole server; it's no use now.
-        if (prefs.contains(OLD_TOKEN)) prefs.edit().remove(OLD_TOKEN).apply()
-    }
-
     val serverUrl: String get() = prefs.getString(KEY_URL, "") ?: ""
 
     /** "clips.example.com", for messages. */
@@ -114,18 +109,28 @@ class Settings(private val context: Context) {
             }.apply()
         }
 
-    /** Saves a completed setup (with the phone's own [token]), replacing any earlier one. */
-    fun saveSetup(code: SetupCode, token: String, device: DeviceInfo, ownCa: ByteArray?) {
+    /** Saves a completed setup (with the phone's own [token] and the content [key]), replacing any earlier one. */
+    fun saveSetup(code: SetupCode, token: String, key: ByteArray, device: DeviceInfo, ownCa: ByteArray?) {
+        val old = leaving()
         prefs.edit()
             .putString(KEY_URL, code.url)
             .putString(KEY_TOKEN, Sealer.encrypt(token))
-            .putString(KEY_CONTENT, Sealer.encrypt(code.key))
+            .putString(KEY_CONTENT, Sealer.encrypt(E2e.b64(key)))
             .putString(KEY_NAME, device.name.ifEmpty { code.name })
             .putString(KEY_VIA, device.via)
             .apply()
         account = device.account
         ca = ownCa
         lastClip = null
+        leave(old)
+    }
+
+    /** What this phone is about to leave, if it's set up. */
+    private fun leaving(): ServerClient? = if (isSetUp) runCatching { client() }.getOrNull() else null
+
+    /** Gives up this phone's place there, best effort: its owner sees it, and can remove it. */
+    private fun leave(old: ServerClient?) {
+        if (old != null) Clips.run({}) { old.signOut(); "" }
     }
 
     /**
@@ -151,6 +156,7 @@ class Settings(private val context: Context) {
 
     /** Saves a Cloud sign-in: this phone's own token and the content key, replacing any earlier setup. */
     fun saveCloud(session: CloudSession, email: String) {
+        val old = leaving()
         prefs.edit()
             .putString(KEY_URL, CloudApi.CLOUD_URL)
             .putString(KEY_TOKEN, Sealer.encrypt(session.token))
@@ -161,6 +167,7 @@ class Settings(private val context: Context) {
             .apply()
         ca = null
         lastClip = null
+        leave(old)
     }
 
     /**
@@ -183,7 +190,7 @@ class Settings(private val context: Context) {
     }
 
     /** A client for a setup code that isn't saved yet: with its setup token, or the [token] it was swapped for. */
-    fun client(code: SetupCode, token: String = code.token): ServerClient = ServerClient(code.url, token, code.keyBytes, app = appLabel(), caSha256 = code.caSha256)
+    fun client(code: SetupCode, token: String = code.token): ServerClient = ServerClient(code.url, token, app = appLabel(), caSha256 = code.caSha256)
 
     /** A ready client, or a [AppException] saying what's missing. */
     fun client(): ServerClient {
@@ -193,7 +200,7 @@ class Settings(private val context: Context) {
         if (token == null || key == null) {
             throw AppException("This phone's keys can't be read any more. Set it up again.", AppException.Kind.REVOKED)
         }
-        return ServerClient(serverUrl, token, key, ca, appLabel())
+        return ServerClient(serverUrl, token, key, ca, appLabel(), name = deviceName)
     }
 
     /** "android/0.2.0", sent so the web UI knows which app this is. */
@@ -215,7 +222,6 @@ class Settings(private val context: Context) {
         const val KEY_LAST_FROM = "last_from"
         const val KEY_LAST_APP = "last_from_app"
         const val KEY_LAST_CHARS = "last_chars"
-        const val OLD_TOKEN = "token_encrypted"
         const val KEY_PASSKEY = "passkey:"
         const val KEY_EMAIL = "cloud_email"
         const val KEY_PLAN = "cloud_plan"

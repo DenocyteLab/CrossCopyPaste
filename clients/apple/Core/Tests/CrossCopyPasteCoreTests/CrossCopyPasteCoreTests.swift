@@ -1,3 +1,8 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import XCTest
 @testable import CrossCopyPasteCore
@@ -7,28 +12,60 @@ import XCTest
 final class E2ETests: XCTestCase {
     let key = Base64URL.decode("39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA")!
 
+    let text = "Hello, 世界 👋"
+    let header = E2E.Header(at: 1_796_000_000_000, from: "Pixel 9", app: "android/0.3.0")
+    var sent: Date { Date(timeIntervalSince1970: Double(header.at) / 1000) }
+
     func testDecryptsTheVectorClip() throws {
-        XCTAssertEqual(try E2E.open(iv: "AAECAwQFBgcICQoL", data: "WeCzm3KL6ov-kAiKK2slOmgyniQACCDvJXfkxio2yWov9A", key: key), "Hello, 世界 👋")
+        let got = try E2E.open(iv: "AAECAwQFBgcICQoL", data: "aqe-gz-d-1h_MN8vl3vllcmJ1PjTNOgdQDFkareOnaUVov9iBh6NniuP558fHRUc5SjaARiNqtgHA3yE1gc048zLfhZKv66PpYNM3-Me4Po8EkTE8i1sfogVVi6aYw", key: key, now: sent, maxAge: 60)
+        XCTAssertEqual(got, E2E.Opened(header: header, text: text))
     }
 
     func testSealsClipsThatOpenAgain() throws {
-        let a = try E2E.seal("Hello, 世界 👋", key: key)
-        let b = try E2E.seal("Hello, 世界 👋", key: key)
+        let a = try E2E.seal(text, key: key, header: header)
+        let b = try E2E.seal(text, key: key, header: header)
         XCTAssertNotEqual(a.iv, b.iv, "a fresh IV every time")
         XCTAssertEqual(Base64URL.decode(a.iv)?.count, 12)
         XCTAssertEqual(a.chars, 11)
-        XCTAssertEqual(try E2E.open(iv: a.iv, data: a.data, key: key), "Hello, 世界 👋")
+        XCTAssertEqual(try E2E.open(iv: a.iv, data: a.data, key: key, now: sent, maxAge: 60), E2E.Opened(header: header, text: text))
     }
 
     func testRefusesOtherKeysAndTampering() throws {
-        let sealed = try E2E.seal("not for you", key: key)
-        XCTAssertThrowsError(try E2E.open(iv: sealed.iv, data: sealed.data, key: Data(repeating: 7, count: 32))) {
+        let sealed = try E2E.seal("not for you", key: key, header: header)
+        XCTAssertThrowsError(try E2E.open(iv: sealed.iv, data: sealed.data, key: Data(repeating: 7, count: 32), now: sent, maxAge: 60)) {
             XCTAssertEqual($0 as? AppError, .decrypt)
         }
         var data = Base64URL.decode(sealed.data)!
         data[0] ^= 1
-        XCTAssertThrowsError(try E2E.open(iv: sealed.iv, data: Base64URL.encode(data), key: key))
-        XCTAssertThrowsError(try E2E.open(iv: "!!", data: sealed.data, key: key))
+        XCTAssertThrowsError(try E2E.open(iv: sealed.iv, data: Base64URL.encode(data), key: key, now: sent, maxAge: 60))
+        XCTAssertThrowsError(try E2E.open(iv: "!!", data: sealed.data, key: key, now: sent, maxAge: 60))
+    }
+
+    /// The server may have kept a clip: it's only opened for a while.
+    func testOldClipsAreRefused() throws {
+        let sealed = try E2E.seal(text, key: key, header: header)
+        for after in [0.0, 60, -60] {
+            XCTAssertEqual(try E2E.open(iv: sealed.iv, data: sealed.data, key: key, now: sent.addingTimeInterval(after), maxAge: 60).text, text)
+        }
+        for after in [61.0, -61] {
+            XCTAssertThrowsError(try E2E.open(iv: sealed.iv, data: sealed.data, key: key, now: sent.addingTimeInterval(after), maxAge: 60)) {
+                guard case .message(let m)? = $0 as? AppError else { return XCTFail("\($0)") }
+                XCTAssertTrue(m.contains("too old"))
+            }
+        }
+    }
+
+    func testTheHeaderIsChecked() throws {
+        func open(_ plain: String) throws -> E2E.Opened {
+            let box = try AES.GCM.seal(Data(plain.utf8), using: SymmetricKey(data: key), nonce: AES.GCM.Nonce(data: Data(count: 12)), authenticating: Data("ccopy v2 clip".utf8))
+            return try E2E.open(iv: Base64URL.encode(Data(count: 12)), data: Base64URL.encode(box.ciphertext + box.tag), key: key, now: Date(timeIntervalSince1970: 0), maxAge: 60)
+        }
+        for bad in ["hi", "\nhi", "{}\nhi", #"{"at":"1","from":"x","app":""}"# + "\nhi", #"{"at":1.5,"from":"x","app":""}"# + "\nhi",
+                    String(repeating: " ", count: 300) + #"{"at":1,"from":"x","app":""}"# + "\nhi"] {
+            XCTAssertThrowsError(try open(bad), bad)
+        }
+        let got = try open(#"{"at":1,"from":"a\u202eb\u0007"# + String(repeating: "c", count: 60) + #"","app":"Bad App"}"# + "\nline 1\nline 2")
+        XCTAssertEqual(got, E2E.Opened(header: E2E.Header(at: 1, from: "ab" + String(repeating: "c", count: 38), app: ""), text: "line 1\nline 2"))
     }
 
     func testBase64URL() {
@@ -47,11 +84,11 @@ final class E2ETests: XCTestCase {
 
 final class SetupCodeTests: XCTestCase {
     func encode(_ o: [String: Any]) -> String {
-        "ccopy1-" + Base64URL.encode(try! JSONSerialization.data(withJSONObject: o))
+        "ccopy2-" + Base64URL.encode(try! JSONSerialization.data(withJSONObject: o))
     }
 
     var good: [String: Any] {
-        ["v": 1, "u": "https://clips.example.com", "t": "tok-ABC_123", "k": "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", "n": "Ana’s phone 📱", "e": 1_800_000_000]
+        ["v": 2, "u": "https://clips.example.com", "t": "tok-ABC_123", "k": "39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA", "n": "Ana’s phone 📱", "e": 1_800_000_000]
     }
 
     func testReadsCodesAndLinks() throws {
@@ -63,7 +100,15 @@ final class SetupCodeTests: XCTestCase {
             XCTAssertEqual(c.token, "tok-ABC_123")
             XCTAssertEqual(c.name, "Ana’s phone 📱")
             XCTAssertEqual(c.expires, Date(timeIntervalSince1970: 1_800_000_000))
-            XCTAssertEqual(c.key.count, 32)
+            XCTAssertEqual(c.secret.count, 32)
+        }
+    }
+
+    /// A link to one server with a code for another: somebody put it together.
+    func testLinksAreForTheirOwnServer() {
+        let code = encode(good)
+        for link in ["https://crosscopypaste.com/join#", "https://clips.example.com/other#", "https://clips.example.com.evil.example/join#", "HTTPS://evil.example/join#"] {
+            XCTAssertNil(SetupCode.parse(link + code), link)
         }
     }
 
@@ -101,9 +146,9 @@ final class SetupCodeTests: XCTestCase {
             return encode(o)
         }
         for bad: String? in [
-            nil, "", "hello", "ccopy1-", "ccopy1-not json!",
-            "ccopy2-" + encode(good).dropFirst(5),
-            with("v", 2), with("u", "http://insecure.example"), with("u", "https://h/path"),
+            nil, "", "hello", "ccopy2-", "ccopy2-not json!",
+            "ccopy1-" + encode(good).dropFirst(7),
+            with("v", 1), with("u", "http://insecure.example"), with("u", "https://h/path"),
             with("k", "c2hvcnQ"), with("e", "soon"), with("t", ""), with("n", nil), with("c", "c2hvcnQ"),
             with("e", -1), with("n", String(repeating: "x", count: 41)), with("n", "a\u{202e}b"),
             encode(good.merging(["u": "https://crosscopypaste.com", "c": good["k"]!]) { $1 }),
@@ -117,9 +162,9 @@ final class LabelsTests: XCTestCase {
     func testWording() {
         XCTAssertEqual(Labels.chars(1), "1 character")
         XCTAssertEqual(Labels.chars(1204), "1,204 characters")
-        XCTAssertEqual(Labels.app("windows/0.2.0"), "Windows app")
+        XCTAssertEqual(Labels.app("windows/0.3.0"), "Windows app")
         XCTAssertEqual(Labels.app("ios"), "iPhone app")
-        XCTAssertEqual(Labels.app("macos/0.2.0"), "Mac app")
+        XCTAssertEqual(Labels.app("macos/0.3.0"), "Mac app")
         XCTAssertNil(Labels.app(nil))
         XCTAssertEqual(Labels.left(45), "45 s")
         XCTAssertEqual(Labels.left(8 * 60), "8 min")
@@ -141,9 +186,7 @@ final class LabelsTests: XCTestCase {
 /// A round trip against a real server when CCOPY_IT_SETUP_CODE (a fresh code for
 /// a new device) is set.
 final class CertificateTests: XCTestCase {
-    func testFingerprintsAndPEM() {
-        // SHA-256 of nothing, as the server would print it.
-        XCTAssertEqual(Client.fingerprint(Data()), "E3:B0:C4:42:98:FC:1C:14:9A:FB:F4:C8:99:6F:B9:24:27:AE:41:E4:64:9B:93:4C:A4:95:99:1B:78:52:B8:55")
+    func testPEM() {
         let pem = "-----BEGIN CERTIFICATE-----\nAAEC\nAwQ=\n-----END CERTIFICATE-----\n"
         XCTAssertEqual(Client.der(fromPEM: Data(pem.utf8)), Data([0, 1, 2, 3, 4]))
         XCTAssertNil(Client.der(fromPEM: Data("not a certificate".utf8)))
@@ -155,11 +198,12 @@ final class LiveServerTests: XCTestCase {
         guard let code = SetupCode.parse(ProcessInfo.processInfo.environment["CCOPY_IT_SETUP_CODE"]) else {
             throw XCTSkip("set CCOPY_IT_SETUP_CODE to a fresh setup code to test against a server")
         }
-        let setup = Client(server: code.url, token: code.token, key: code.key, app: "ios/test")
+        let setup = Client(server: code.url, token: code.token, app: "ios/test")
         let claimed = try await setup.claim()
         XCTAssertEqual(claimed.device.name, code.name)
         XCTAssertNotEqual(claimed.token, code.token)
-        let client = setup.with(token: claimed.token)
+        let key = try CloudKeys.setupKey(secret: code.secret, wrapped: claimed.wrappedKey)
+        let client = Client(server: code.url, token: claimed.token, key: key, app: "ios/test", name: "Test iPhone")
         let me = try await client.device()
         XCTAssertEqual(me.name, code.name)
         XCTAssertTrue(["local", "web"].contains(me.via ?? ""), "via: \(me.via ?? "none")")
@@ -179,7 +223,7 @@ final class LiveServerTests: XCTestCase {
         XCTAssertEqual(got?.from, "Test iPhone")
         XCTAssertEqual(got?.fromApp, "ios/test")
         do {
-            _ = try await Client(server: code.url, token: "not-a-token", key: code.key, app: "ios/test").device()
+            _ = try await Client(server: code.url, token: "not-a-token", key: key, app: "ios/test").device()
             XCTFail("a wrong token worked")
         } catch {
             XCTAssertEqual(error as? AppError, .revoked)

@@ -125,3 +125,27 @@ Each code works once and expires after 10 minutes. App downloads:
 - **The page doesn't load through Cloudflare**: check that the tunnel shows
   Healthy and that certificate verification is disabled for the route. A 502
   error usually means the server's address or port in the route is wrong.
+
+## What the log says
+
+Besides each request, the log has a line for each thing that went wrong. These
+lines start with `problem`, then what happened, then the details:
+
+```
+problem clip-too-big account=7f3c2a91-… device=a1b2c3d4e5f60718 bytes=23456 limit=16384
+```
+
+| Line | What happened |
+|---|---|
+| `problem clip-too-big` | A device sent a clip over the size limit (`CCOPY_MAX_BYTES`). The device was told. |
+| `problem clip-expired` | A clip waited until its time ran out (`CCOPY_TTL`), and no device received it. |
+| `problem device-limit` | A device couldn't be added: the server already has as many as it allows (`CCOPY_MAX_DEVICES`). |
+| `problem setup-code-refused` | Someone used a setup code that was wrong, already used, or too old. |
+| `problem sign-in-slowed` | Several wrong tries in a row: signing in now waits a while before the next try. |
+| `problem server-error` | Something went wrong on the server itself. `error=` says what. |
+
+The lines name accounts and devices only by their ID. They never show a
+device's name, an email address, an IP address, or anything from a clip.
+
+A `stats` line says how many clips are waiting, and how much memory they use.
+It's written once a minute, but only when the numbers changed.

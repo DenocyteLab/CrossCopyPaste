@@ -81,6 +81,9 @@ func New(opts Options) (*Server, error) {
 		localHosts: opts.LocalHosts,
 	}
 	s.live.Store(&Live{Price: opts.Price, Contact: opts.Contact, TTL: opts.TTL, ClipBudget: opts.ClipBudget})
+	s.store.expired = func(account, from string, bytes int64) {
+		s.problem("clip-expired", "account", account, "device", from, "bytes", bytes)
+	}
 	if s.serverKey, err = store.ServerKey(); err != nil {
 		store.Close()
 		return nil, err
@@ -164,6 +167,7 @@ func (s *Server) Run(ctx context.Context) {
 			err = s.db.Flush()
 		case <-lapsed.C:
 			err = s.db.PruneDevices()
+			s.logStats()
 		case <-prune.C:
 			err = errors.Join(s.db.PruneSessions(), s.db.PruneBrowsers(), s.db.PruneCodes())
 		case <-ctx.Done():

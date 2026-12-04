@@ -395,6 +395,7 @@ func (s *Server) signedInAs(w http.ResponseWriter, r *http.Request, acct db.Acco
 	d, token, err := s.db.AddSignedInDevice(acct.ID, name, s.installID(acct.ID, device.Install), deviceLimit(l.Devices))
 	switch {
 	case errors.Is(err, db.ErrTooManyDevices):
+		s.problem("device-limit", "account", acct.ID, "limit", l.Devices)
 		// The password was right, so the app may show which devices
 		// fill the plan (it has no session to ask with).
 		var devices []deviceJSON
@@ -443,8 +444,13 @@ func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // internalError logs err and answers 500 without its details.
+// The request log's problem line says what it was (logRequests).
 func (s *Server) internalError(w http.ResponseWriter, err error) {
-	s.logf("error: %v", err)
+	if rec, ok := w.(*statusRecorder); ok {
+		rec.err = err
+	} else {
+		s.logf("error: %v", err)
+	}
 	apiError(w, http.StatusInternalServerError, "something went wrong on the server: try again")
 }
 
@@ -536,6 +542,7 @@ func (s *Server) apiAddDevice(w http.ResponseWriter, r *http.Request, acct strin
 	d, token, err := s.db.AddDevice(acct, name, req.WrappedKey, deviceLimit(l.Devices))
 	switch {
 	case errors.Is(err, db.ErrTooManyDevices):
+		s.problem("device-limit", "account", acct, "limit", l.Devices)
 		s.tooManyDevices(w, plan, l.Devices)
 		return
 	case err != nil:
@@ -603,12 +610,14 @@ func (s *Server) apiGetClip(w http.ResponseWriter, r *http.Request, acct string)
 
 func (s *Server) apiPutClip(w http.ResponseWriter, r *http.Request, acct string) {
 	_, l := s.plan(acct)
-	c, ok := s.readClip(w, r, l.ClipBytes)
+	c, ok := s.readClip(w, r, l.ClipBytes, acct, "web")
 	if !ok {
 		return
 	}
+	size := c.size()
+	c.From = "web"
 	if err := s.store.Put(acct, c); err != nil {
-		storeFull(w)
+		s.storeFull(w, acct, "web", size)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -16,6 +16,7 @@ type Clip struct {
 	Data  []byte
 	Chars int
 	At    time.Time
+	From  string // the device that sent it (its ID), or "web": for the log
 }
 
 func (c *Clip) size() int64 { return int64(len(c.IV) + len(c.Data)) }
@@ -34,11 +35,15 @@ type Store struct {
 	now    func() time.Time
 	slots  map[string]*slot // account ID -> its clip
 	used   int64            // bytes held now
+	// expired, if set, hears of each clip that ran out before any device
+	// received it.
+	expired func(account, from string, bytes int64)
 }
 
 type slot struct {
-	clip  *Clip
-	timer *time.Timer
+	clip     *Clip
+	timer    *time.Timer
+	received bool // a device has had it
 }
 
 func NewStore(ttl time.Duration, budget int64) *Store {
@@ -75,7 +80,7 @@ func (s *Store) Put(account string, c Clip) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if now := s.slots[account]; now != nil && now.clip == cur {
-			s.clearLocked(account)
+			s.expireLocked(account)
 		}
 	})
 	return nil
@@ -90,13 +95,39 @@ func (s *Store) Get(account string) (Clip, bool) {
 		return Clip{}, false
 	}
 	if s.now().Sub(sl.clip.At) >= s.ttl {
-		s.clearLocked(account)
+		s.expireLocked(account)
 		return Clip{}, false
 	}
 	c := *sl.clip
 	c.IV = slices.Clone(sl.clip.IV)
 	c.Data = slices.Clone(sl.clip.Data)
 	return c, true
+}
+
+// Received notes that a device has had an account's clip, so it didn't run
+// out unreceived.
+func (s *Store) Received(account string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sl := s.slots[account]; sl != nil {
+		sl.received = true
+	}
+}
+
+// Stats is how many clips are waiting, the bytes they take, and the budget.
+func (s *Store) Stats() (clips int, used, budget int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.slots), s.used, s.budget
+}
+
+// expireLocked drops a clip whose time ran out, telling expired if no
+// device had it.
+func (s *Store) expireLocked(account string) {
+	if sl := s.slots[account]; sl != nil && !sl.received && s.expired != nil {
+		s.expired(account, sl.clip.From, sl.clip.size())
+	}
+	s.clearLocked(account)
 }
 
 // ExpiresIn is how long c has left.

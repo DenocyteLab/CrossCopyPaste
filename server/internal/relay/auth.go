@@ -162,7 +162,7 @@ func (a *Auth) CheckSetupCode(code string) error {
 	}
 	a.setupRetryAfter = now.Add(setupRetryDelay)
 	a.setupFailures++
-	a.logf("a wrong setup code was entered (%d of %d)", a.setupFailures, maxSetupFailures)
+	a.logf("%s", problemLine("setup-code-refused", "reason", "wrong", "tries", a.setupFailures, "of", maxSetupFailures))
 	if a.setupFailures >= maxSetupFailures {
 		a.newSetupCodeLocked("the old one was tried too many times")
 	}
@@ -231,6 +231,10 @@ func (a *Auth) VerifySignature(purpose, account, client string, pub ed25519.Publ
 	}
 	if !ed25519.Verify(pub, proofMessage(purpose, challenge), sig) || !real {
 		a.guard.failed(account, client, now)
+		// Past the free tries, a real account's sign-in slows down: say so.
+		if wait := a.guard.wait(account, client, now); real && wait > loginRetryDelay {
+			a.logf("%s", problemLine("sign-in-slowed", "account", account, "wait", wait.Round(time.Second)))
+		}
 		return errBadSignature
 	}
 	a.guard.succeeded(account, client, now)

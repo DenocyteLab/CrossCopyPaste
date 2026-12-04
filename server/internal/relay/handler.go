@@ -57,7 +57,9 @@ type Server struct {
 	hasWebUI bool
 	cloud    bool                 // Cross Copy Paste Cloud, not self-hosted
 	live     atomic.Pointer[Live] // what can change while it runs (SetLive)
-	maxBytes int64
+	// lastStats is the stats line last logged (by Run, every minute).
+	lastStats string
+	maxBytes  int64
 	// maxDevices is how many devices a self-hosted server allows; 0 = no limit.
 	maxDevices int
 	caPEM      []byte
@@ -182,19 +184,21 @@ func (s *Server) deviceGetClip(w http.ResponseWriter, r *http.Request, d db.Devi
 	}
 	if r.Method != http.MethodHead && r.URL.Query().Get("peek") == "" {
 		s.db.RecordAction(d.ID, "received", c.Chars)
+		s.store.Received(d.AccountID)
 	}
 	writeJSON(w, http.StatusOK, s.clipReply(c))
 }
 
 func (s *Server) devicePutClip(w http.ResponseWriter, r *http.Request, d db.Device) {
 	_, l := s.plan(d.AccountID)
-	c, ok := s.readClip(w, r, l.ClipBytes)
+	c, ok := s.readClip(w, r, l.ClipBytes, d.AccountID, d.ID)
 	if !ok {
 		return
 	}
-	chars := c.Chars
+	chars, size := c.Chars, c.size()
+	c.From = d.ID
 	if err := s.store.Put(d.AccountID, c); err != nil {
-		storeFull(w)
+		s.storeFull(w, d.AccountID, d.ID, size)
 		return
 	}
 	s.db.RecordAction(d.ID, "sent", chars)
@@ -203,7 +207,8 @@ func (s *Server) devicePutClip(w http.ResponseWriter, r *http.Request, d db.Devi
 
 // storeFull answers when the server holds as many clips as its memory budget
 // allows.
-func storeFull(w http.ResponseWriter) {
+func (s *Server) storeFull(w http.ResponseWriter, account, from string, size int64) {
+	s.problem("memory-full", "account", account, "device", from, "bytes", size)
 	w.Header().Set("Retry-After", "60")
 	apiError(w, http.StatusServiceUnavailable, errStoreFull.Error())
 }
@@ -234,6 +239,7 @@ func (s *Server) deviceClaim(w http.ResponseWriter, r *http.Request) {
 		s.suspendedError(w)
 		return
 	case errors.Is(err, db.ErrUnknownSetup):
+		s.problem("setup-code-refused", "reason", "used-or-expired")
 		w.Header().Set("WWW-Authenticate", `Bearer realm="ccopy"`)
 		apiError(w, http.StatusUnauthorized, "this setup code was already used, or it expired: add the device again in the web UI")
 		return
@@ -386,7 +392,9 @@ func (s *Server) clipReply(c Clip) clipReply {
 
 // readClip reads and checks an encrypted clip from the request body: at
 // most limit bytes of text, and its header.
-func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64) (Clip, bool) {
+// readClip reads a clip that an account's device (or "web") sends, at most
+// limit bytes.
+func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64, account, from string) (Clip, bool) {
 	if !isJSONBody(r) {
 		apiError(w, http.StatusUnsupportedMediaType, `send the clip as JSON: {"iv": "...", "data": "..."}`)
 		return Clip{}, false
@@ -394,6 +402,7 @@ func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64) (
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, (limit+headerSize+tagSize)*4/3+1024)) // base64 and JSON overhead
 	if err != nil {
 		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+			s.problem("clip-too-big", "account", account, "device", from, "limit", limit)
 			tooLarge(w, limit)
 			return Clip{}, false
 		}
@@ -411,6 +420,7 @@ func (s *Server) readClip(w http.ResponseWriter, r *http.Request, limit int64) (
 	case len(in.Data) <= tagSize:
 		apiError(w, http.StatusBadRequest, "the clip is empty")
 	case int64(len(in.Data)-headerSize-tagSize) > limit:
+		s.problem("clip-too-big", "account", account, "device", from, "bytes", len(in.Data)-headerSize-tagSize, "limit", limit)
 		tooLarge(w, limit)
 	case in.Chars < 0 || int64(in.Chars) > limit:
 		apiError(w, http.StatusBadRequest, "chars is out of range")
@@ -499,6 +509,7 @@ func logPath(p string) string {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	err    error // what went wrong, for a 500 (internalError)
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -520,6 +531,13 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		quiet := r.URL.Path != "/clip" && r.URL.Path != "/device" &&
 			(!strings.HasPrefix(r.URL.Path, "/api/") || r.Method == http.MethodGet)
+		if rec.status >= 500 {
+			kv := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", rec.status}
+			if rec.err != nil {
+				kv = append(kv, "error", rec.err.Error())
+			}
+			s.problem("server-error", kv...)
+		}
 		if quiet && rec.status < 400 {
 			return
 		}

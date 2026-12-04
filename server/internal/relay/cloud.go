@@ -153,7 +153,7 @@ func (s *Server) mailWorker() {
 	for m := range s.mailq {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		if err := s.mailer.Send(ctx, m); err != nil {
-			s.logf("error: sending the %s email: %s", m.Kind, mailer.Masked(err.Error(), m.To))
+			s.problem("email-failed", "email", m.Kind, "error", mailer.Masked(err.Error(), m.To))
 		}
 		cancel()
 	}

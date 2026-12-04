@@ -23,6 +23,9 @@ const (
 	Passkey Kind = "passkey" // a passkey was added
 	SignIn  Kind = "sign-in" // the account was signed in to
 	Barred  Kind = "barred"  // someone tried to create an account with an address that can't have one
+
+	ConfirmEmail Kind = "confirm-email" // the link that moves an account to a new address
+	EmailChanged Kind = "email-changed" // to the old address: the account moved to a new one
 )
 
 // Message is one email to send.
@@ -36,7 +39,9 @@ type Message struct {
 	Name     string    // Passkey: what it's called in the account, like "iCloud Keychain"; SignIn: the device, like "Pixel 9" or "Chrome on Windows"
 	How      string    // SignIn: "Password", "Passkey" or "Setup code"
 	Barred   bool      // Deleted: the address can't be used for a new account
-	Contact  string    // Barred, and Deleted when Barred: the address for questions ("" for none)
+	Contact  string    // Barred, Deleted when Barred, EmailChanged: the address for questions ("" for none)
+	Address  string    // ConfirmEmail: the account's address now; EmailChanged: its new one
+	Token    string    // ConfirmEmail: the token in the link that makes the change
 }
 
 // Sender sends emails.
@@ -53,6 +58,9 @@ type Log struct {
 func (l Log) Send(_ context.Context, m Message) error {
 	subject := Subject(m)
 	l.Logf("email (not sent: no email service is set up) to %s: %q", maskAddress(m.To), subject)
+	if m.Token != "" {
+		l.Logf("its link: /confirm-email#%s", m.Token)
+	}
 	return nil
 }
 

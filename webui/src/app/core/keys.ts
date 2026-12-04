@@ -251,7 +251,7 @@ export async function unwrapContentKey(wrapped: string, wrap: CryptoKey): Promis
 
 /** What a signature is for: one made for one thing is no good for another. */
 export type Purpose =
-  'login' | 'change-password' | 'delete-account' | 'add-passkey' | 'change-secret';
+  'login' | 'change-password' | 'delete-account' | 'add-passkey' | 'change-secret' | 'change-email';
 
 /** Signs a challenge from the server. */
 export async function signChallenge(

@@ -14,6 +14,7 @@ import { day, usedOn } from '../../core/format';
 import { passkeysSupported } from '../../core/passkeys';
 import { Session } from '../../core/session';
 import { clipWords } from '../../core/words';
+import { ChangeEmailDialog } from '../../dialogs/change-email-dialog';
 import { ChangePasswordDialog } from '../../dialogs/change-password-dialog';
 import { ConfirmPasskeyDialog } from '../../dialogs/confirm-passkey-dialog';
 import { DeleteAccountDialog } from '../../dialogs/delete-account-dialog';
@@ -140,6 +141,28 @@ import { cloudError } from './errors';
     .error {
       margin: 0;
     }
+    .waiting {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      font-size: 14px;
+    }
+    .waiting > ccopy-icon {
+      color: var(--warn-text);
+      margin-top: 1px;
+    }
+    .waiting strong {
+      overflow-wrap: anywhere;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
     .passkey {
       display: flex;
       align-items: center;
@@ -185,10 +208,55 @@ import { cloudError } from './errors';
             <div class="label">Email</div>
             <div class="value">{{ email() }}</div>
           </div>
+          <button
+            type="button"
+            class="btn"
+            [disabled]="!!nextEmailChange()"
+            [attr.aria-describedby]="nextEmailChange() ? 'email-next' : null"
+            (click)="changeEmail()"
+          >
+            <ccopy-icon name="mail" [size]="18" />Change email
+          </button>
           <button type="button" class="btn" (click)="session.signOut()">
             <ccopy-icon name="logout" [size]="18" />Sign out
           </button>
         </div>
+        @if (emailChange(); as change) {
+          <div class="waiting" role="status">
+            <ccopy-icon name="mail" [size]="20" />
+            <span
+              >Waiting for you to confirm <strong>{{ change.email }}</strong>. Open the link we sent
+              there, within 24 hours.</span
+            >
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="emailBusy()" (click)="resendEmail()">
+              Send again
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              [disabled]="emailBusy()"
+              (click)="cancelEmailChange()"
+            >
+              Cancel the change
+            </button>
+          </div>
+        } @else if (nextEmailChange(); as next) {
+          <p id="email-next" class="text">
+            You can change your email once a month. Next change: {{ next }}.
+          </p>
+        }
+        @if (emailSent()) {
+          <p class="ok" role="status">
+            <ccopy-icon name="check" [size]="16" />Sent. Check that inbox.
+          </p>
+        }
+        @if (emailError()) {
+          <p class="error" role="alert">
+            <ccopy-icon name="alert" [size]="16" /><span>{{ emailError() }}</span>
+          </p>
+        }
       </section>
 
       <section class="card" aria-labelledby="plan-title">
@@ -325,6 +393,22 @@ export class Account {
   private readonly serverNow = signal(Date.now());
   protected readonly passkeyAdded = signal(false);
   protected readonly passkeyError = signal('');
+  /** A new address waiting for its link to be opened. */
+  protected readonly emailChange = computed(() => this.status()?.emailChange ?? null);
+  /** When the address may change again, if not yet (once a month). */
+  protected readonly nextEmailChange = computed(() => {
+    const t = this.status()?.emailChangeAfter;
+    return t
+      ? new Date(t).toLocaleDateString(undefined, {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        })
+      : '';
+  });
+  protected readonly emailBusy = signal(false);
+  protected readonly emailSent = signal(false);
+  protected readonly emailError = signal('');
   protected readonly passwordChanged = computed(() => {
     const t = this.status()?.passwordChanged;
     return t ? day(Date.parse(t)) : '';
@@ -432,6 +516,45 @@ export class Account {
       this.changed.set(!!ok);
       if (ok && this.passkeysOn) await this.loadPasskeys(); // one may have been used
     });
+  }
+
+  protected changeEmail(): void {
+    this.emailSent.set(false);
+    this.emailError.set('');
+    const ref = this.dialog.open<boolean>(ChangeEmailDialog, {
+      ...dialogOptions,
+      injector: this.injector,
+      autoFocus: '#new-email',
+      ariaLabelledBy: 'email-title',
+      data: { passkeys: this.canUsePasskeys() },
+    });
+    ref.closed.subscribe((sent) => this.emailSent.set(!!sent));
+  }
+
+  /** Sends the waiting change's link again: the old link stops working. */
+  protected async resendEmail(): Promise<void> {
+    await this.emailStep(() => this.session.authed(() => this.api.resendEmailChange()), true);
+  }
+
+  /** Drops the waiting change: its link stops working. */
+  protected async cancelEmailChange(): Promise<void> {
+    await this.emailStep(() => this.session.authed(() => this.api.cancelEmailChange()), false);
+  }
+
+  private async emailStep(step: () => Promise<unknown>, sent: boolean): Promise<void> {
+    if (this.emailBusy()) return;
+    this.emailBusy.set(true);
+    this.emailSent.set(false);
+    this.emailError.set('');
+    try {
+      await step();
+      await this.session.refreshStatus();
+      this.emailSent.set(sent);
+    } catch (e) {
+      this.emailError.set(cloudError(e));
+    } finally {
+      this.emailBusy.set(false);
+    }
   }
 
   protected deleteAccount(): void {

@@ -23,18 +23,20 @@ type Account struct {
 	PasswordChanged time.Time
 	// Suspended is when the Cloud account was suspended; zero: it isn't.
 	Suspended time.Time
+	// EmailChanged is when its owner last changed its address; zero: never.
+	EmailChanged time.Time
 }
 
-const accountColumns = `id, coalesce(email, ''), kdf, login_key, wrapped_key, plan, password_changed, suspended`
+const accountColumns = `id, coalesce(email, ''), kdf, login_key, wrapped_key, plan, password_changed, suspended, email_changed`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
-	var changed, suspended sql.NullInt64
-	err := row.Scan(&a.ID, &a.Email, &a.KDF, &a.LoginKey, &a.WrappedKey, &a.Plan, &changed, &suspended)
+	var changed, suspended, emailChanged sql.NullInt64
+	err := row.Scan(&a.ID, &a.Email, &a.KDF, &a.LoginKey, &a.WrappedKey, &a.Plan, &changed, &suspended, &emailChanged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
-	a.PasswordChanged, a.Suspended = fromMs(changed), fromMs(suspended)
+	a.PasswordChanged, a.Suspended, a.EmailChanged = fromMs(changed), fromMs(suspended), fromMs(emailChanged)
 	return a, err
 }
 

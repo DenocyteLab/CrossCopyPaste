@@ -306,6 +306,19 @@ export class Session {
     await this.refreshStatus().catch(() => undefined); // when it changed
   }
 
+  /**
+   * Starts moving the account to a new address, after checking the password
+   * (or, with null, a passkey). A link goes there; nothing changes until it's opened.
+   */
+  async changeEmail(email: string, password: string | null): Promise<void> {
+    const proof =
+      password === null
+        ? await this.passkeyProof('change-email')
+        : await this.signedByPassword('change-email', password);
+    await this.authed(() => this.api.changeEmail(proof, email));
+    await this.refreshStatus();
+  }
+
   /** Deletes the account, after checking the password (or, with null, a passkey). */
   async deleteAccount(password: string | null): Promise<void> {
     const proof =
@@ -651,11 +664,16 @@ export class Session {
     );
   }
 
-  private async refreshStatus(): Promise<void> {
+  /** Loads the server's status again (after a change made elsewhere, say). */
+  async refreshStatus(): Promise<void> {
     const s = await this.api.status();
     this.status.set(s);
     this.version.set(s.version);
-    if (s.email) this.email = s.email;
+    if (s.email && s.signedIn && s.email !== this.email) {
+      this.email = s.email;
+      // The address changed: this browser signs in again by itself with the new one.
+      if (this.remembered && this.keys) await saveKeys(this.keys, s.email).catch(() => undefined);
+    }
   }
 
   private async start(): Promise<void> {
@@ -670,7 +688,14 @@ export class Session {
     this.keys = { signing: stored.signing, content: stored.content };
     this.email = stored.email ?? this.email;
     this.remembered = true;
-    if (s.signedIn) return;
+    if (s.signedIn) {
+      // The account's address changed since: sign in again by itself with the new one.
+      if (s.email && s.email !== this.email) {
+        this.email = s.email;
+        await saveKeys(this.keys, s.email).catch(() => undefined);
+      }
+      return;
+    }
     try {
       // Signed in with a passkey: that session has ended, so ask for it again.
       if (!stored.signing) throw new ApiError(401, 'Sign in again.');

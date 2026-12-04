@@ -247,9 +247,10 @@ A signature is good for one thing. It's over the UTF-8 bytes of
 | `delete-account` | `DELETE /api/account`, `DELETE /device/account` |
 | `add-passkey` | `POST /api/passkeys/start` |
 | `change-secret` | `POST /api/secret` (self-hosted) |
+| `change-email` | `POST /api/account/email` |
 
 Signed in to the web UI, a passkey can stand in for the signature when changing the
-password, deleting the account or adding a passkey. Ask `POST
+password or the email address, deleting the account or adding a passkey. Ask `POST
 /api/passkey/confirm/start` with `{"purpose"}` → `{"publicKey": ...}` (the account's
 passkeys only), and send `{"passkey": <answer>}`. That answer, too, is good for that
 purpose alone.
@@ -281,6 +282,24 @@ ones in a day, for one address and purpose, none works until the day is over
   email says the password was changed (and from which app, by `X-Ccopy-App`).
   A wrong current password gets `403` "wrong password" (not `401`: the
   session is still good).
+- **Change the email address** (signed in):
+  1. `POST /api/account/email` with `{"email"}` and a fresh [proof](#proofs)
+     → `202 {"emailChange": {"email", "expires"}}`. A link goes to the new
+     address. Nothing changes until it's opened. It works once, for 24 hours.
+  2. The link is `/confirm-email#<token>`. That page sends
+     `POST /api/email/confirm` with `{"token"}` → `{"email"}`. It needs no
+     session, so the link works on any device. Then an email tells the old
+     address.
+  - `404`: the link ran out, was used, or was replaced by a newer one.
+    `409`: the new address has an account already, or is
+    [barred](#suspended-accounts-and-barred-addresses). Only whoever opens the
+    link learns that: step 1 answers the same either way.
+  - `POST /api/account/email/again` sends a new link (the old one stops
+    working). `DELETE /api/account/email` cancels.
+  - While a change waits, `GET /api/status` has `"emailChange"`.
+  - The owner can change the address once a month. Within a month of the
+    last change, step 1 gets `409 {"error", "after"}`, and `GET /api/status`
+    has `"emailChangeAfter"`.
 - **Passkeys** (signed in):
   - **Add:** `POST /api/passkeys/start` with a fresh [proof](#proofs), since
     a passkey can sign in and unlock →

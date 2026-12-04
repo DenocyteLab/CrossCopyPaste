@@ -14,6 +14,7 @@ import (
 const (
 	CodeSignup = "signup"
 	CodeReset  = "reset"
+	CodeEmail  = "email" // a link to confirm a new address (email.go), for the limits on sending
 )
 
 // CodeTries is how many wrong guesses a code survives.
@@ -106,13 +107,14 @@ func (db *DB) UseCode(email, purpose string, hash []byte) error {
 	return nil
 }
 
-// PruneCodes drops emailed codes that have expired, with the addresses they
-// were for, and wrong guesses from too long ago to count.
+// PruneCodes drops emailed codes and links that have expired, with the
+// addresses they were for, and wrong guesses from too long ago to count.
 func (db *DB) PruneCodes() error {
 	now := db.now()
 	_, err := db.sql.Exec(`DELETE FROM email_codes WHERE expires <= ?`, now.UnixMilli())
 	_, err2 := db.sql.Exec(`DELETE FROM code_guesses WHERE since <= ?`, now.Add(-guessesFor).UnixMilli())
-	return errors.Join(err, err2)
+	_, err3 := db.sql.Exec(`DELETE FROM email_changes WHERE expires <= ?`, now.UnixMilli())
+	return errors.Join(err, err2, err3)
 }
 
 // ChangeKeys gives an account new keys for a new password: the same content

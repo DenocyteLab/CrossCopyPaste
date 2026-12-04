@@ -151,6 +151,12 @@ export const routes: Routes = [
         title: 'Account · Cross Copy Paste',
       },
       {
+        path: 'confirm-email',
+        loadComponent: () => import('./pages/cloud/confirm-email').then((m) => m.ConfirmEmail),
+        canMatch: [cloud],
+        title: 'Confirm your new email · Cross Copy Paste',
+      },
+      {
         path: 'suspended',
         loadComponent: () => import('./pages/cloud/suspended').then((m) => m.Suspended),
         canMatch: [cloud],

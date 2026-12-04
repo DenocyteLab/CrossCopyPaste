@@ -222,6 +222,15 @@ var migrations = []string{
 		hash    BLOB PRIMARY KEY,             -- an HMAC of the address, never the address
 		created INTEGER NOT NULL
 	) STRICT;`,
+
+	// 0.3.1: people changing their account's email address (email.go).
+	`ALTER TABLE accounts ADD COLUMN email_changed INTEGER; -- when its owner last did
+	CREATE TABLE email_changes (
+		account_id TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, -- one at a time
+		new_email  TEXT NOT NULL,
+		token_hash BLOB NOT NULL UNIQUE,       -- of the link's token
+		expires    INTEGER NOT NULL
+	) STRICT;`,
 }
 
 func (db *DB) migrate() error {

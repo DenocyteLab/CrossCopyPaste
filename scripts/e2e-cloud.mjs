@@ -108,6 +108,16 @@ async function codeFromLog(after, what) {
 }
 const logSize = () => fs.statSync(logFile).size;
 
+// The token in the newest link to confirm a new address the server wrote to its log.
+async function linkFromLog(after) {
+  for (let i = 0; i < 50; i++) {
+    const all = [...fs.readFileSync(logFile, 'utf8').slice(after).matchAll(/its link: \/confirm-email#([\w-]+)/g)];
+    if (all.length) return all[all.length - 1][1];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('no link in the log');
+}
+
 // The client's own Argon2id agrees with the published vector.
 const vector = unlockKey('correct horse battery stäple', { type: 'argon2id', salt: b64url(Buffer.from('101112131415161718191a1b1c1d1e1f', 'hex')), m: 65536, t: 3, p: 4 });
 check(vector.toString('hex') === '0b1731ad9c7707b67cc98b17986267c8f67f415ba39e04b4610ce1cc7713f2f0', 'Argon2id matches the test vector (and NFC applies)');
@@ -117,7 +127,7 @@ let r = await browser('GET', '/api/status', { expect: 200 });
 check(r.json.mode === 'cloud' && r.json.setUp && !r.json.signedIn, 'the server is Cross Copy Paste Cloud');
 
 // Sign up.
-const email = `e2e-${Date.now()}@example.com`;
+let email = `e2e-${Date.now()}@example.com`; // changes, below
 const password = 'correct horse battery stäple';
 let mark = logSize();
 await browser('POST', '/api/signup', { body: { email }, expect: 202 });
@@ -191,6 +201,25 @@ r = await phone('GET', '/clip');
 check(r.status === 401, 'after a reset, the old devices are signed out');
 ({ r } = await signIn(client(), newPassword));
 check(r.status === 200, 'the new password signs in');
+
+// Change the address: a link goes to the new one, and only opening it makes the change.
+const web = client();
+({ r } = await signIn(web, newPassword));
+const newEmail = `e2e-new-${Date.now()}@example.com`;
+const c = await web('POST', '/api/login/start', { body: { email }, expect: 200 });
+const forEmail = await subtle.sign('Ed25519', keys.signing, enc.encode('ccopy v2 change-email:' + c.json.challenge));
+mark = logSize();
+await web('POST', '/api/account/email', { body: { challenge: c.json.challenge, signature: b64url(new Uint8Array(forEmail)), email: newEmail }, expect: 202 });
+const link = await linkFromLog(mark);
+r = await client()('POST', '/api/email/confirm', { body: { token: link }, expect: 200 });
+check(r.json.email === newEmail, 'opening the link moves the account to the new address');
+await client()('POST', '/api/email/confirm', { body: { token: link }, expect: 404 });
+check(true, 'the link works once');
+await new Promise((r) => setTimeout(r, 300)); // the old address's email is sent in the background
+check(fs.readFileSync(logFile, 'utf8').slice(mark).includes('Your account’s email changed'), 'the old address is told');
+email = newEmail;
+({ r } = await signIn(client(), newPassword));
+check(r.status === 200, 'the new address signs in');
 
 // Delete the account.
 const s = await fresh('POST', '/api/login/start', { body: { email }, expect: 200 });

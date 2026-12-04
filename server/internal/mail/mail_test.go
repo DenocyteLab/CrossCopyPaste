@@ -38,6 +38,9 @@ func all() []Message {
 		{To: "ana@example.com", Kind: Deleted, Barred: true},
 		{To: "ana@example.com", Kind: Barred, Contact: "support@crosscopypaste.com"},
 		{To: "ana@example.com", Kind: Barred},
+		{To: "ana@example.com", Kind: ConfirmEmail, Address: "ana.old@example.com", Token: "abc123"},
+		{To: "ana@example.com", Kind: EmailChanged, Address: "ana.new@example.com", When: testWhen, Contact: "support@crosscopypaste.com"},
+		{To: "ana@example.com", Kind: EmailChanged, Address: "ana.new@example.com", When: testWhen},
 	}
 }
 

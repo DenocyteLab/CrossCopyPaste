@@ -54,6 +54,10 @@ func (s *Server) apiHandler() http.Handler {
 		mux.HandleFunc("POST /api/reset", s.apiReset)
 		mux.HandleFunc("POST /api/reset/finish", s.apiResetFinish)
 		mux.Handle("POST /api/account/password", s.signedIn(s.apiChangePassword))
+		mux.Handle("POST /api/account/email", s.signedIn(s.apiChangeEmail))
+		mux.Handle("POST /api/account/email/again", s.signedIn(s.apiResendEmailChange))
+		mux.Handle("DELETE /api/account/email", s.signedIn(s.apiCancelEmailChange))
+		mux.HandleFunc("POST /api/email/confirm", s.apiConfirmEmail)
 		// A suspended account's owner may still delete it.
 		mux.Handle("DELETE /api/account", s.signedInEvenSuspended(s.apiDeleteAccount))
 		mux.Handle("POST /api/unlock", s.signedIn(s.apiUnlockStart))
@@ -194,6 +198,12 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 				}
 				if !a.Suspended.IsZero() {
 					out["suspended"] = true
+				}
+				if c, err := s.db.PendingEmailChange(a.ID); err == nil {
+					out["emailChange"] = emailChangeJSON{c.NewEmail, c.Expires}
+				}
+				if after := s.emailChangeAfter(a); !after.IsZero() {
+					out["emailChangeAfter"] = after
 				}
 			}
 		}

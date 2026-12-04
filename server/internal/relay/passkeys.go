@@ -214,7 +214,7 @@ func (s *Server) apiPasskeyConfirmStart(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	switch req.Purpose {
-	case proofPassword, proofDelete, proofPasskey:
+	case proofPassword, proofDelete, proofPasskey, proofEmail:
 	default:
 		apiError(w, http.StatusBadRequest, "there's nothing like that to confirm")
 		return

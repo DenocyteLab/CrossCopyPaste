@@ -38,6 +38,7 @@ const (
 	proofDelete   = "delete-account"
 	proofPasskey  = "add-passkey"
 	proofSecret   = "change-secret"
+	proofEmail    = "change-email"
 )
 
 // proofMessage is what's signed.

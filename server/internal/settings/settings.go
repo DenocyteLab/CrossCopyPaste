@@ -61,6 +61,7 @@ var Emails = map[string]mailer.Kind{
 	"CCOPY_EMAIL_DELETED":  mailer.Deleted,
 	"CCOPY_EMAIL_EXISTS":   mailer.Exists,
 	"CCOPY_EMAIL_BARRED":   mailer.Barred,
+	"CCOPY_EMAIL_ADDRESS":  mailer.EmailChanged,
 }
 
 // All is every setting, in the order they're listed.
@@ -119,6 +120,7 @@ var All = []Setting{
 	emailSetting("CCOPY_EMAIL_DELETED", "on or off: the email when an account is deleted"),
 	emailSetting("CCOPY_EMAIL_EXISTS", "on or off: the email when someone signs up with an address that has an account"),
 	emailSetting("CCOPY_EMAIL_BARRED", "on or off: the email when someone signs up with a barred address"),
+	emailSetting("CCOPY_EMAIL_ADDRESS", "on or off: the email to the old address when an account's address changes"),
 }
 
 func emailSetting(name, about string) Setting {

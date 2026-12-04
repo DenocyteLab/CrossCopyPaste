@@ -23,6 +23,16 @@ export interface Status {
   contact?: string;
   /** Cloud, once signed in: the account is suspended (only signing out and deleting it work). */
   suspended?: boolean;
+  /** Cloud, once signed in: a new address waiting for its link to be opened. */
+  emailChange?: EmailChange;
+  /** Cloud, once signed in: when the address may change again (once a month). */
+  emailChangeAfter?: string;
+}
+
+/** A change of address waiting for the link sent to the new one. */
+export interface EmailChange {
+  email: string;
+  expires: string;
 }
 
 /**
@@ -304,6 +314,22 @@ export class Api {
 
   changePassword(proof: Proof, keys: NewKeys) {
     return this.call<void>('POST', '/api/account/password', { ...proof, ...keys });
+  }
+  changeEmail(proof: Proof, email: string) {
+    return this.call<{ emailChange: EmailChange }>('POST', '/api/account/email', {
+      ...proof,
+      email,
+    });
+  }
+  resendEmailChange() {
+    return this.call<{ emailChange: EmailChange }>('POST', '/api/account/email/again', {});
+  }
+  cancelEmailChange() {
+    return this.call<void>('DELETE', '/api/account/email');
+  }
+  /** The link sent to a new address: works without signing in. */
+  confirmEmail(token: string) {
+    return this.call<{ email: string }>('POST', '/api/email/confirm', { token });
   }
 
   deleteAccount(proof: Proof) {

@@ -154,6 +154,33 @@ func build(m Message, site string) content {
 				{kind: "p", muted: true, text: "Didn’t delete it? Deleting takes your password or one of your passkeys, so someone else may have one. If you use that password anywhere else, change it there."},
 			},
 		}
+	case ConfirmEmail:
+		return content{
+			subject:   "Confirm your new email address",
+			preheader: "Open the link to finish the change.",
+			title:     "Confirm your new email address",
+			blocks: []block{
+				{kind: "p", text: "Your Cross Copy Paste account, " + m.Address + ", is moving to this address. Open the link to confirm. It works once, for 24 hours."},
+				{kind: "button", label: "Confirm this address", url: site + "/confirm-email#" + m.Token},
+				{kind: "rule"},
+				{kind: "p", muted: true, text: "Didn’t ask for this? Ignore this email: nothing changes."},
+			},
+		}
+	case EmailChanged:
+		wasnt := block{kind: "callout", warn: true, bold: "Wasn’t you?", text: "Then someone else knew your password."}
+		if m.Contact != "" {
+			wasnt.text, wasnt.label, wasnt.url = "Write to {link} right away.", m.Contact, "mailto:"+m.Contact
+		}
+		return content{
+			subject:   "Your account’s email changed",
+			preheader: "It now uses " + m.Address + ".",
+			title:     "Your account’s email changed",
+			blocks: []block{
+				{kind: "p", text: "Your Cross Copy Paste account no longer uses this address. From now on, it uses:"},
+				{kind: "details", rows: [][2]string{{"New email", m.Address}, {"When", m.When.UTC().Format("Monday 2 January 2006, 15:04 UTC")}}},
+				wasnt,
+			},
+		}
 	case Barred:
 		c := content{
 			subject:   "This address can’t be used for Cross Copy Paste",
@@ -191,7 +218,11 @@ func Text(m Message, site string) string {
 		case "button":
 			b.WriteString(bl.label + ": " + bl.url + "\n\n")
 		case "callout":
-			b.WriteString(bl.bold + " " + bl.text + "\n\n")
+			if bl.url != "" {
+				b.WriteString(bl.bold + " " + strings.Replace(bl.text, "{link}", bl.label, 1) + "\n" + bl.url + "\n\n")
+			} else {
+				b.WriteString(bl.bold + " " + bl.text + "\n\n")
+			}
 		case "details":
 			for _, r := range bl.rows {
 				b.WriteString(r[0] + ": " + r[1] + "\n")
@@ -240,7 +271,11 @@ func HTML(m Message, site string) string {
 			if bl.warn {
 				class, bg, border = "warn", "#FFF1EC", "#E5533D"
 			}
-			fmt.Fprintf(&b, `<div class="%s text" style="margin:20px 0 0;padding:14px 16px;border-radius:10px;background:%s;border-left:3px solid %s;font-size:15px;line-height:1.55;color:#231E17"><b>%s</b> %s</div>`, class, bg, border, e(bl.bold), e(bl.text))
+			text := e(bl.text)
+			if bl.url != "" {
+				text = strings.Replace(text, "{link}", fmt.Sprintf(`<a class="link" href="%s" style="color:#A35C00;text-decoration:underline">%s</a>`, e(bl.url), e(bl.label)), 1)
+			}
+			fmt.Fprintf(&b, `<div class="%s text" style="margin:20px 0 0;padding:14px 16px;border-radius:10px;background:%s;border-left:3px solid %s;font-size:15px;line-height:1.55;color:#231E17"><b>%s</b> %s</div>`, class, bg, border, e(bl.bold), text)
 		case "details":
 			b.WriteString(`<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 0;font-size:15px;line-height:1.45">`)
 			for _, r := range bl.rows {

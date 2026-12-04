@@ -462,6 +462,7 @@ class MainActivity : Activity() {
             }
         }) {
             val me = settings.client().device()
+            Reports.allowed(this, me.reports)
             if (me.name.isNotEmpty() && me.name != settings.deviceName) settings.deviceName = me.name
             if (me.via != settings.via) settings.via = me.via
             if (me.account != null) settings.account = me.account

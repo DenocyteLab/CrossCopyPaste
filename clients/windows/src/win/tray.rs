@@ -967,7 +967,12 @@ impl App {
                             None => self.notify("Received", &format!("{label}{from} copied. Paste with Ctrl+V."), Kind::Info, false),
                         }
                     }
-                    Err(e) => self.notify("Couldn't receive", &e, Kind::Error, true),
+                    Err(e) => {
+                        if let Some(c) = self.client.clone() {
+                            thread::spawn(move || crate::reports::send(&c, "clipboard-failed"));
+                        }
+                        self.notify("Couldn't receive", &e, Kind::Error, true)
+                    }
                 }
             }
             Outcome::Received(None) => {
@@ -979,6 +984,7 @@ impl App {
                 self.notify("Deleted", "The clip was removed from the server.", Kind::Info, true);
             }
             Outcome::Checked(device) => {
+                crate::reports::allowed(device.reports);
                 if let Some(account) = device.account() {
                     self.account = Some(account);
                 }

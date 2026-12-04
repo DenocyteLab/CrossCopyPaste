@@ -192,15 +192,19 @@ class Settings(private val context: Context) {
     /** A client for a setup code that isn't saved yet: with its setup token, or the [token] it was swapped for. */
     fun client(code: SetupCode, token: String = code.token): ServerClient = ServerClient(code.url, token, app = appLabel(), caSha256 = code.caSha256)
 
-    /** A ready client, or a [AppException] saying what's missing. */
-    fun client(): ServerClient {
+    /**
+     * A ready client, or a [AppException] saying what's missing. With [watch],
+     * [Reports] hears when the server can't be reached.
+     */
+    fun client(watch: Boolean = true): ServerClient {
         if (!isSetUp) throw AppException("Open Cross Copy Paste and set this phone up first.")
         val token = prefs.getString(KEY_TOKEN, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() }
         val key = prefs.getString(KEY_CONTENT, null)?.let { runCatching { E2e.unb64(Sealer.decrypt(it)) }.getOrNull() }
         if (token == null || key == null) {
             throw AppException("This phone's keys can't be read any more. Set it up again.", AppException.Kind.REVOKED)
         }
-        return ServerClient(serverUrl, token, key, ca, appLabel(), name = deviceName)
+        val onReach: ((Boolean) -> Unit)? = if (watch) { ok -> Reports.reached(context, ok) } else null
+        return ServerClient(serverUrl, token, key, ca, appLabel(), name = deviceName, onReach = onReach)
     }
 
     /** "android/0.2.0", sent so the web UI knows which app this is. */

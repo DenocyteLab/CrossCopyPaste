@@ -29,12 +29,19 @@ object Clips {
         return clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }
     }
 
-    fun write(context: Context, text: String, sensitive: Boolean) {
+    /** Puts [text] on the clipboard; false (and a problem report) if Android refused. */
+    fun write(context: Context, text: String, sensitive: Boolean): Boolean {
         val clip = ClipData.newPlainText("CrossCopyPaste", text)
         if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         }
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        return try {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            true
+        } catch (e: RuntimeException) {
+            Reports.problem(context, "clipboard-failed")
+            false
+        }
     }
 
     /** Encrypts and sends [text] in the background; [done] gets a message for the user, on the main thread. */
@@ -55,7 +62,13 @@ object Clips {
         val settings = Settings(app)
         if (!LocalNetwork.allowedFor(app, settings.serverUrl)) return done(Outcome(false, app.getString(R.string.local_network_needed)))
         run(done) {
-            when (val r = settings.client().receive()) {
+            val received = try {
+                settings.client().receive()
+            } catch (e: DecryptException) {
+                Reports.problem(app, "decrypt-failed")
+                throw e
+            }
+            when (val r = received) {
                 is Received.Clip -> {
                     main.post { write(app, r.text, settings.hidePreviews) }
                     val chars = E2e.chars(r.text)

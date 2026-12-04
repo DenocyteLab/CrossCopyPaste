@@ -108,9 +108,8 @@ object E2e {
     /** Unpadded or padded base64url; IllegalArgumentException if it isn't. */
     fun unb64(text: String): ByteArray = Base64.getUrlDecoder().decode(text.trimEnd('='))
 
-    private fun decryptError(cause: Throwable?) = AppException(
+    private fun decryptError(cause: Throwable?) = DecryptException(
         "A clip couldn't be decrypted. It was sent with a different secret. If you changed the secret, set the device that sent it up again.",
-        AppException.Kind.DECRYPT,
         cause,
     )
 }

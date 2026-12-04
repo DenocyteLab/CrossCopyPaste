@@ -158,6 +158,45 @@ import { cloudError } from './errors';
     .waiting strong {
       overflow-wrap: anywhere;
     }
+    .switch {
+      position: relative;
+      flex: none;
+      width: 48px;
+      height: 28px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--chip);
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .switch .knob {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--text-2);
+      transition: transform 0.15s;
+    }
+    .switch[aria-checked='true'] {
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+    .switch[aria-checked='true'] .knob {
+      background: var(--on-accent);
+      transform: translateX(20px);
+    }
+    .switch:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+    .text-block {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -348,6 +387,37 @@ import { cloudError } from './errors';
         </section>
       }
 
+      <section class="card" aria-labelledby="reports-title">
+        <h2 id="reports-title">Problem reports</h2>
+        <div class="row">
+          <div class="text-block">
+            <div class="value" id="reports-label">Send problem reports</div>
+            <p class="text" id="reports-text">
+              If something goes wrong on one of your devices, like a clip that couldn’t be
+              decrypted, the app reports what kind of problem it was. Never what you copied. This
+              setting covers all your devices.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="switch"
+            role="switch"
+            [attr.aria-checked]="reportsOn()"
+            aria-labelledby="reports-label"
+            aria-describedby="reports-text"
+            [disabled]="reportsBusy()"
+            (click)="toggleReports()"
+          >
+            <span class="knob"></span>
+          </button>
+        </div>
+        @if (reportsError()) {
+          <p class="error" role="alert">
+            <ccopy-icon name="alert" [size]="16" /><span>{{ reportsError() }}</span>
+          </p>
+        }
+      </section>
+
       <section class="card danger" aria-labelledby="delete-title-section">
         <h2 id="delete-title-section">Delete account</h2>
         <p class="text">
@@ -406,6 +476,10 @@ export class Account {
         })
       : '';
   });
+  /** Whether the account's apps send problem reports (on unless turned off). */
+  protected readonly reportsOn = computed(() => this.status()?.reports !== false);
+  protected readonly reportsBusy = signal(false);
+  protected readonly reportsError = signal('');
   protected readonly emailBusy = signal(false);
   protected readonly emailSent = signal(false);
   protected readonly emailError = signal('');
@@ -554,6 +628,20 @@ export class Account {
       this.emailError.set(cloudError(e));
     } finally {
       this.emailBusy.set(false);
+    }
+  }
+
+  protected async toggleReports(): Promise<void> {
+    if (this.reportsBusy()) return;
+    this.reportsBusy.set(true);
+    this.reportsError.set('');
+    try {
+      await this.session.authed(() => this.api.setReports(!this.reportsOn()));
+      await this.session.refreshStatus();
+    } catch (e) {
+      this.reportsError.set(cloudError(e));
+    } finally {
+      this.reportsBusy.set(false);
     }
   }
 

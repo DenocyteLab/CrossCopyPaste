@@ -75,6 +75,8 @@ public struct DeviceInfo: Equatable, Sendable {
     public var via: String?
     /// On Cross Copy Paste Cloud: what this device's account has.
     public var account: AccountInfo?
+    /// Whether the account's apps send problem reports (ProblemReports).
+    public var reports: Bool = true
 }
 
 public struct ReceivedClip: Equatable, Sendable {
@@ -101,8 +103,11 @@ public struct Client: Sendable {
     /// Nil: the system decides, as for a public certificate.
     public let ca: Data?
     let session: URLSession
+    /// Hears whether each request reached the server, if set: the apps'.
+    let reports: ProblemReports?
 
-    public init(server: URL, token: String, key: Data = Data(), app: String, name: String = "", trusting ca: Data? = nil, session: URLSession? = nil) {
+    public init(server: URL, token: String, key: Data = Data(), app: String, name: String = "", trusting ca: Data? = nil, session: URLSession? = nil,
+                reports: ProblemReports? = nil) {
         self.server = server
         self.token = token
         self.key = key
@@ -110,6 +115,7 @@ public struct Client: Sendable {
         self.name = name
         self.ca = ca
         self.session = session ?? ca.map(Self.trustingSession) ?? .shared
+        self.reports = reports
     }
 
     public var host: String { Self.host(of: server) }
@@ -194,6 +200,13 @@ public struct Client: Sendable {
         return sealed
     }
 
+    /// Tells the server what kind of problem happened here (ProblemReports):
+    /// never what was copied.
+    public func report(_ kind: String, system: String) async throws {
+        let body = try JSONEncoder().encode(["kind": kind, "os": system])
+        _ = try await call("POST", "/device/report", body: body)
+    }
+
     /// Fetches and decrypts the waiting clip; nil if there is none.
     public func receive() async throws -> ReceivedClip? {
         let data = try await call("GET", "/clip")
@@ -217,12 +230,13 @@ public struct Client: Sendable {
         let limits: Limits?
         let deviceCount: Int?
         let premium: Limits?
+        let reports: Bool?
 
         var info: DeviceInfo {
             let account = email.map {
                 AccountInfo(email: $0, plan: plan ?? "", limits: limits ?? Limits(clipBytes: 0, devices: 0), deviceCount: deviceCount ?? 0, premium: premium)
             }
-            return DeviceInfo(id: id, name: name, via: via, account: account)
+            return DeviceInfo(id: id, name: name, via: via, account: account, reports: reports ?? true)
         }
     }
 
@@ -265,7 +279,14 @@ public struct Client: Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch let error as URLError {
-            throw describe(error)
+            let described = describe(error)
+            if case .unreachable = described { _ = reports?.reached(false) }
+            throw described
+        }
+        // Back after a spell without the server: say so, in the background.
+        if let reports, reports.reached(true) {
+            let client = self
+            Task { await reports.report(.offline, with: client) }
         }
         guard let http = response as? HTTPURLResponse else { throw AppError.message("The server's answer wasn't HTTP.") }
         switch http.statusCode {

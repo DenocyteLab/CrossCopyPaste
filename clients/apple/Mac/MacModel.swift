@@ -292,6 +292,7 @@ final class MacModel {
         if status != .ready { status = .checking }
         do {
             let me = try await ClipActions.client(state).device()
+            ProblemReports.shared.allowed(me.reports)
             var s = Store.load()
             if s.setup != nil, (!me.name.isEmpty && s.setup?.name != me.name) || (me.via != nil && s.setup?.via != me.via)
                 || (me.account != nil && s.setup?.account != me.account) {

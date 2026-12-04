@@ -135,7 +135,11 @@ func (a *app) client() (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.client()
+	cl, err := c.client()
+	if err == nil {
+		cl.offlineMark = a.config + "-offline"
+	}
+	return cl, err
 }
 
 func (a *app) push(args []string) error {
@@ -176,6 +180,9 @@ func (a *app) pull() error {
 		return err
 	}
 	k, ok, err := c.receive()
+	if errors.Is(err, errDecrypt) {
+		c.report("decrypt-failed")
+	}
 	if err != nil {
 		return err
 	}

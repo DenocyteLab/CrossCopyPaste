@@ -72,6 +72,9 @@ pub struct Device {
     pub device_count: u32,
     #[serde(default)]
     pub premium: Option<Limits>,
+    /// Whether the account's apps send problem reports (reports.rs).
+    #[serde(default = "yes")]
+    pub reports: bool,
 }
 
 impl Device {
@@ -175,6 +178,13 @@ impl Client {
         Ok(sealed)
     }
 
+    /// Tells the server what kind of problem happened here (reports.rs):
+    /// never what was copied.
+    pub fn report(&self, kind: &str, system: &str) -> Result<(), Error> {
+        let body = serde_json::to_vec(&serde_json::json!({ "kind": kind, "os": system })).expect("JSON");
+        self.call("POST", "/device/report", Some(body)).map(drop)
+    }
+
     /// Fetches and decrypts the waiting clip; None if nothing is waiting.
     pub fn receive(&self) -> Result<Option<Received>, Error> {
         #[derive(Deserialize)]
@@ -188,7 +198,16 @@ impl Client {
         // own. The rest is for clocks that are off.
         let max_age = Duration::from_secs(if self.is_cloud() { 30 * 60 } else { 25 * 3600 });
         let now = SystemTime::now();
-        let proto::Opened { header, text } = proto::open(&c.iv, &c.data, &self.key, now, max_age)?;
+        let proto::Opened { header, text } = match proto::open(&c.iv, &c.data, &self.key, now, max_age) {
+            Ok(opened) => opened,
+            Err(e) => {
+                // A clock that's off isn't a problem to report: a clip that won't open is.
+                if e == ClipError::Decrypt {
+                    crate::reports::send(self, "decrypt-failed");
+                }
+                return Err(e.into());
+            }
+        };
         let at = UNIX_EPOCH + Duration::from_millis(header.at.max(0) as u64);
         Ok(Some(Received { text, from: header.from, from_app: header.app, at: at.min(now) }))
     }
@@ -251,9 +270,22 @@ impl Client {
                 req.send(body.unwrap_or_default())
             }
         };
-        let mut resp = result.map_err(|e| self.describe(e))?;
+        let mut resp = match result {
+            Ok(resp) => resp,
+            Err(e) => {
+                let err = self.describe(e);
+                if err.kind == ErrorKind::Unreachable && authed {
+                    crate::reports::reached(false);
+                }
+                return Err(err);
+            }
+        };
         let status = resp.status().as_u16();
         let data = resp.body_mut().with_config().limit(MAX_RESPONSE).read_to_vec().map_err(|e| self.describe(e))?;
+        // Back after a spell without the server: say so.
+        if authed && crate::reports::reached(true) {
+            crate::reports::send(self, "offline");
+        }
         Ok((status, data))
     }
 
@@ -313,6 +345,10 @@ impl Client {
             _ => unreachable(format!("Couldn't talk to {host}: {msg}")),
         }
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn json<T: serde::de::DeserializeOwned>(body: Option<Vec<u8>>) -> Result<T, Error> {

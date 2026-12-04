@@ -27,6 +27,8 @@ export interface Status {
   emailChange?: EmailChange;
   /** Cloud, once signed in: when the address may change again (once a month). */
   emailChangeAfter?: string;
+  /** Once signed in: whether this account's apps send problem reports. */
+  reports?: boolean;
 }
 
 /** A change of address waiting for the link sent to the new one. */
@@ -326,6 +328,14 @@ export class Api {
   }
   cancelEmailChange() {
     return this.call<void>('DELETE', '/api/account/email');
+  }
+  /** Tells the server what kind of problem happened (core/reports.ts). */
+  report(kind: string) {
+    return this.call<void>('POST', '/api/report', { kind });
+  }
+  /** Turns the account's problem reports on or off, for all its devices. */
+  setReports(on: boolean) {
+    return this.call<void>('PUT', '/api/account/reports', { on });
   }
   /** The link sent to a new address: works without signing in. */
   confirmEmail(token: string) {

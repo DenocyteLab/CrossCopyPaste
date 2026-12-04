@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -43,6 +44,9 @@ type client struct {
 	name  string // this device's, for the clips it sends
 	cloud bool   // Cross Copy Paste Cloud: signing in again is ccopy login
 	http  *http.Client
+	// offlineMark is a file that says the server couldn't be reached: the
+	// next request that gets through reports it, and removes the file.
+	offlineMark string
 }
 
 type clip struct {
@@ -70,6 +74,8 @@ type device struct {
 	Name string `json:"name"`
 	// The account's, on the Cloud.
 	Email string `json:"email"`
+	// Whether the account's apps send problem reports.
+	Reports bool `json:"reports"`
 }
 
 // newClient trusts the system's certificates and, if caPEM is given, the
@@ -142,6 +148,9 @@ func (c *client) do(method, path string, body any) (*http.Response, []byte, erro
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if unreachable(err) {
+			c.markOffline()
+		}
 		return nil, nil, c.describe(err)
 	}
 	defer resp.Body.Close()
@@ -152,7 +161,72 @@ func (c *client) do(method, path string, body any) (*http.Response, []byte, erro
 	if len(data) > maxClip {
 		return nil, nil, errors.New("the server's answer is larger than ccopy accepts")
 	}
+	c.backOnline()
 	return resp, data, nil
+}
+
+// unreachable reports whether a request failed because the server couldn't
+// be reached (no network, no answer), rather than, say, its certificate.
+func unreachable(err error) bool {
+	var unknown x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var tlsErr *tls.CertificateVerificationError
+	if errors.As(err, &unknown) || errors.As(err, &hostErr) || errors.As(err, &invalid) || errors.As(err, &tlsErr) {
+		return false
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	var netErr net.Error
+	return errors.As(err, &dns) || errors.As(err, &op) || (errors.As(err, &netErr) && netErr.Timeout())
+}
+
+// markOffline notes that the server couldn't be reached.
+func (c *client) markOffline() {
+	if c.offlineMark != "" && c.token != "" {
+		os.WriteFile(c.offlineMark, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+	}
+}
+
+// backOnline reports that the server couldn't be reached before, if it
+// couldn't, now that it can.
+func (c *client) backOnline() {
+	if c.offlineMark == "" || os.Remove(c.offlineMark) != nil {
+		return
+	}
+	c.report("offline")
+}
+
+// report tells the server what kind of problem happened here (never what
+// was copied), if the account allows problem reports. Best effort.
+func (c *client) report(kind string) {
+	if c.token == "" {
+		return
+	}
+	if d, err := c.device(); err == nil && d.Reports {
+		c.call(http.MethodPost, "/device/report", map[string]string{"kind": kind, "os": osName()})
+	}
+}
+
+// osName is this system, for problem reports: "macOS", or the Linux
+// distribution's name, like "Ubuntu 26.04 LTS".
+func osName() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macOS"
+	case "linux":
+		if b, err := os.ReadFile("/etc/os-release"); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+					if v = strings.Trim(v, `"'`); v != "" && len(v) <= 60 {
+						return v
+					}
+				}
+			}
+		}
+		return "Linux"
+	}
+	return runtime.GOOS
 }
 
 // call sends a request and returns the body of a 2xx answer (nil for 204).

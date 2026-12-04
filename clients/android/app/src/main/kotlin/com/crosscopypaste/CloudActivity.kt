@@ -500,6 +500,7 @@ class CloudActivity : Activity() {
     private fun saveSession(session: CloudSession, email: String) {
         settings.saveCloud(session, email)
         runCatching { settings.client().device() }.getOrNull()?.let { me ->
+            Reports.allowed(this, me.reports)
             settings.account = me.account
             if (me.name.isNotEmpty()) settings.deviceName = me.name
         }

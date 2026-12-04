@@ -135,6 +135,7 @@ final class AppModel {
         if status != .ready { status = .checking }
         do {
             let me = try await ClipActions.client(state).device()
+            ProblemReports.shared.allowed(me.reports)
             var s = Store.load()
             if s.setup != nil {
                 let name = me.name.isEmpty ? s.setup?.name : me.name

@@ -525,6 +525,37 @@ Only the Cloud's own answer names an account, since another server could claim a
 | `intent://setup#<code>#Intent;scheme=ccopy;package=com.crosscopypaste;end` (and `unlock`) | The button on those pages, on Android: only this app. |
 | `ccopy://setup#<code>`, `ccopy://unlock#<id>.<public key>` | The same button elsewhere. |
 
+### Problem reports
+
+When something goes wrong in an app, it tells the server what kind of
+problem it was. It never sends anything that was copied.
+
+- **Apps:** `POST /device/report` with `{"kind", "os", "count"?}` → `204`.
+  The app and its version come from `X-Ccopy-App`.
+- **The web app:** `POST /api/report` with `{"kind"}` → `204`. The browser,
+  like "Chrome on Windows", stands in for the system.
+
+| `kind` | When |
+|---|---|
+| `decrypt-failed` | A clip couldn't be decrypted. (Not one that's only too old.) |
+| `offline` | The server couldn't be reached. Sent once it can be again. |
+| `clipboard-failed` | The clipboard couldn't be written. |
+
+- **`os`:** the system, like `Android 17` or `Windows`, at most 60
+  characters. Anything else is dropped.
+- **`count`:** how many times it happened since the last report (1 if left
+  out).
+- **Limits:** a device may send 10 an hour (`429` after that). The apps send
+  one of each kind every 10 minutes at most.
+- **The account's switch:** reports are on unless the account turns them off,
+  for all its devices: `PUT /api/account/reports` with `{"on"}` (Cloud,
+  signed in). `GET /device` and `GET /api/status` say `"reports": true` or
+  `false`. With it off, the apps send nothing, and the server ignores any
+  report that still comes.
+
+The server writes each report as one line in its log:
+`problem app-report kind=… account=… device=… app=… os=… count=…`.
+
 ## Purchases (Cloud)
 
 Premium is one product, `com.crosscopypaste.premium`: a one-time purchase that

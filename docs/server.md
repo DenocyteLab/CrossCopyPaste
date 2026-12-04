@@ -143,6 +143,7 @@ problem clip-too-big account=7f3c2a91-… device=a1b2c3d4e5f60718 bytes=23456 li
 | `problem setup-code-refused` | Someone used a setup code that was wrong, already used, or too old. |
 | `problem sign-in-slowed` | Several wrong tries in a row: signing in now waits a while before the next try. |
 | `problem server-error` | Something went wrong on the server itself. `error=` says what. |
+| `problem app-report` | An app said something went wrong on it: a clip it couldn't decrypt, the server it couldn't reach, or the clipboard. `kind=` says which. |
 
 The lines name accounts and devices only by their ID. They never show a
 device's name, an email address, an IP address, or anything from a clip.

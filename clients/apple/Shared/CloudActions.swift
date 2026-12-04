@@ -85,6 +85,7 @@ enum CloudActions {
         Store.save(s)
         leave(old)
         if let me = try? await ClipActions.client(s).device() {
+            ProblemReports.shared.allowed(me.reports)
             if let account = me.account { s.setup?.account = account }
             if !me.name.isEmpty { s.setup?.name = me.name }
             Store.save(s)

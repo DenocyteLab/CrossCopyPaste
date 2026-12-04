@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /device", s.deviceAuth(s.deviceRename))
 	mux.Handle("POST /device", s.deviceAuth(s.deviceRename)) // for HTTP clients without PATCH
 	mux.Handle("DELETE /device", s.deviceAuth(s.deviceRemove))
+	mux.Handle("POST /device/report", s.deviceAuth(s.deviceReport))
 	if s.cloud {
 		// A suspended account's owner may still delete it.
 		mux.Handle("DELETE /device/account", s.deviceAuthEvenSuspended(s.deviceDeleteAccount))
@@ -271,10 +272,14 @@ func (s *Server) self(d db.Device, r *http.Request) map[string]any {
 		out["via"] = via
 	}
 	out["plan"], out["limits"] = s.plan(d.AccountID)
-	if s.cloud {
-		if a, err := s.db.Account(d.AccountID); err == nil {
+	out["reports"] = true // whether to send problem reports (reports.go)
+	if a, err := s.db.Account(d.AccountID); err == nil {
+		out["reports"] = a.Reports
+		if s.cloud {
 			out["email"] = a.Email
 		}
+	}
+	if s.cloud {
 		if p, ok := s.premium(); ok {
 			out["premium"] = p
 		}

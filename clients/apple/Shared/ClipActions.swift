@@ -34,7 +34,8 @@ enum ClipActions {
 
     static func client(_ state: AppState) throws -> Client {
         guard let setup = state.setup else { throw AppError.notSetUp }
-        return Client(server: setup.url, token: setup.token, key: setup.key, app: appLabel, name: setup.name, trusting: setup.ca)
+        return Client(server: setup.url, token: setup.token, key: setup.key, app: appLabel, name: setup.name, trusting: setup.ca,
+                      reports: .shared)
     }
 
     /// Encrypts and sends `text`.
@@ -50,10 +51,20 @@ enum ClipActions {
     /// Fetches the waiting clip onto the clipboard.
     static func receive() async throws -> ClipOutcome {
         let keepLocal = Store.load().keepLocal
-        guard let clip = try await client(Store.load()).receive() else {
+        let connection = try ClipActions.client(Store.load())
+        let received: ReceivedClip?
+        do {
+            received = try await connection.receive()
+        } catch AppError.decrypt {
+            await ProblemReports.shared.report(.decryptFailed, with: connection)
+            throw AppError.decrypt
+        }
+        guard let clip = received else {
             return ClipOutcome(title: "Nothing to receive", detail: "The clip may have expired.")
         }
-        await Pasteboard.write(clip.text, localOnly: keepLocal)
+        if !(await Pasteboard.write(clip.text, localOnly: keepLocal)) {
+            await ProblemReports.shared.report(.clipboardFailed, with: connection)
+        }
         let chars = E2E.chars(clip.text)
         var state = Store.load()
         state.lastClip = LastClip(sent: false, from: clip.from, fromApp: clip.fromApp, chars: chars, at: clip.at)
@@ -94,20 +105,24 @@ enum Pasteboard {
     /// Puts text on the clipboard. On the iPhone, `localOnly` keeps it off
     /// Universal Clipboard; on the Mac (where apps can't), it marks the clip
     /// private, so clipboard managers skip it.
+    /// False if the system refused (the Mac's can).
     @MainActor
-    static func write(_ text: String, localOnly: Bool) {
+    @discardableResult
+    static func write(_ text: String, localOnly: Bool) -> Bool {
         #if canImport(UIKit)
         let item: [String: Any] = [UTType.utf8PlainText.identifier: text]
         let options: [UIPasteboard.OptionsKey: Any] = localOnly ? [.localOnly: true] : [:]
         UIPasteboard.general.setItems([item], options: options)
+        return true
         #else
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        let ok = pasteboard.setString(text, forType: .string)
         if localOnly {
             // The nspasteboard.org markers clipboard managers honour.
             pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         }
+        return ok
         #endif
     }
 }

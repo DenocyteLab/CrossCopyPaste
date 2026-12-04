@@ -11,6 +11,7 @@ mod config;
 mod hotkey;
 mod icon;
 mod proto;
+mod reports;
 mod targets;
 mod text;
 mod ui;

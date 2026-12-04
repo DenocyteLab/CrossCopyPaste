@@ -1,6 +1,7 @@
 package com.crosscopypaste
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -33,7 +34,8 @@ class E2eTest {
     fun anotherKeyOrTamperedData_isRefused() {
         val sealed = E2e.seal(key, "not for you", header)
         val other = ByteArray(32) { 1 }
-        assertEquals(AppException.Kind.DECRYPT, assertThrows(AppException::class.java) { E2e.open(other, sealed.iv, sealed.data, header.at, minute) }.kind)
+        // Reported as a problem (Reports): a DecryptException.
+        assertEquals(AppException.Kind.DECRYPT, assertThrows(DecryptException::class.java) { E2e.open(other, sealed.iv, sealed.data, header.at, minute) }.kind)
         val data = E2e.unb64(sealed.data).also { it[0] = (it[0].toInt() xor 1).toByte() }
         assertThrows(AppException::class.java) { E2e.open(key, sealed.iv, E2e.b64(data), header.at, minute) }
         assertThrows(AppException::class.java) { E2e.open(key, "!!", sealed.data, header.at, minute) }
@@ -47,6 +49,7 @@ class E2eTest {
         for (after in listOf(minute + 1, -minute - 1)) {
             val e = assertThrows(AppException::class.java) { E2e.open(key, sealed.iv, sealed.data, header.at + after, minute) }
             assertTrue(e.message, e.message!!.contains("too old"))
+            assertFalse("a clock that's off isn't a decrypt problem", e is DecryptException)
         }
     }
 

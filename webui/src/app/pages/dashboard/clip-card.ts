@@ -11,8 +11,9 @@ import {
 import { Api, ApiError, ClipEnvelope } from '../../core/api';
 import { ClipboardService } from '../../core/clipboard';
 import { DeviceKind, ago, appInfo, chars, duration } from '../../core/format';
-import { OpenClip, countChars, decryptClip, encryptClip } from '../../core/keys';
+import { DecryptError, OpenClip, countChars, decryptClip, encryptClip } from '../../core/keys';
 import { poll, ticker } from '../../core/poll';
+import { Reports } from '../../core/reports';
 import { Session } from '../../core/session';
 import { clipWords } from '../../core/words';
 import { unlocked } from '../../dialogs/open-unlock';
@@ -32,6 +33,7 @@ export class ClipCard {
   private readonly api = inject(Api);
   private readonly session = inject(Session);
   protected readonly clipboard = inject(ClipboardService);
+  private readonly reports = inject(Reports);
   private readonly dialog = inject(Dialog);
   private readonly injector = inject(Injector);
   protected readonly locked = this.session.locked;
@@ -90,6 +92,7 @@ export class ClipCard {
     if (this.locked()) return;
     try {
       const env = await this.session.authed(() => this.api.clip());
+      this.reports.online();
       this.fetchedAt.set(Date.now());
       this.now.set(Date.now());
       const prev = this.envelope();
@@ -114,9 +117,11 @@ export class ClipCard {
       } catch (e) {
         this.clip.set(null);
         this.decryptError.set(e instanceof Error ? e.message : String(e));
+        if (e instanceof DecryptError) this.reports.problem('decrypt-failed');
       }
       this.error.set('');
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) this.reports.offline();
       this.error.set(message(e));
     }
   }
@@ -143,6 +148,7 @@ export class ClipCard {
       this.copyTimer = setTimeout(() => this.copied.set(false), 1600);
     } else {
       this.error.set("Couldn't copy. Select the text and copy it yourself.");
+      this.reports.problem('clipboard-failed');
     }
   }
 

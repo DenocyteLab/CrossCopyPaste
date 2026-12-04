@@ -25,14 +25,17 @@ type Account struct {
 	Suspended time.Time
 	// EmailChanged is when its owner last changed its address; zero: never.
 	EmailChanged time.Time
+	// Reports says whether its apps send problem reports (on unless its
+	// owner turns them off).
+	Reports bool
 }
 
-const accountColumns = `id, coalesce(email, ''), kdf, login_key, wrapped_key, plan, password_changed, suspended, email_changed`
+const accountColumns = `id, coalesce(email, ''), kdf, login_key, wrapped_key, plan, password_changed, suspended, email_changed, reports`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var changed, suspended, emailChanged sql.NullInt64
-	err := row.Scan(&a.ID, &a.Email, &a.KDF, &a.LoginKey, &a.WrappedKey, &a.Plan, &changed, &suspended, &emailChanged)
+	err := row.Scan(&a.ID, &a.Email, &a.KDF, &a.LoginKey, &a.WrappedKey, &a.Plan, &changed, &suspended, &emailChanged, &a.Reports)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
@@ -99,6 +102,12 @@ func (db *DB) OnlyAccount() (Account, error) {
 	default:
 		return Account{}, fmt.Errorf("the database has more than one account, but a self-hosted server has one")
 	}
+}
+
+// SetReports turns an account's problem reports on or off, for all its devices.
+func (db *DB) SetReports(accountID string, on bool) error {
+	res, err := db.sql.Exec(`UPDATE accounts SET reports = ? WHERE id = ?`, on, accountID)
+	return oneRow(res, err)
 }
 
 // ReplaceKeys gives an account a new sign-in key and wrapped content key, as

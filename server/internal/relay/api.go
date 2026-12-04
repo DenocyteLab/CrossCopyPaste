@@ -54,6 +54,7 @@ func (s *Server) apiHandler() http.Handler {
 		mux.HandleFunc("POST /api/reset", s.apiReset)
 		mux.HandleFunc("POST /api/reset/finish", s.apiResetFinish)
 		mux.Handle("POST /api/account/password", s.signedIn(s.apiChangePassword))
+		mux.Handle("PUT /api/account/reports", s.signedIn(s.apiSetReports))
 		mux.Handle("POST /api/account/email", s.signedIn(s.apiChangeEmail))
 		mux.Handle("POST /api/account/email/again", s.signedIn(s.apiResendEmailChange))
 		mux.Handle("DELETE /api/account/email", s.signedIn(s.apiCancelEmailChange))
@@ -83,6 +84,7 @@ func (s *Server) apiHandler() http.Handler {
 	mux.Handle("DELETE /api/browsers", s.signedIn(s.apiEndBrowsers))
 	mux.Handle("DELETE /api/browsers/{id}", s.signedIn(s.apiEndBrowser))
 	mux.Handle("POST /api/browsers/keep", s.signedIn(s.apiKeepBrowser))
+	mux.Handle("POST /api/report", s.signedIn(s.apiReport))
 	mux.Handle("GET /api/clip", s.signedIn(s.apiGetClip))
 	mux.Handle("PUT /api/clip", s.signedIn(s.apiPutClip))
 	mux.Handle("DELETE /api/clip", s.signedIn(s.apiDeleteClip))
@@ -190,6 +192,10 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if signedIn {
 		out["plan"], out["limits"] = s.plan(acct)
+		out["reports"] = true
+		if a, err := s.db.Account(acct); err == nil {
+			out["reports"] = a.Reports
+		}
 		if s.cloud {
 			if a, err := s.db.Account(acct); err == nil {
 				out["email"] = a.Email

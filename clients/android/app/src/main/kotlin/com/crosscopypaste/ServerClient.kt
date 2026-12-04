@@ -45,6 +45,9 @@ open class AppException(message: String, val kind: Kind = Kind.OTHER, cause: Thr
     }
 }
 
+/** A clip that couldn't be decrypted: sealed with a different key. (Not one that's only too old.) */
+class DecryptException(message: String, cause: Throwable?) : AppException(message, AppException.Kind.DECRYPT, cause)
+
 sealed interface Received {
     data class Clip(val text: String, val from: String?, val fromApp: String?, val at: Long) : Received
     data object Nothing : Received
@@ -55,7 +58,14 @@ sealed interface Received {
  * network, "web" through a public address. On the Cloud it's "", and [account]
  * says what this device's account has.
  */
-data class DeviceInfo(val id: String, val name: String, val via: String = "", val account: AccountInfo? = null)
+data class DeviceInfo(
+    val id: String,
+    val name: String,
+    val via: String = "",
+    val account: AccountInfo? = null,
+    /** Whether the account's apps send problem reports ([Reports]). */
+    val reports: Boolean = true,
+)
 
 /** A Cloud account, as a device sees it: for the home screen's Account section. */
 data class AccountInfo(val email: String, val plan: String, val limits: Limits, val deviceCount: Int, val premium: Limits?)
@@ -82,6 +92,8 @@ class ServerClient(
     caSha256: ByteArray? = null,
     /** This phone's name, for the clips it sends. */
     private val name: String = "",
+    /** Hears whether each request reached the server, for [Reports]. */
+    private val onReach: ((Boolean) -> Unit)? = null,
 ) {
     private val base: String = normalizeUrl(serverUrl) ?: throw AppException("The server address should look like https://clips.example.com")
     private val host: String = base.removePrefix("https://")
@@ -157,6 +169,11 @@ class ServerClient(
         return sealed
     }
 
+    /** Tells the server what kind of problem happened here ([Reports]): never what was copied. */
+    fun report(kind: String, system: String) {
+        call("POST", "/device/report", JSONObject().put("kind", kind).put("os", system).toString())
+    }
+
     /** Fetches and decrypts the waiting clip. */
     fun receive(): Received {
         val r = call("GET", "/clip")
@@ -208,11 +225,14 @@ class ServerClient(
                 conn.outputStream.use { it.write(bytes) }
             }
             val code = conn.responseCode
+            onReach?.invoke(true)
             val stream: InputStream? = if (code >= 400) conn.errorStream else if (code == 204) null else conn.inputStream
             val body = stream?.use { readLimited(it, if (code >= 400) 64 * 1024 else MAX_RESPONSE) } ?: ByteArray(0)
             return Response(code, body)
         } catch (e: IOException) {
-            throw describe(e)
+            val err = describe(e)
+            if (err.kind == AppException.Kind.UNREACHABLE) onReach?.invoke(false)
+            throw err
         } finally {
             conn.disconnect()
         }
@@ -231,7 +251,7 @@ class ServerClient(
                 premium = o.optJSONObject("premium")?.let(CloudApi::limits),
             )
         }
-        return DeviceInfo(o.optString("id"), o.optString("name"), o.optString("via"), account)
+        return DeviceInfo(o.optString("id"), o.optString("name"), o.optString("via"), account, o.optBoolean("reports", true))
     }
 
     private fun statusError(code: Int, body: ByteArray): AppException {

@@ -104,7 +104,8 @@ const schema = `CREATE TABLE accounts (
 		created          INTEGER NOT NULL,    -- Unix milliseconds, like every time here
 		password_changed INTEGER,             -- Cloud: for the account page
 		suspended        INTEGER,             -- Cloud: when it was suspended; NULL: it isn't (suspend.go)
-		email_changed    INTEGER              -- Cloud: when its owner last changed its address (email.go)
+		email_changed    INTEGER,             -- Cloud: when its owner last changed its address (email.go)
+		reports          INTEGER NOT NULL DEFAULT 1 -- 1: its apps send problem reports
 	) STRICT;
 
 	CREATE TABLE devices (

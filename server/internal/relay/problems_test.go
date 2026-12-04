@@ -23,7 +23,7 @@ func TestProblemLine(t *testing.T) {
 // problems are the problem lines logged so far.
 func (e *testEnv) problems() []string {
 	var out []string
-	for _, l := range e.logs.lines {
+	for _, l := range e.logs.all() {
 		if strings.HasPrefix(l, "problem ") {
 			out = append(out, l)
 		}
@@ -121,8 +121,7 @@ func (failingMail) Send(context.Context, mailer.Message) error {
 }
 
 func TestEmailFailedIsLogged(t *testing.T) {
-	e := newCloudEnv(t)
-	e.server.mailer = failingMail{}
+	e := newCloudEnvSending(t, failingMail{})
 	resp, body := e.web("POST", "/api/signup", map[string]string{"email": "ana@example.com"})
 	expect(t, resp, body, http.StatusAccepted)
 	for i := 0; i < 100 && len(e.problems()) == 0; i++ {
@@ -166,7 +165,7 @@ func TestStatsLine(t *testing.T) {
 	}
 	e.server.logStats()
 	var stats []string
-	for _, l := range e.logs.lines {
+	for _, l := range e.logs.all() {
 		if strings.HasPrefix(l, "stats ") {
 			stats = append(stats, l)
 		}

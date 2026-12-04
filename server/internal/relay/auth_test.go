@@ -5,25 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
-type logBuffer struct{ lines []string }
+// logBuffer keeps what the server logs, for tests. Safe from any goroutine:
+// emails are sent, and clips expire, in the background.
+type logBuffer struct {
+	mu    sync.Mutex
+	lines []string
+}
 
 func (l *logBuffer) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprintf(format, args...))
 }
 
-func (l *logBuffer) String() string { return strings.Join(l.lines, "\n") }
+// all is a copy of the lines so far.
+func (l *logBuffer) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.lines)
+}
+
+func (l *logBuffer) String() string { return strings.Join(l.all(), "\n") }
 
 var setupCodeLine = regexp.MustCompile(`Setup code: (\d{4})-(\d{4})`)
 
 // lastSetupCode is the newest setup code in the log, as typed by a person.
 func (l *logBuffer) lastSetupCode(t *testing.T) string {
 	t.Helper()
-	for i := len(l.lines) - 1; i >= 0; i-- {
-		if m := setupCodeLine.FindStringSubmatch(l.lines[i]); m != nil {
+	lines := l.all()
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m := setupCodeLine.FindStringSubmatch(lines[i]); m != nil {
 			return m[1] + "-" + m[2]
 		}
 	}

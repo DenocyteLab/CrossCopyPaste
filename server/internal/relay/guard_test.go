@@ -138,7 +138,7 @@ func TestLogPath(t *testing.T) {
 func TestLogCantBeForged(t *testing.T) {
 	e := newTestEnv(t, 1024, nil)
 	e.request(e.plain, "GET", "/api/x%0A2026/12/04%2000:00:00%20Setup%20code:%201111-2222", nil)
-	for _, line := range e.logs.lines {
+	for _, line := range e.logs.all() {
 		if strings.Contains(line, "\n") {
 			t.Errorf("logged %q", line)
 		}

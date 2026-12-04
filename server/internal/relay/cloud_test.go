@@ -94,12 +94,19 @@ type cloudEnv struct {
 func newCloudEnv(t *testing.T) *cloudEnv {
 	t.Helper()
 	sent := make(sentMail, 100)
+	return newCloudEnvSending(t, sent)
+}
+
+// newCloudEnvSending is newCloudEnv with another way to send emails.
+func newCloudEnvSending(t *testing.T, sender mailer.Sender) *cloudEnv {
+	t.Helper()
+	sent, _ := sender.(sentMail)
 	e := newTestEnv(t, 1024, nil, func(s *Server) {
 		key, err := s.db.ServerKey()
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.cloud, s.serverKey, s.mailer, s.mailq = true, key, sent, make(chan mailer.Message, 100)
+		s.cloud, s.serverKey, s.mailer, s.mailq = true, key, sender, make(chan mailer.Message, 100)
 		s.passkeys = testRP
 		s.live.Store(&Live{Price: "$4.99", Contact: "support@example.com"})
 		s.mailDone.Add(1)

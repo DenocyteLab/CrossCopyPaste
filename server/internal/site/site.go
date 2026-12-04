@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -73,10 +74,19 @@ const notFound = "404"
 
 type Site struct {
 	opts   Options
+	live   atomic.Pointer[Live]
 	pages  map[string]*template.Template
 	guides []Guide
 	static fs.FS
 }
+
+// Live is what can change while the site runs (internal/settings).
+type Live struct {
+	Price, Contact, Operator string
+}
+
+// SetLive changes what the pages say from now on.
+func (s *Site) SetLive(l Live) { s.live.Store(&l) }
 
 func New(opts Options) (*Site, error) {
 	funcs := template.FuncMap{
@@ -93,6 +103,7 @@ func New(opts Options) (*Site, error) {
 		return nil, err
 	}
 	s := &Site{opts: opts, pages: map[string]*template.Template{}, guides: guides}
+	s.SetLive(Live{Price: opts.Price, Contact: opts.Contact, Operator: opts.Operator})
 	for path, file := range map[string]string{"/": "home.html", "/download": "download.html", "/privacy": "privacy.html", "/terms": "terms.html", "/credits": "credits.html", "/guides": "guides.html", "/guides/": "guide.html", notFound: "notfound.html"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/parts.html", "templates/"+file)
 		if err != nil {
@@ -166,7 +177,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		t, status, cache = s.pages[notFound], http.StatusNotFound, "no-store"
 	}
 	free, premium := s.opts.Plans()
-	data := pageData{Path: r.URL.Path, Free: free, Premium: premium, Price: s.opts.Price, SourceURL: s.opts.SourceURL, Contact: s.opts.Contact, Operator: s.opts.Operator, Year: time.Now().Year(), Version: AppsVersion, Guides: s.guides, Guide: guide}
+	live := s.live.Load()
+	data := pageData{Path: r.URL.Path, Free: free, Premium: premium, Price: live.Price, SourceURL: s.opts.SourceURL, Contact: live.Contact, Operator: live.Operator, Year: time.Now().Year(), Version: AppsVersion, Guides: s.guides, Guide: guide}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		s.opts.Logf("error: the %s page: %v", r.URL.Path, err)

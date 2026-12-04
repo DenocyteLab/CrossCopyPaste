@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -54,9 +55,8 @@ type Server struct {
 	setupMu  sync.Mutex // one first-run setup at a time
 	web      http.Handler
 	hasWebUI bool
-	cloud    bool   // Cross Copy Paste Cloud, not self-hosted
-	price    string // Cloud: Premium's one-time price
-	contact  string // Cloud: the address for questions, or ""
+	cloud    bool                 // Cross Copy Paste Cloud, not self-hosted
+	live     atomic.Pointer[Live] // what can change while it runs (SetLive)
 	maxBytes int64
 	// maxDevices is how many devices a self-hosted server allows; 0 = no limit.
 	maxDevices int
@@ -159,8 +159,8 @@ func (s *Server) notSuspended(w http.ResponseWriter, accountID string) bool {
 // can tell it from other refusals.
 func (s *Server) suspendedError(w http.ResponseWriter) {
 	msg := "this account is suspended"
-	if s.contact != "" {
-		msg += ": write to " + s.contact
+	if contact := s.cur().Contact; contact != "" {
+		msg += ": write to " + contact
 	}
 	writeJSON(w, http.StatusForbidden, map[string]any{"error": msg, "suspended": true})
 }

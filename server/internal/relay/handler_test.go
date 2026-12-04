@@ -35,6 +35,7 @@ type testEnv struct {
 	clk     *fakeClock
 	logs    *logBuffer
 	key     ed25519.PrivateKey // the owner's login key
+	server  *Server
 }
 
 // newTestEnv starts a server; opts can change it before it starts.
@@ -56,6 +57,7 @@ func newTestEnv(t *testing.T, maxBytes int64, web http.Handler, opts ...func(*Se
 	for _, o := range opts {
 		o(s)
 	}
+	e.server = s
 	e.srv = httptest.NewTLSServer(s.Handler())
 	t.Cleanup(e.srv.Close)
 	e.plain = e.srv.Client()

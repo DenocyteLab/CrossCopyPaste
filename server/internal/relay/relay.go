@@ -65,8 +65,6 @@ func New(opts Options) (*Server, error) {
 	s := &Server{
 		cloud:      opts.Cloud,
 		passkeys:   opts.Passkeys,
-		price:      opts.Price,
-		contact:    opts.Contact,
 		limits:     newLimiter(time.Now),
 		unlocks:    newUnlocks(time.Now),
 		store:      NewStore(opts.TTL, opts.ClipBudget),
@@ -82,6 +80,7 @@ func New(opts Options) (*Server, error) {
 		logf:       opts.Logf,
 		localHosts: opts.LocalHosts,
 	}
+	s.live.Store(&Live{Price: opts.Price, Contact: opts.Contact, TTL: opts.TTL, ClipBudget: opts.ClipBudget})
 	if s.serverKey, err = store.ServerKey(); err != nil {
 		store.Close()
 		return nil, err
@@ -99,6 +98,34 @@ func New(opts Options) (*Server, error) {
 	}
 	return s, nil
 }
+
+// Live is what can change while the server runs. On the Cloud they're
+// settings that can be kept in the database (internal/settings).
+type Live struct {
+	Price      string        // Premium's one-time price
+	Contact    string        // the address for questions, or ""
+	TTL        time.Duration // how long a clip waits
+	ClipBudget int64         // bytes all waiting clips may take together; 0 = no limit
+	EmailOff   map[mailer.Kind]bool
+}
+
+// SetLive changes what can change while the server runs. The clip store's
+// new limits are for clips from then on.
+func (s *Server) SetLive(l Live) {
+	s.live.Store(&l)
+	s.store.SetLimits(l.TTL, l.ClipBudget)
+}
+
+// cur is what SetLive last set.
+func (s *Server) cur() Live {
+	if l := s.live.Load(); l != nil {
+		return *l
+	}
+	return Live{}
+}
+
+// StoredSettings returns the settings kept in the database (internal/settings).
+func (s *Server) StoredSettings() (map[string]string, error) { return s.db.Settings() }
 
 // HasWebUI reports whether this build includes the web UI.
 func (s *Server) HasWebUI() bool { return s.hasWebUI }

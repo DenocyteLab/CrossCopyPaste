@@ -111,3 +111,38 @@ func TestDeletingASuspendedAccountBarsIt(t *testing.T) {
 		t.Fatalf("deleting it again: %v", err)
 	}
 }
+
+func TestSettings(t *testing.T) {
+	db, _, _ := open(t)
+	if _, err := db.ServerKey(); err != nil { // kept in the same table
+		t.Fatal(err)
+	}
+	if m, err := db.Settings(); err != nil || len(m) != 0 {
+		t.Fatalf("%v %v", m, err)
+	}
+	for _, kv := range [][2]string{{"CCOPY_PREMIUM_PRICE", "$4.99"}, {"CCOPY_PREMIUM_PRICE", "$3.99"}, {"CCOPY_CONTACT", ""}} {
+		if err := db.SetSetting(kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := db.Settings()
+	if err != nil || len(m) != 2 || m["CCOPY_PREMIUM_PRICE"] != "$3.99" || m["CCOPY_CONTACT"] != "" {
+		t.Fatalf("%v %v", m, err)
+	}
+	if err := db.UnsetSetting("CCOPY_CONTACT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UnsetSetting("CCOPY_CONTACT"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unsetting it again: %v", err)
+	}
+	// The server key isn't a setting, and can't be changed or removed as one.
+	if err := db.SetSetting("server_key", "x"); err == nil {
+		t.Fatal("changed the server key")
+	}
+	if err := db.UnsetSetting("server_key"); err == nil {
+		t.Fatal("removed the server key")
+	}
+	if m, _ := db.Settings(); len(m) != 1 {
+		t.Fatalf("%v", m)
+	}
+}

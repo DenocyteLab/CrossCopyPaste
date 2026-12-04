@@ -27,7 +27,7 @@ func (s *Server) apiPromo(w http.ResponseWriter, r *http.Request, acctID string)
 		s.promoError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"code": p.Code, "percent": p.Percent, "price": priceWith(s.price, p.Percent)})
+	writeJSON(w, http.StatusOK, map[string]any{"code": p.Code, "percent": p.Percent, "price": priceWith(s.cur().Price, p.Percent)})
 }
 
 // apiPremium gets Premium with a code for the whole price: {code} answers

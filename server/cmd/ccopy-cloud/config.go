@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
 	"strings"
-	"time"
+
+	"crosscopypaste/server/internal/settings"
 )
 
 // Config is ccopy-cloud's configuration, from CCOPY_* environment variables
@@ -21,18 +21,16 @@ type Config struct {
 	HTTPAddr  string // CCOPY_HTTP_ADDR: where to listen for plain HTTP, which only redirects (:80; "off" for none)
 	DataDir   string // CCOPY_DATA_DIR: the database and certificates
 
-	TTL        time.Duration // CCOPY_TTL: how long a clip lives
-	ClipBudget int64         // CCOPY_CLIP_BUDGET: bytes all waiting clips may take together
+	// The settings that can also be kept in the database, and change while
+	// it runs (internal/settings): price, operator, contact, mail sender, clip
+	// time and memory, and which emails go out. Here: the env file's values,
+	// or the defaults.
+	settings.Values
 
 	Site     string // CCOPY_SITE: the address in emails' links, e.g. https://crosscopypaste.com
-	MailFrom string // CCOPY_MAIL_FROM
 	SMTPAddr string // CCOPY_SMTP_ADDR: e.g. email-smtp.eu-central-1.amazonaws.com:587; CCOPY_MAIL=log, for trying it out only, writes emails to the log instead
 	SMTPUser string // CCOPY_SMTP_USERNAME
 	SMTPPass string // CCOPY_SMTP_PASSWORD, or the file CCOPY_SMTP_PASSWORD_FILE names
-
-	Price    string // CCOPY_PREMIUM_PRICE: what the website says Premium costs
-	Contact  string // CCOPY_CONTACT: the website's contact address (optional)
-	Operator string // CCOPY_OPERATOR: who runs the service, for the privacy policy and terms
 
 	// PasskeyRPID (CCOPY_PASSKEY_RP_ID) is the domain passkeys belong to: the
 	// first of CCOPY_DOMAINS unless set, and each of them must be it or under
@@ -44,31 +42,21 @@ type Config struct {
 	PasskeyOrigins []string
 }
 
-const (
-	defaultTTL    = 10 * time.Minute
-	defaultBudget = 512 << 20
-)
-
 func loadConfig(getenv func(string) string) (*Config, error) {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
-	c := &Config{
-		ACMEEmail:  get("CCOPY_ACME_EMAIL"),
-		TLSCert:    get("CCOPY_TLS_CERT"),
-		TLSKey:     get("CCOPY_TLS_KEY"),
-		HTTPSAddr:  or(get("CCOPY_HTTPS_ADDR"), ":443"),
-		HTTPAddr:   or(get("CCOPY_HTTP_ADDR"), ":80"),
-		DataDir:    or(get("CCOPY_DATA_DIR"), "/var/lib/ccopy-cloud"),
-		TTL:        defaultTTL,
-		ClipBudget: defaultBudget,
-		MailFrom:   or(get("CCOPY_MAIL_FROM"), "Cross Copy Paste <no-reply@crosscopypaste.com>"),
-		SMTPAddr:   get("CCOPY_SMTP_ADDR"),
-		SMTPUser:   get("CCOPY_SMTP_USERNAME"),
-		SMTPPass:   getenv("CCOPY_SMTP_PASSWORD"),
-		Price:      or(get("CCOPY_PREMIUM_PRICE"), "$4.99"),
-		Contact:    get("CCOPY_CONTACT"),
-		Operator:   get("CCOPY_OPERATOR"),
-	}
 	var errs []error
+	c := &Config{
+		ACMEEmail: get("CCOPY_ACME_EMAIL"),
+		TLSCert:   get("CCOPY_TLS_CERT"),
+		TLSKey:    get("CCOPY_TLS_KEY"),
+		HTTPSAddr: or(get("CCOPY_HTTPS_ADDR"), ":443"),
+		HTTPAddr:  or(get("CCOPY_HTTP_ADDR"), ":80"),
+		DataDir:   or(get("CCOPY_DATA_DIR"), "/var/lib/ccopy-cloud"),
+		SMTPAddr:  get("CCOPY_SMTP_ADDR"),
+		SMTPUser:  get("CCOPY_SMTP_USERNAME"),
+		SMTPPass:  getenv("CCOPY_SMTP_PASSWORD"),
+	}
+	c.Values, errs = settings.Resolve(nil, getenv)
 	for _, d := range strings.Split(get("CCOPY_DOMAINS"), ",") {
 		if d = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), "."); d != "" {
 			c.Domains = append(c.Domains, d)
@@ -103,22 +91,6 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 	}
 	if strings.EqualFold(c.HTTPAddr, "off") {
 		c.HTTPAddr = ""
-	}
-	if v := get("CCOPY_TTL"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < time.Second || d > defaultTTL { // the apps count on it, and the privacy policy says so
-			errs = append(errs, fmt.Errorf("CCOPY_TTL=%q must be between 1s and 10m", v))
-		} else {
-			c.TTL = d
-		}
-	}
-	if v := get("CCOPY_CLIP_BUDGET"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 1<<20 {
-			errs = append(errs, fmt.Errorf("CCOPY_CLIP_BUDGET=%q must be a number of bytes, at least 1048576", v))
-		} else {
-			c.ClipBudget = n
-		}
 	}
 	if f := get("CCOPY_SMTP_PASSWORD_FILE"); f != "" {
 		b, err := os.ReadFile(f)

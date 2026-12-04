@@ -32,10 +32,10 @@ __pycache__/
 *.iml
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Web UI build output (embedded in the server)
 server/internal/relay/web/*
 !server/internal/relay/web/.gitkeep
 webui/node_modules/
 webui/.angular/
-/desktop.ini

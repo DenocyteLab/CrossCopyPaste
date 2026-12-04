@@ -134,8 +134,12 @@ func cleanEmail(s string) (string, error) {
 }
 
 // sendMail queues an email. It's sent in the background, so how long a
-// request takes doesn't tell whether an address has an account.
+// request takes doesn't tell whether an address has an account. An email
+// that's turned off (Live.EmailOff) isn't sent.
 func (s *Server) sendMail(m mailer.Message) {
+	if s.cur().EmailOff[m.Kind] {
+		return
+	}
 	select {
 	case s.mailq <- m:
 	default:
@@ -208,7 +212,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	case err == nil && barred:
 		// It looks the same as sending a code: only the address learns.
 		s.noCode(email, db.CodeSignup)
-		s.sendMail(mailer.Message{To: email, Kind: mailer.Barred, Contact: s.contact})
+		s.sendMail(mailer.Message{To: email, Kind: mailer.Barred, Contact: s.cur().Contact})
 	case err == nil:
 		s.noCode(email, db.CodeSignup)
 		s.sendMail(mailer.Message{To: email, Kind: mailer.Exists})
@@ -445,7 +449,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request, acctID
 	s.logf("account deleted")
 	// A suspended account's address is barred now (db.DeleteAccount).
 	barred := !acct.Suspended.IsZero()
-	s.sendMail(mailer.Message{To: acct.Email, Kind: mailer.Deleted, Barred: barred, Contact: s.contact})
+	s.sendMail(mailer.Message{To: acct.Email, Kind: mailer.Deleted, Barred: barred, Contact: s.cur().Contact})
 	w.WriteHeader(http.StatusNoContent)
 }
 

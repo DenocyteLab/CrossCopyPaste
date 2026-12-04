@@ -208,7 +208,7 @@ func TestOperator(t *testing.T) {
 			t.Errorf("%s: no gap for the operator, or others too", path)
 		}
 	}
-	s.opts.Operator = "Jane <Doe>, USA"
+	s.SetLive(Live{Price: s.opts.Price, Operator: "Jane <Doe>, USA"}) // a setting changed while it runs
 	for _, path := range []string{"/privacy", "/terms"} {
 		if _, body := get(t, s, path); strings.Contains(body, "<mark>") || !strings.Contains(body, "Jane &lt;Doe&gt;, USA") {
 			t.Errorf("%s: the operator isn't named", path)

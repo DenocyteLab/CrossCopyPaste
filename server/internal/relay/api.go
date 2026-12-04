@@ -177,10 +177,11 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 		if p, ok := s.premium(); ok {
 			out["premium"] = p
 		}
-		out["price"] = s.price
+		live := s.cur()
+		out["price"] = live.Price
 		out["passkeys"] = s.passkeys != nil // so the sign-in page can offer them
-		if s.contact != "" {
-			out["contact"] = s.contact
+		if live.Contact != "" {
+			out["contact"] = live.Contact
 		}
 	}
 	if signedIn {

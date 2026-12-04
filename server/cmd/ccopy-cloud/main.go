@@ -29,6 +29,7 @@ import (
 	"crosscopypaste/server/internal/mail"
 	"crosscopypaste/server/internal/passkey"
 	"crosscopypaste/server/internal/relay"
+	"crosscopypaste/server/internal/settings"
 	"crosscopypaste/server/internal/site"
 )
 
@@ -55,6 +56,12 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "settings":
+			if err := settingsCmd(os.Args[2:], os.Getenv, os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, "ccopy-cloud settings:", err)
+				os.Exit(1)
+			}
+			return
 		case "suspend", "unsuspend", "bar", "unbar":
 			if err := suspend(os.Args[1], os.Args[2:], os.Getenv, os.Stdout); err != nil {
 				fmt.Fprintf(os.Stderr, "ccopy-cloud %s: %v\n", os.Args[1], err)
@@ -62,7 +69,7 @@ func main() {
 			}
 			return
 		default:
-			fmt.Fprintln(os.Stderr, "usage: ccopy-cloud [version | promo | reset | suspend | unsuspend | bar | unbar]  (configure with CCOPY_* environment variables; see deploy/cloud/ccopy-cloud.env.example)")
+			fmt.Fprintln(os.Stderr, "usage: ccopy-cloud [version | promo | reset | settings | suspend | unsuspend | bar | unbar]  (configure with CCOPY_* environment variables; see deploy/cloud/ccopy-cloud.env.example)")
 			os.Exit(2)
 		}
 	}
@@ -81,7 +88,9 @@ func run() error {
 		return err
 	}
 
-	var sender mail.Sender = &mail.SMTP{Addr: cfg.SMTPAddr, Username: cfg.SMTPUser, Password: cfg.SMTPPass, From: cfg.MailFrom, Site: cfg.Site}
+	smtp := &fromSender{smtp: mail.SMTP{Addr: cfg.SMTPAddr, Username: cfg.SMTPUser, Password: cfg.SMTPPass, Site: cfg.Site}}
+	smtp.from.Store(&cfg.MailFrom)
+	var sender mail.Sender = smtp
 	if cfg.SMTPAddr == "" {
 		log.Printf("warning: no CCOPY_SMTP_ADDR, so emails (with their codes) are written to this log instead of sent: for trying it out only")
 		sender = mail.Log{Logf: log.Printf}
@@ -168,7 +177,22 @@ func run() error {
 		go func() { errc <- plain.ListenAndServe() }()
 	}
 
+	// Settings kept in the database win over the env file's, and can change
+	// while it runs: it looks again every minute.
+	settingsWatch := &watcher{
+		stored: app.StoredSettings,
+		getenv: os.Getenv,
+		apply: func(v settings.Values) {
+			app.SetLive(relay.Live{Price: v.Price, Contact: v.Contact, TTL: v.TTL, ClipBudget: v.ClipBudget, EmailOff: v.EmailOff})
+			web.SetLive(site.Live{Price: v.Price, Contact: v.Contact, Operator: v.Operator})
+			smtp.from.Store(&v.MailFrom)
+		},
+		logf: log.Printf,
+	}
+	settingsWatch.check()
+
 	runCtx, stopRun := context.WithCancel(context.Background())
+	go settingsWatch.run(runCtx, time.Minute)
 	if getCertificate != nil {
 		getCertificates(runCtx, cfg.Domains, getCertificate)
 	}

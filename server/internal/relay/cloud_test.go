@@ -100,7 +100,8 @@ func newCloudEnv(t *testing.T) *cloudEnv {
 			t.Fatal(err)
 		}
 		s.cloud, s.serverKey, s.mailer, s.mailq = true, key, sent, make(chan mailer.Message, 100)
-		s.passkeys, s.price, s.contact = testRP, "$4.99", "support@example.com"
+		s.passkeys = testRP
+		s.live.Store(&Live{Price: "$4.99", Contact: "support@example.com"})
 		s.mailDone.Add(1)
 		go s.mailWorker()
 		t.Cleanup(func() { close(s.mailq) })

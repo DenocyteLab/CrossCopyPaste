@@ -45,6 +45,15 @@ func NewStore(ttl time.Duration, budget int64) *Store {
 	return &Store{ttl: ttl, budget: budget, now: time.Now, slots: map[string]*slot{}}
 }
 
+// SetLimits changes how long clips wait, and how many bytes they may take
+// together (0 = no limit), for clips put from now on. A clip already
+// waiting goes at the shorter of the two times.
+func (s *Store) SetLimits(ttl time.Duration, budget int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ttl, s.budget = ttl, budget
+}
+
 // Put replaces an account's clip. The store takes ownership of c's slices.
 // errStoreFull means the server is holding as much as its budget allows (the
 // old clip is gone either way: it was being replaced).
@@ -92,6 +101,8 @@ func (s *Store) Get(account string) (Clip, bool) {
 
 // ExpiresIn is how long c has left.
 func (s *Store) ExpiresIn(c Clip) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return max(0, s.ttl-s.now().Sub(c.At))
 }
 

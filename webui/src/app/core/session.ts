@@ -90,6 +90,7 @@ export class Session {
     typeof BroadcastChannel === 'function' ? new BroadcastChannel('ccopy-session') : null;
 
   constructor() {
+    this.api.onSuspended = () => void this.suspendedNow();
     if (this.tabs)
       this.tabs.onmessage = (e) => {
         if (e.data === 'signed-out') void this.signedOutElsewhere();
@@ -152,6 +153,17 @@ export class Session {
 
   get signedIn(): boolean {
     return (!!this.keys || this.locked()) && (this.status()?.signedIn ?? false);
+  }
+
+  /** Cloud: signed in to a suspended account. Only its own page works then. */
+  get suspended(): boolean {
+    return (this.status()?.signedIn ?? false) && (this.status()?.suspended ?? false);
+  }
+
+  /** The server just said the account is suspended: show its page. */
+  private async suspendedNow(): Promise<void> {
+    this.status.update((s) => (s ? { ...s, suspended: true } : s));
+    await this.router.navigateByUrl('/suspended');
   }
 
   /** The key clips are encrypted with. Only valid while signed in. */

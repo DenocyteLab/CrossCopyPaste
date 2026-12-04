@@ -19,6 +19,10 @@ export interface Status {
   /** Cloud: what Premium gives, and what it costs once (like "$4.99"). */
   premium?: Limits;
   price?: string;
+  /** Cloud: the address for questions, if the server has one. */
+  contact?: string;
+  /** Cloud, once signed in: the account is suspended (only signing out and deleting it work). */
+  suspended?: boolean;
 }
 
 /**
@@ -166,6 +170,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Cloud: a 403 because the account is suspended. */
+    readonly suspended = false,
   ) {
     super(message);
   }
@@ -173,6 +179,9 @@ export class ApiError extends Error {
 
 @Injectable({ providedIn: 'root' })
 export class Api {
+  /** Called when an answer says the account is suspended (set by Session). */
+  onSuspended: (() => void) | null = null;
+
   async status(): Promise<Status> {
     const s = await this.call<unknown>('GET', '/api/status');
     if (!isStatus(s)) throw new ApiError(0, "Can't reach the server. Check your connection.");
@@ -378,7 +387,14 @@ export class Api {
     }
     if (!res.ok) {
       const msg = (data as { error?: string } | null)?.error;
-      throw new ApiError(res.status, msg ? sentence(msg) : `The server answered ${res.status}.`);
+      const suspended =
+        res.status === 403 && (data as { suspended?: unknown } | null)?.suspended === true;
+      if (suspended) this.onSuspended?.();
+      throw new ApiError(
+        res.status,
+        msg ? sentence(msg) : `The server answered ${res.status}.`,
+        suspended,
+      );
     }
     return data as T;
   }

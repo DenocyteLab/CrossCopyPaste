@@ -139,17 +139,36 @@ func build(m Message, site string) content {
 			},
 		}
 	case Deleted:
+		again := block{kind: "p", text: "Changed your mind? You can create a new account with this address at any time."}
+		if m.Barred {
+			again = block{kind: "p", text: "This address can’t be used for a new account."}
+		}
 		return content{
 			subject:   "Your Cross Copy Paste account was deleted",
 			preheader: "Its devices, passkeys and keys are gone.",
 			title:     "Your account was deleted",
 			blocks: []block{
 				{kind: "p", text: "Your Cross Copy Paste account is gone, with its devices, passkeys and keys. It can’t be recovered, not even by us."},
-				{kind: "p", text: "Changed your mind? You can create a new account with this address at any time."},
+				again,
 				{kind: "rule"},
 				{kind: "p", muted: true, text: "Didn’t delete it? Deleting takes your password or one of your passkeys, so someone else may have one. If you use that password anywhere else, change it there."},
 			},
 		}
+	case Barred:
+		c := content{
+			subject:   "This address can’t be used for Cross Copy Paste",
+			preheader: "There was just an attempt to sign up with it.",
+			title:     "This address can’t make an account",
+			blocks: []block{
+				{kind: "p", text: "There was just an attempt to make a Cross Copy Paste account with this address, but it can’t be used for one."},
+				{kind: "p", text: "Didn’t try to sign up? You can ignore this email."},
+			},
+		}
+		if m.Contact != "" {
+			c.preheader = "Write to us if you think that’s a mistake."
+			c.blocks[1] = block{kind: "p", text: "If you think that’s a mistake, write to {link}. Didn’t try to sign up? You can ignore this email.", label: m.Contact, url: "mailto:" + m.Contact}
+		}
+		return c
 	}
 	panic(fmt.Sprintf("mail: unknown kind %q", m.Kind))
 }

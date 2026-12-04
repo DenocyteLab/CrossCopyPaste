@@ -54,7 +54,8 @@ func (s *Server) apiHandler() http.Handler {
 		mux.HandleFunc("POST /api/reset", s.apiReset)
 		mux.HandleFunc("POST /api/reset/finish", s.apiResetFinish)
 		mux.Handle("POST /api/account/password", s.signedIn(s.apiChangePassword))
-		mux.Handle("DELETE /api/account", s.signedIn(s.apiDeleteAccount))
+		// A suspended account's owner may still delete it.
+		mux.Handle("DELETE /api/account", s.signedInEvenSuspended(s.apiDeleteAccount))
 		mux.Handle("POST /api/unlock", s.signedIn(s.apiUnlockStart))
 		mux.Handle("GET /api/unlock/{id}", s.signedIn(s.apiUnlockPoll))
 		mux.Handle("DELETE /api/unlock/{id}", s.signedIn(s.apiUnlockCancel))
@@ -108,12 +109,26 @@ func browserOnly(next http.Handler) http.Handler {
 	})
 }
 
-// signedIn passes the account the browser is signed in to.
+// signedIn passes the account the browser is signed in to. A suspended
+// account gets 403 (see suspendedError).
 func (s *Server) signedIn(next func(http.ResponseWriter, *http.Request, string)) http.Handler {
+	return s.signedInFor(next, false)
+}
+
+// signedInEvenSuspended is signedIn that lets a suspended account through:
+// for deleting it.
+func (s *Server) signedInEvenSuspended(next func(http.ResponseWriter, *http.Request, string)) http.Handler {
+	return s.signedInFor(next, true)
+}
+
+func (s *Server) signedInFor(next func(http.ResponseWriter, *http.Request, string), evenSuspended bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		acct, ok := s.session(r)
 		if !ok {
 			apiError(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		if s.cloud && !evenSuspended && !s.notSuspended(w, acct) {
 			return
 		}
 		next(w, r, acct)
@@ -164,6 +179,9 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		out["price"] = s.price
 		out["passkeys"] = s.passkeys != nil // so the sign-in page can offer them
+		if s.contact != "" {
+			out["contact"] = s.contact
+		}
 	}
 	if signedIn {
 		out["plan"], out["limits"] = s.plan(acct)
@@ -172,6 +190,9 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 				out["email"] = a.Email
 				if !a.PasswordChanged.IsZero() {
 					out["passwordChanged"] = a.PasswordChanged
+				}
+				if !a.Suspended.IsZero() {
+					out["suspended"] = true
 				}
 			}
 		}
@@ -322,7 +343,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			s.internalError(w, err)
 		default:
-			writeJSON(w, http.StatusOK, map[string]any{"wrappedKey": b64(acct.WrappedKey)})
+			writeJSON(w, http.StatusOK, s.withSuspended(acct, map[string]any{"wrappedKey": b64(acct.WrappedKey)}))
 		}
 		return
 	}
@@ -340,12 +361,18 @@ func (s *Server) signedInAs(w http.ResponseWriter, r *http.Request, acct db.Acco
 		writeJSON(w, code, m)
 	}
 	if device == nil {
+		// A suspended account's browser signs in only to see that it's
+		// suspended (and to sign out or delete it): signedIn turns the rest away.
 		if err := s.startSession(w, r, acct.ID); err != nil {
 			s.internalError(w, err)
 			return
 		}
 		s.signInMail(r, acct, passkey.Browser(r.UserAgent()), how)
-		reply(http.StatusOK, map[string]any{"wrappedKey": b64(acct.WrappedKey)})
+		reply(http.StatusOK, s.withSuspended(acct, map[string]any{"wrappedKey": b64(acct.WrappedKey)}))
+		return
+	}
+	if !acct.Suspended.IsZero() {
+		s.suspendedError(w)
 		return
 	}
 	name, err := cleanName(device.Name)
@@ -374,6 +401,14 @@ func (s *Server) signedInAs(w http.ResponseWriter, r *http.Request, acct db.Acco
 	s.signInMail(r, acct, d.Name, how)
 	w.Header().Set("Cache-Control", "no-store")
 	reply(http.StatusCreated, map[string]any{"id": d.ID, "name": d.Name, "token": token, "wrappedKey": b64(acct.WrappedKey)})
+}
+
+// withSuspended adds "suspended": true to a reply if the account is.
+func (s *Server) withSuspended(acct db.Account, m map[string]any) map[string]any {
+	if !acct.Suspended.IsZero() {
+		m["suspended"] = true
+	}
+	return m
 }
 
 // account is a self-hosted server's account, or answers 409 if the server

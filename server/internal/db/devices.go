@@ -96,7 +96,8 @@ func (db *DB) PruneDevices() error {
 // ClaimDevice swaps a setup token for the device's own token. It can be
 // repeated (if the answer got lost) until the device first uses its own
 // token; each claim replaces the previous token. With the token comes the
-// content key, wrapped with a secret that's only in the setup code.
+// content key, wrapped with a secret that's only in the setup code. A
+// suspended account's setup codes don't work (ErrSuspended).
 func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []byte) (d Device, token string, wrapped []byte, err error) {
 	token = RandomToken()
 	now := db.now()
@@ -112,6 +113,13 @@ func (db *DB) ClaimDevice(setupToken string, install func(accountID string) []by
 		case !now.Before(d.SetupExpires):
 			expired = true
 			return purgeExpired(tx, d.AccountID, now)
+		}
+		var suspended sql.NullInt64
+		if err := tx.QueryRow(`SELECT suspended FROM accounts WHERE id = ?`, d.AccountID).Scan(&suspended); err != nil {
+			return err
+		}
+		if suspended.Valid {
+			return ErrSuspended
 		}
 		if err := tx.QueryRow(`SELECT setup_key FROM devices WHERE id = ?`, d.ID).Scan(&wrapped); err != nil {
 			return err

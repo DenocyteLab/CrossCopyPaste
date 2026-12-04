@@ -19,8 +19,8 @@ const promoUsage = `usage, on the server:
   sudo -u ccopy-cloud ccopy-cloud promo list
   sudo -u ccopy-cloud ccopy-cloud promo cancel CODE`
 
-// promo makes, lists and cancels promo codes, until the admin portal does.
-// It works on the database directly, next to the running server.
+// promo makes, lists and cancels promo codes. It works on the database
+// directly, next to the running server.
 func promo(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(promoUsage)

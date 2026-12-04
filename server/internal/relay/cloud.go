@@ -118,6 +118,10 @@ func newCode() string {
 
 var errBadEmail = errors.New("that isn't an email address")
 
+// CleanEmail tidies an email address the way it's stored (for commands
+// that work on the database).
+func CleanEmail(s string) (string, error) { return cleanEmail(s) }
+
 // cleanEmail tidies an email address the way it's stored: no spaces around
 // it, lower case.
 func cleanEmail(s string) (string, error) {
@@ -192,7 +196,19 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if !s.emailLimit(w, r, db.CodeSignup, email) {
 		return
 	}
-	switch _, err := s.db.AccountByEmail(email); {
+	_, err = s.db.AccountByEmail(email)
+	barred := false
+	if errors.Is(err, db.ErrNotFound) {
+		barred, err = s.db.Barred(email)
+		if err == nil && !barred {
+			err = db.ErrNotFound
+		}
+	}
+	switch {
+	case err == nil && barred:
+		// It looks the same as sending a code: only the address learns.
+		s.noCode(email, db.CodeSignup)
+		s.sendMail(mailer.Message{To: email, Kind: mailer.Barred, Contact: s.contact})
 	case err == nil:
 		s.noCode(email, db.CodeSignup)
 		s.sendMail(mailer.Message{To: email, Kind: mailer.Exists})
@@ -324,6 +340,15 @@ func (s *Server) apiSignupFinish(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Barred since the code was sent.
+	switch barred, err := s.db.Barred(email); {
+	case err != nil:
+		s.internalError(w, err)
+		return
+	case barred:
+		apiError(w, http.StatusBadRequest, "that code isn't right, or it expired: check the email, or ask for a new one")
+		return
+	}
 	acct, err := s.db.CreateAccount(db.Account{Email: email, KDF: kdf, LoginKey: req.PublicKey, WrappedKey: req.WrappedKey, Plan: db.PlanFree})
 	switch {
 	case errors.Is(err, db.ErrExists):
@@ -351,6 +376,11 @@ func (s *Server) apiResetFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acct, err := s.db.AccountByEmail(email)
+	if err == nil && !acct.Suspended.IsZero() {
+		// The code proved the address, so its owner may learn why.
+		s.suspendedError(w)
+		return
+	}
 	if err == nil {
 		err = s.db.ResetKeys(acct.ID, kdf, req.PublicKey, req.WrappedKey)
 	}
@@ -413,7 +443,9 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request, acctID
 	s.store.Clear(acct.ID)
 	s.endSession(w, r)
 	s.logf("account deleted")
-	s.sendMail(mailer.Message{To: acct.Email, Kind: mailer.Deleted})
+	// A suspended account's address is barred now (db.DeleteAccount).
+	barred := !acct.Suspended.IsZero()
+	s.sendMail(mailer.Message{To: acct.Email, Kind: mailer.Deleted, Barred: barred, Contact: s.contact})
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -262,7 +262,9 @@ ones in a day, for one address and purpose, none works until the day is over
 
 - **Create:**
   1. `POST /api/signup` with `{"email"}` → `202`, always. The email has a
-     code, or says the address already has an account.
+     code, or says the address already has an account, or that it can't be
+     used for one (a [barred](#suspended-accounts-and-barred-addresses)
+     address).
   2. The client makes the salt and the content key, derives the keys, and sends
      `POST /api/signup/finish` with `{"email", "code", "kdf", "publicKey",
      "wrappedKey", "device"?}`. The answer is the same as signing in.
@@ -294,8 +296,34 @@ ones in a day, for one address and purpose, none works until the day is over
     `PublicKeyCredential.signalAllAcceptedCredentials`, so password managers
     can tidy away removed ones.
   - **Remove:** `DELETE /api/passkeys/{id}`.
-- **Delete the account** (signed in): `DELETE /api/account` with a fresh
-  [proof](#proofs); a wrong password gets `403`, as above.
+- **Delete the account** (signed in, even if it's suspended):
+  `DELETE /api/account` with a fresh [proof](#proofs); a wrong password gets
+  `403`, as above.
+
+### Suspended accounts and barred addresses
+
+A Cloud account can be **suspended**. Then:
+
+- Its devices get `403` with `{"error", "suspended": true}` on every request,
+  not `401`. (A `401` tells apps the device was removed, and they'd forget
+  their sign-in.) Its unused setup codes get the same `403`, and an app can't
+  sign in as a new device.
+- A browser can still sign in. The answer has `"suspended": true`, and so does
+  `GET /api/status`. Every other call gets the same `403`, except signing out
+  and deleting the account (from the web or from an app).
+- A password reset gets the same `403` once its code is right.
+- A wrong password never says the account is suspended.
+
+On the Cloud, `GET /api/status` also has `"contact"`: the address for
+questions, which the `403`'s error names too.
+
+An address can be **barred**: it can't be used to sign up. `POST /api/signup`
+still answers `202`, and the email says the address can't make an account.
+Deleting a suspended account bars its address. The server keeps barred
+addresses only as an HMAC with its server key, never the address itself.
+
+The server's operator suspends accounts and bars addresses with commands on
+the server (`ccopy-cloud suspend`, `unsuspend`, `bar` and `unbar`).
 
 For each account the server keeps the email address, the KDF salt and
 parameters, the sign-in public key and the wrapped content key; for each
@@ -324,7 +352,7 @@ the new `publicKey` and `wrappedKey`, and removes every device.
 | `premium` (Cloud) | 1048576 (1 MiB) | 24 |
 | `self-hosted` | `CCOPY_MAX_BYTES` (1 MiB unless set) | `CCOPY_MAX_DEVICES` (24 unless set; absent if `0`, no limit) |
 
-These are defaults. The Cloud's are settings its admins can change at any
+These are defaults. The Cloud's are settings that can change at any
 time, and a self-hosted server's owner can set its own. So clients never
 build them in; they use the `limits` the server sends.
 

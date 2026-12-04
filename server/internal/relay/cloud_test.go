@@ -100,7 +100,7 @@ func newCloudEnv(t *testing.T) *cloudEnv {
 			t.Fatal(err)
 		}
 		s.cloud, s.serverKey, s.mailer, s.mailq = true, key, sent, make(chan mailer.Message, 100)
-		s.passkeys, s.price = testRP, "$4.99"
+		s.passkeys, s.price, s.contact = testRP, "$4.99", "support@example.com"
 		s.mailDone.Add(1)
 		go s.mailWorker()
 		t.Cleanup(func() { close(s.mailq) })
@@ -364,7 +364,7 @@ func TestCloudDevicesAndPlans(t *testing.T) {
 	expect(t, resp, body, http.StatusUnauthorized)
 	e.clk.advance(loginRetryDelay)
 
-	// Premium; and an admin changing a plan applies at once.
+	// Premium; and changing a plan applies at once.
 	acct, _ := e.db.AccountByEmail("ana@example.com")
 	if err := e.db.SetAccountPlan(acct.ID, db.PlanPremium); err != nil {
 		t.Fatal(err)

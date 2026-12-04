@@ -106,7 +106,7 @@ func scanPromo(row interface{ Scan(...any) error }) (Promo, error) {
 	return p, err
 }
 
-// Promos returns every code, newest first, for the admin portal.
+// Promos returns every code, newest first.
 func (db *DB) Promos() ([]Promo, error) {
 	rows, err := db.sql.Query(`SELECT ` + promoColumns + ` FROM promo_codes p LEFT JOIN accounts a ON a.id = p.account_id ORDER BY p.created DESC, p.code`)
 	if err != nil {

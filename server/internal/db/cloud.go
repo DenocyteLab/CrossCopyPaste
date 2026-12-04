@@ -159,8 +159,8 @@ func (db *DB) ResetKeys(accountID, kdf string, loginKey, wrappedKey []byte) erro
 	})
 }
 
-// SetAccountPlan moves an account to a plan (a purchase, a refund, or an
-// admin). Devices over the new plan's limit keep working.
+// SetAccountPlan moves an account to a plan (a purchase, a refund, or by
+// hand). Devices over the new plan's limit keep working.
 func (db *DB) SetAccountPlan(accountID, plan string) error {
 	if _, err := db.Plan(plan); err != nil {
 		return err
@@ -176,9 +176,25 @@ func (db *DB) SetAccountPlan(accountID, plan string) error {
 }
 
 // DeleteAccount removes an account with its devices, sessions and passkeys,
-// and any code emailed to its address.
+// and any code emailed to its address. A suspended account's address is
+// barred, so deleting it isn't a way back in.
 func (db *DB) DeleteAccount(accountID string) error {
+	acct, err := db.Account(accountID)
+	if err != nil {
+		return err
+	}
+	var barred []byte
+	if !acct.Suspended.IsZero() && acct.Email != "" {
+		if barred, err = db.barHash(acct.Email); err != nil {
+			return err
+		}
+	}
 	return db.tx(func(tx *sql.Tx) error {
+		if barred != nil {
+			if _, err := tx.Exec(`INSERT INTO barred (hash, created) VALUES (?, ?) ON CONFLICT DO NOTHING`, barred, db.now().UnixMilli()); err != nil {
+				return err
+			}
+		}
 		for _, table := range []string{"email_codes", "code_guesses"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE email = (SELECT email FROM accounts WHERE id = ?)`, accountID); err != nil {
 				return err

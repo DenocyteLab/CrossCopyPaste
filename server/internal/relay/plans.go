@@ -28,8 +28,8 @@ func (s *Server) mode() string {
 	return "self-hosted"
 }
 
-// plan is an account's plan and its limits: on the Cloud, settings an admin
-// can change (db.Plan).
+// plan is an account's plan and its limits: on the Cloud, settings that can
+// change while the server runs (db.Plan).
 func (s *Server) plan(accountID string) (string, limits) {
 	if !s.cloud {
 		return "self-hosted", limits{ClipBytes: s.maxBytes, Devices: s.maxDevices}

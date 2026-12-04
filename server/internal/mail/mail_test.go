@@ -35,6 +35,9 @@ func all() []Message {
 		{To: "ana@example.com", Kind: Passkey, When: testWhen, Where: "a web browser", Name: "iCloud Keychain"},
 		{To: "ana@example.com", Kind: SignIn, When: testWhen, Where: "a web browser", Name: "Chrome on Windows", How: "Passkey"},
 		{To: "ana@example.com", Kind: SignIn, When: testWhen, Where: "Cross Copy Paste for Android", Name: "Pixel 9", How: "Password"},
+		{To: "ana@example.com", Kind: Deleted, Barred: true},
+		{To: "ana@example.com", Kind: Barred, Contact: "support@crosscopypaste.com"},
+		{To: "ana@example.com", Kind: Barred},
 	}
 }
 

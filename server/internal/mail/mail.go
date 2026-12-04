@@ -22,6 +22,7 @@ const (
 	Deleted Kind = "deleted" // the account was deleted
 	Passkey Kind = "passkey" // a passkey was added
 	SignIn  Kind = "sign-in" // the account was signed in to
+	Barred  Kind = "barred"  // someone tried to create an account with an address that can't have one
 )
 
 // Message is one email to send.
@@ -34,6 +35,8 @@ type Message struct {
 	WasReset bool      // Changed: reset with a code, not changed with the old password
 	Name     string    // Passkey: what it's called in the account, like "iCloud Keychain"; SignIn: the device, like "Pixel 9" or "Chrome on Windows"
 	How      string    // SignIn: "Password", "Passkey" or "Setup code"
+	Barred   bool      // Deleted: the address can't be used for a new account
+	Contact  string    // Barred, and Deleted when Barred: the address for questions ("" for none)
 }
 
 // Sender sends emails.

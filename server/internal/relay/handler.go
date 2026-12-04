@@ -56,6 +56,7 @@ type Server struct {
 	hasWebUI bool
 	cloud    bool   // Cross Copy Paste Cloud, not self-hosted
 	price    string // Cloud: Premium's one-time price
+	contact  string // Cloud: the address for questions, or ""
 	maxBytes int64
 	// maxDevices is how many devices a self-hosted server allows; 0 = no limit.
 	maxDevices int
@@ -95,7 +96,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /device", s.deviceAuth(s.deviceRename)) // for HTTP clients without PATCH
 	mux.Handle("DELETE /device", s.deviceAuth(s.deviceRemove))
 	if s.cloud {
-		mux.Handle("DELETE /device/account", s.deviceAuth(s.deviceDeleteAccount))
+		// A suspended account's owner may still delete it.
+		mux.Handle("DELETE /device/account", s.deviceAuthEvenSuspended(s.deviceDeleteAccount))
 		mux.Handle("POST /device/passkey", s.deviceAuth(s.devicePasskey))
 		mux.Handle("GET /device/unlock/{id}", s.deviceAuth(s.deviceUnlock))
 		mux.Handle("POST /device/unlock/{id}", s.deviceAuth(s.deviceUnlockAnswer))
@@ -109,7 +111,19 @@ func (s *Server) Handler() http.Handler {
 	return s.logRequests(securityHeaders(mux))
 }
 
+// deviceAuth passes the device a request's token belongs to. A suspended
+// account's devices get 403, not 401: a 401 tells apps the device was
+// removed, and they'd forget their sign-in.
 func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, db.Device)) http.Handler {
+	return s.deviceAuthFor(next, false)
+}
+
+// deviceAuthEvenSuspended is deviceAuth that lets a suspended account through.
+func (s *Server) deviceAuthEvenSuspended(next func(http.ResponseWriter, *http.Request, db.Device)) http.Handler {
+	return s.deviceAuthFor(next, true)
+}
+
+func (s *Server) deviceAuthFor(next func(http.ResponseWriter, *http.Request, db.Device), evenSuspended bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var d db.Device
 		tok, ok := bearerToken(r)
@@ -121,8 +135,34 @@ func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, db.Dev
 			apiError(w, http.StatusUnauthorized, "this device isn't set up, or was revoked: add it again in the web UI")
 			return
 		}
+		if s.cloud && !evenSuspended && !s.notSuspended(w, d.AccountID) {
+			return
+		}
 		next(w, r, d)
 	})
+}
+
+// notSuspended answers 403 and returns false if an account is suspended.
+func (s *Server) notSuspended(w http.ResponseWriter, accountID string) bool {
+	switch suspended, err := s.db.Suspended(accountID); {
+	case err != nil:
+		s.internalError(w, err)
+		return false
+	case suspended:
+		s.suspendedError(w)
+		return false
+	}
+	return true
+}
+
+// suspendedError answers 403 with "suspended": true, so apps and the web app
+// can tell it from other refusals.
+func (s *Server) suspendedError(w http.ResponseWriter) {
+	msg := "this account is suspended"
+	if s.contact != "" {
+		msg += ": write to " + s.contact
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": msg, "suspended": true})
 }
 
 func bearerToken(r *http.Request) (string, bool) {
@@ -190,6 +230,9 @@ func (s *Server) deviceClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	d, token, wrapped, err := s.db.ClaimDevice(tok, func(accountID string) []byte { return s.installID(accountID, req.Install) })
 	switch {
+	case errors.Is(err, db.ErrSuspended):
+		s.suspendedError(w)
+		return
 	case errors.Is(err, db.ErrUnknownSetup):
 		w.Header().Set("WWW-Authenticate", `Bearer realm="ccopy"`)
 		apiError(w, http.StatusUnauthorized, "this setup code was already used, or it expired: add the device again in the web UI")

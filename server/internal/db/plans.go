@@ -2,8 +2,8 @@ package db
 
 // Plans: what each Cross Copy Paste Cloud plan allows. They're settings, not
 // constants: kept in the database (with the defaults in the migration that
-// made the table), so an admin can change them, from the admin portal,
-// without a new version of the server. Clients always use the limits the
+// made the table), so they can change without a new version of the
+// server. Clients always use the limits the
 // server sends them.
 
 import (
@@ -55,7 +55,7 @@ func (db *DB) Plan(name string) (Plan, error) {
 	return p, nil
 }
 
-// Plans returns every plan, for the admin portal.
+// Plans returns every plan.
 func (db *DB) Plans() ([]Plan, error) {
 	plans, err := db.cachedPlans()
 	if err != nil {

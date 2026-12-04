@@ -41,7 +41,16 @@ const signedIn: CanActivateFn = async () => {
   const router = inject(Router);
   await session.ready();
   if (!session.setUp) return router.parseUrl('/setup');
+  if (session.suspended) return router.parseUrl('/suspended');
   return session.signedIn || router.parseUrl('/login');
+};
+
+/** Cloud: only while signed in to a suspended account. */
+const suspended: CanActivateFn = async () => {
+  const session = inject(Session);
+  const router = inject(Router);
+  await session.ready();
+  return session.suspended || router.parseUrl(session.signedIn ? session.home : '/login');
 };
 
 const signedOut: CanActivateFn = async () => {
@@ -49,6 +58,7 @@ const signedOut: CanActivateFn = async () => {
   const router = inject(Router);
   await session.ready();
   if (!session.setUp) return router.parseUrl('/setup');
+  if (session.suspended) return router.parseUrl('/suspended');
   return !session.signedIn || router.parseUrl(session.home);
 };
 
@@ -57,6 +67,7 @@ const unlocking: CanActivateFn = async () => {
   const session = inject(Session);
   const router = inject(Router);
   await session.ready();
+  if (session.suspended) return router.parseUrl('/suspended');
   return !!session.unlockFor || router.parseUrl(session.signedIn ? session.home : '/login');
 };
 
@@ -138,6 +149,13 @@ export const routes: Routes = [
         canMatch: [cloud],
         canActivate: [signedIn],
         title: 'Account · Cross Copy Paste',
+      },
+      {
+        path: 'suspended',
+        loadComponent: () => import('./pages/cloud/suspended').then((m) => m.Suspended),
+        canMatch: [cloud],
+        canActivate: [suspended],
+        title: 'Account suspended · Cross Copy Paste',
       },
       {
         path: 'setup',

@@ -30,7 +30,7 @@ const cspTemplate = "default-src 'none'; script-src 'self' 'nonce-%[1]s' 'wasm-u
 
 // The page's own routes; everything else is a file or a 404.
 var pageRoutes = map[string]bool{"/": true, "/login": true, "/setup": true, "/guide": true, "/join": true,
-	"/app": true, "/signup": true, "/reset": true, "/account": true, "/unlock": true, "/approve": true} // the last six: Cloud
+	"/app": true, "/signup": true, "/reset": true, "/account": true, "/unlock": true, "/approve": true, "/suspended": true} // the last seven: Cloud
 
 // Build output with a content hash in its name never changes, so it can be
 // cached for good (e.g. main-K3J2LQ7X.js, media/inter-latin-wght-normal-ABCD1234.woff2,

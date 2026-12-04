@@ -36,6 +36,7 @@ var (
 	ErrUnknownSetup   = errors.New("unknown or expired setup code")
 	ErrTooManyDevices = errors.New("too many devices")
 	ErrExists         = errors.New("already exists")
+	ErrSuspended      = errors.New("the account is suspended")
 )
 
 // DB is the open database.
@@ -147,7 +148,7 @@ var migrations = []string{
 
 	-- The rest is for Cross Copy Paste Cloud.
 
-	-- What each plan allows: settings an admin can change (plans.go).
+	-- What each plan allows: settings that can change (plans.go).
 	CREATE TABLE plans (
 		name       TEXT PRIMARY KEY,
 		clip_bytes INTEGER NOT NULL CHECK (clip_bytes BETWEEN 1 AND 16777216),
@@ -213,6 +214,14 @@ var migrations = []string{
 
 	// 0.3.1: the address each browser signed in at, like "clips.example.com".
 	`ALTER TABLE sessions ADD COLUMN host TEXT NOT NULL DEFAULT '';`,
+
+	// 0.3.1: suspended accounts, and addresses that can't sign up again
+	// (suspend.go).
+	`ALTER TABLE accounts ADD COLUMN suspended INTEGER; -- when; NULL: it isn't
+	CREATE TABLE barred (
+		hash    BLOB PRIMARY KEY,             -- an HMAC of the address, never the address
+		created INTEGER NOT NULL
+	) STRICT;`,
 }
 
 func (db *DB) migrate() error {

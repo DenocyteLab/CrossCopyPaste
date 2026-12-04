@@ -38,3 +38,4 @@ server/internal/relay/web/*
 !server/internal/relay/web/.gitkeep
 webui/node_modules/
 webui/.angular/
+/desktop.ini

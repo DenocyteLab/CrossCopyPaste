@@ -452,7 +452,7 @@ func TestPlans(t *testing.T) {
 		t.Fatalf("an unknown plan: %v", err)
 	}
 
-	// An admin changes them; it applies at once, and is kept.
+	// They're changed; it applies at once, and is kept.
 	if err := db.SetPlan(Plan{Name: PlanFree, ClipBytes: 64 << 10, Devices: 5}); err != nil {
 		t.Fatal(err)
 	}
@@ -848,5 +848,8 @@ func TestOlderDatabaseIsUpdated(t *testing.T) {
 	list, err := db.Sessions("a", "")
 	if version != len(migrations) || err != nil || len(list) != 1 || list[0].Browser != "Chrome on Windows" || list[0].Host != "" {
 		t.Fatalf("version %d, sessions %+v %v", version, list, err)
+	}
+	if a, err := db.Account("a"); err != nil || !a.Suspended.IsZero() {
+		t.Fatalf("an older account should come through unsuspended: %+v %v", a, err)
 	}
 }

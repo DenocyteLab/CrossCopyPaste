@@ -44,6 +44,9 @@ type Options struct {
 	Mail mailer.Sender
 	// Price is what Premium costs once, like "$4.99" (Cloud: the web app's Upgrade).
 	Price string
+	// Contact is the address for questions, like "support@example.com"
+	// (Cloud: named to suspended accounts and barred addresses). Optional.
+	Contact string
 	// Passkeys is who passkeys are made for (Cloud; nil turns them off).
 	Passkeys *passkey.RP
 	// NotFound answers in a browser for pages that don't exist, outside the
@@ -63,6 +66,7 @@ func New(opts Options) (*Server, error) {
 		cloud:      opts.Cloud,
 		passkeys:   opts.Passkeys,
 		price:      opts.Price,
+		contact:    opts.Contact,
 		limits:     newLimiter(time.Now),
 		unlocks:    newUnlocks(time.Now),
 		store:      NewStore(opts.TTL, opts.ClipBudget),

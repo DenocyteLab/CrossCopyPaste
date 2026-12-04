@@ -42,7 +42,8 @@ const maxPasskeyBody = 64 << 10
 func (s *Server) passkeyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/passkey/login/start", s.apiPasskeyLoginStart)
 	mux.HandleFunc("POST /api/passkey/login", s.apiPasskeyLogin)
-	mux.Handle("POST /api/passkey/confirm/start", s.signedIn(s.apiPasskeyConfirmStart))
+	// Even suspended: deleting the account can take a passkey.
+	mux.Handle("POST /api/passkey/confirm/start", s.signedInEvenSuspended(s.apiPasskeyConfirmStart))
 	mux.Handle("POST /api/passkey/browser", s.signedIn(s.apiPasskeyBrowser))
 	mux.Handle("GET /api/passkeys", s.signedIn(s.apiPasskeys))
 	mux.Handle("POST /api/passkeys/start", s.signedIn(s.apiAddPasskeyStart))

@@ -55,8 +55,14 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "suspend", "unsuspend", "bar", "unbar":
+			if err := suspend(os.Args[1], os.Args[2:], os.Getenv, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "ccopy-cloud %s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			return
 		default:
-			fmt.Fprintln(os.Stderr, "usage: ccopy-cloud [version | promo | reset]  (configure with CCOPY_* environment variables; see deploy/cloud/ccopy-cloud.env.example)")
+			fmt.Fprintln(os.Stderr, "usage: ccopy-cloud [version | promo | reset | suspend | unsuspend | bar | unbar]  (configure with CCOPY_* environment variables; see deploy/cloud/ccopy-cloud.env.example)")
 			os.Exit(2)
 		}
 	}
@@ -89,6 +95,7 @@ func run() error {
 		ClipBudget: cfg.ClipBudget,
 		Version:    version,
 		Price:      cfg.Price,
+		Contact:    cfg.Contact,
 		Passkeys:   &passkey.RP{ID: cfg.PasskeyRPID, Name: "Cross Copy Paste", Origins: append(site.AndroidOrigins(), cfg.PasskeyOrigins...)},
 		NotFound:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { web.ServeHTTP(w, r) }),
 		Logf:       log.Printf,

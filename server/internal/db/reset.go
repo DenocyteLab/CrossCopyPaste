@@ -35,8 +35,9 @@ func (db *DB) Backup(path string) error {
 }
 
 // Reset deletes every account, with its devices, passkeys and sessions, every
-// emailed code and every promo code, and puts the plans back to their defaults.
-// Only the server's own key stays: the running server has it in memory.
+// emailed code and promo code, and the barred addresses, and puts the plans
+// back to their defaults. The server's own key stays (the running server has
+// it in memory), and so do the settings, like the env file's.
 func (db *DB) Reset() error {
 	err := db.tx(func(tx *sql.Tx) error {
 		for _, q := range []string{
@@ -45,6 +46,7 @@ func (db *DB) Reset() error {
 			`DELETE FROM email_codes`,
 			`DELETE FROM code_guesses`,
 			`DELETE FROM promo_codes`,
+			`DELETE FROM barred`,
 			`UPDATE plans SET clip_bytes = 16384, devices = 3 WHERE name = 'free'`,
 			`UPDATE plans SET clip_bytes = 1048576, devices = 24 WHERE name = 'premium'`,
 		} {

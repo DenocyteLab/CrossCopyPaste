@@ -1,8 +1,8 @@
 package db
 
 // Plans: what each Cross Copy Paste Cloud plan allows. They're settings, not
-// constants: kept in the database (with the defaults in the migration that
-// made the table), so they can change without a new version of the
+// constants: kept in the database (with the defaults in the schema that
+// makes the table), so they can change without a new version of the
 // server. Clients always use the limits the
 // server sends them.
 

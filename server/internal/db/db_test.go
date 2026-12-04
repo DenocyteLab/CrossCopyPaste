@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -74,7 +76,7 @@ func TestOpen(t *testing.T) {
 	}
 	var v int
 	db.sql.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != len(migrations) {
+	if v != schemaVersion {
 		t.Fatalf("schema version %d", v)
 	}
 	a := account(t, db, "")
@@ -820,36 +822,21 @@ func TestSessionHost(t *testing.T) {
 	}
 }
 
-// A database made by an older server gets the newer steps, and keeps what's in it.
-func TestOlderDatabaseIsUpdated(t *testing.T) {
+// A database with update steps from an earlier build isn't used.
+func TestEarlierBuildsDatabaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	old, err := sql.Open("sqlite", path)
+	other, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{migrations[0], `PRAGMA user_version = 1`,
-		`INSERT INTO accounts (id, kdf, login_key, wrapped_key, created) VALUES ('a', '{"type":"secret"}', x'01', x'02', 0)`,
-		`INSERT INTO sessions (hash, account_id, id, browser, signed_in, kept, created, used) VALUES (x'aa', 'a', 's', 'Chrome on Windows', 1, 0, 1, 1)`,
-	} {
-		if _, err := old.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
+	if _, err := other.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, 3)); err != nil {
+		t.Fatal(err)
+	}
+	other.Close()
+	if db, err := Open(path, time.Now); err == nil || !strings.Contains(err.Error(), "another version") {
+		if db != nil {
+			db.Close()
 		}
-	}
-	old.Close()
-
-	clk := &fakeClock{t: time.UnixMilli(2)}
-	db, err := Open(path, clk.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var version int
-	db.sql.QueryRow(`PRAGMA user_version`).Scan(&version)
-	list, err := db.Sessions("a", "")
-	if version != len(migrations) || err != nil || len(list) != 1 || list[0].Browser != "Chrome on Windows" || list[0].Host != "" {
-		t.Fatalf("version %d, sessions %+v %v", version, list, err)
-	}
-	if a, err := db.Account("a"); err != nil || !a.Suspended.IsZero() {
-		t.Fatalf("an older account should come through unsuspended: %+v %v", a, err)
+		t.Fatalf("opened it: %v", err)
 	}
 }

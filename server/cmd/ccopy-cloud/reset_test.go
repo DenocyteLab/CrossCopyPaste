@@ -38,6 +38,12 @@ func TestResetCommand(t *testing.T) {
 	if _, err := d.AddPromo(100, time.Time{}, ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.Bar("spam@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetSetting("CCOPY_PREMIUM_PRICE", "$3.99"); err != nil {
+		t.Fatal(err)
+	}
 	key, err := d.ServerKey()
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +72,12 @@ func TestResetCommand(t *testing.T) {
 	}
 	if c, _ := d.Count(); c != (db.Counts{}) {
 		t.Fatalf("after: %+v", c)
+	}
+	if barred, _ := d.Barred("spam@example.com"); barred {
+		t.Error("a barred address is still barred")
+	}
+	if s, _ := d.Settings(); s["CCOPY_PREMIUM_PRICE"] != "$3.99" {
+		t.Errorf("the settings went too: %v", s)
 	}
 	if again, _ := d.ServerKey(); string(again) != string(key) {
 		t.Error("the server's key changed under the running server")

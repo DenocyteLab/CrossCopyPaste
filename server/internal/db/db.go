@@ -60,8 +60,7 @@ type activity struct {
 	lastActionAt time.Time
 }
 
-// Open opens (or creates) the database at path and brings its tables up to
-// date.
+// Open opens (or creates) the database at path.
 func Open(path string, now func() time.Time) (*DB, error) {
 	// Make the file first, so only the server's user can read it; SQLite
 	// gives its other files the same permissions.
@@ -77,7 +76,7 @@ func Open(path string, now func() time.Time) (*DB, error) {
 		return nil, err
 	}
 	db := &DB{sql: s, now: now, pending: map[string]*activity{}}
-	if err := db.migrate(); err != nil {
+	if err := db.create(); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -89,11 +88,13 @@ func (db *DB) Close() error {
 	return errors.Join(db.Flush(), db.sql.Close())
 }
 
-// migrations are the schema's versions, in order; PRAGMA user_version says
-// how many have been applied. Once there are databases to keep, only ever add
-// to the end.
-var migrations = []string{
-	`CREATE TABLE accounts (
+// schemaVersion is the schema's version, kept in PRAGMA user_version. A
+// database with another version was made by another version of the server,
+// and isn't used: there are no steps to update one.
+const schemaVersion = 1
+
+// schema makes a new database's tables.
+const schema = `CREATE TABLE accounts (
 		id               TEXT PRIMARY KEY,    -- a UUID
 		email            TEXT UNIQUE,         -- NULL for a self-hosted server's account
 		kdf              TEXT NOT NULL,       -- JSON: how clients make the unlock key (docs/protocol.md)
@@ -101,7 +102,9 @@ var migrations = []string{
 		wrapped_key      BLOB NOT NULL,       -- the content key, wrapped
 		plan             TEXT NOT NULL DEFAULT 'free',
 		created          INTEGER NOT NULL,    -- Unix milliseconds, like every time here
-		password_changed INTEGER              -- Cloud: for the account page
+		password_changed INTEGER,             -- Cloud: for the account page
+		suspended        INTEGER,             -- Cloud: when it was suspended; NULL: it isn't (suspend.go)
+		email_changed    INTEGER              -- Cloud: when its owner last changed its address (email.go)
 	) STRICT;
 
 	CREATE TABLE devices (
@@ -134,7 +137,8 @@ var migrations = []string{
 		signed_in  INTEGER NOT NULL,          -- when a person did
 		kept       INTEGER NOT NULL,          -- 1: it stays signed in
 		created    INTEGER NOT NULL,
-		used       INTEGER NOT NULL
+		used       INTEGER NOT NULL,
+		host       TEXT NOT NULL DEFAULT ''   -- the address it signed in at, like "clips.example.com"
 	) STRICT;
 	CREATE INDEX sessions_by_account ON sessions (account_id);
 	CREATE UNIQUE INDEX sessions_by_id ON sessions (account_id, id);
@@ -210,55 +214,42 @@ var migrations = []string{
 		used       INTEGER,                   -- when it was used; NULL: not yet
 		account_id TEXT REFERENCES accounts (id) ON DELETE SET NULL -- which account used it
 	) STRICT;
-	CREATE INDEX promo_codes_by_account ON promo_codes (account_id);`,
+	CREATE INDEX promo_codes_by_account ON promo_codes (account_id);
 
-	// 0.3.1: the address each browser signed in at, like "clips.example.com".
-	`ALTER TABLE sessions ADD COLUMN host TEXT NOT NULL DEFAULT '';`,
-
-	// 0.3.1: suspended accounts, and addresses that can't sign up again
-	// (suspend.go).
-	`ALTER TABLE accounts ADD COLUMN suspended INTEGER; -- when; NULL: it isn't
+	-- Addresses that can't sign up: an HMAC of each, never the address (suspend.go).
 	CREATE TABLE barred (
-		hash    BLOB PRIMARY KEY,             -- an HMAC of the address, never the address
+		hash    BLOB PRIMARY KEY,
 		created INTEGER NOT NULL
-	) STRICT;`,
+	) STRICT;
 
-	// 0.3.1: people changing their account's email address (email.go).
-	`ALTER TABLE accounts ADD COLUMN email_changed INTEGER; -- when its owner last did
+	-- People changing their account's address, until the link is opened (email.go).
 	CREATE TABLE email_changes (
 		account_id TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, -- one at a time
 		new_email  TEXT NOT NULL,
-		token_hash BLOB NOT NULL UNIQUE,       -- of the link's token
+		token_hash BLOB NOT NULL UNIQUE,      -- of the link's token
 		expires    INTEGER NOT NULL
-	) STRICT;`,
-}
+	) STRICT;`
 
-func (db *DB) migrate() error {
+// create makes a new database's tables, or checks that an existing one's
+// are this version's.
+func (db *DB) create() error {
 	var have int
 	if err := db.sql.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil {
 		return err
 	}
-	if have > len(migrations) {
-		return fmt.Errorf("another version of the server wrote it (schema %d, this one knows %d)", have, len(migrations))
+	switch have {
+	case schemaVersion:
+		return nil
+	case 0:
+		return db.tx(func(tx *sql.Tx) error {
+			if _, err := tx.Exec(schema); err != nil {
+				return fmt.Errorf("making the tables: %w", err)
+			}
+			_, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
+			return err
+		})
 	}
-	for v := have; v < len(migrations); v++ {
-		tx, err := db.sql.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(migrations[v]); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("updating the schema to version %d: %w", v+1, err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v+1)); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-	}
-	return nil
+	return fmt.Errorf("another version of the server made it (schema %d, this one knows %d): start with a new database", have, schemaVersion)
 }
 
 // tx runs fn in a write transaction.

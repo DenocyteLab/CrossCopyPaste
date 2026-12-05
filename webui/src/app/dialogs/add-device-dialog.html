@@ -82,7 +82,7 @@
         <span class="muted">It can send and receive clips now.</span>
       </div>
       <div class="dialog-actions">
-        <button type="button" class="btn btn-primary" (click)="ref.close()">Done</button>
+        <button type="button" class="btn btn-primary" (click)="ref.close()">Done ({{ closesIn() }})</button>
       </div>
     }
     @case ('expired') {

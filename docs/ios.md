@@ -54,6 +54,9 @@ app lasts a year.
 7. With a free account, the first launch is refused until you trust yourself:
    **Settings › General › VPN & Device Management**, your Apple ID, **Trust**.
 
+**After an update** (`git pull`): run `xcodegen`, connect the iPhone, and press
+**Run** again. The iPhone keeps the old version until you do.
+
 ## Cross Copy Paste Cloud
 
 The app opens on a welcome: **Create Account** or **Sign In**.

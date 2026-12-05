@@ -47,6 +47,8 @@ export class AddDeviceDialog {
   protected readonly code = signal('');
   private readonly expires = signal(0);
   private readonly now = signal(Date.now());
+  /** Once the device is connected: seconds until this window closes by itself. */
+  protected readonly closesIn = signal(5);
   private deviceId = '';
 
   protected readonly link = computed(() => joinLink(this.code()));
@@ -94,6 +96,18 @@ export class AddDeviceDialog {
     }
   }
 
+  /** Counts down on the Done button, then closes the window. */
+  private closeSoon(): void {
+    const timer = setInterval(() => {
+      this.closesIn.update((s) => s - 1);
+      if (this.closesIn() <= 0) {
+        clearInterval(timer);
+        this.ref.close();
+      }
+    }, 1000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
   /** Every couple of seconds: has it connected, or has the code run out? */
   private watch(): void {
     let checking = false;
@@ -107,7 +121,10 @@ export class AddDeviceDialog {
       checking = true;
       try {
         const device = (await this.store.load()).find((d) => d.id === this.deviceId);
-        if (device && !device.pending) this.step.set('connected');
+        if (device && !device.pending) {
+          this.step.set('connected');
+          this.closeSoon();
+        }
         else if (!device && this.now() >= this.expires()) this.step.set('expired');
       } catch {
         // try again next time

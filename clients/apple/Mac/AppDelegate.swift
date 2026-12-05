@@ -146,8 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 final class StatusItemController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover = NSPopover()
-    /// A red dot on the icon when something's wrong.
-    private let dot = NSView()
+    /// The badge on the icon: what's happening, or what's wrong.
+    private let badge = MenuBarBadge()
     private let model: MacModel
 
     init(model: MacModel) {
@@ -158,17 +158,14 @@ final class StatusItemController: NSObject {
             button.setAccessibilityLabel("Cross Copy Paste")
             button.target = self
             button.action = #selector(toggle(_:))
-            dot.wantsLayer = true
-            dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-            dot.layer?.cornerRadius = 3.5
-            dot.isHidden = true
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(dot)
+            badge.isHidden = true
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(badge)
             NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 7),
-                dot.heightAnchor.constraint(equalToConstant: 7),
-                dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
-                dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
+                badge.widthAnchor.constraint(equalToConstant: 10),
+                badge.heightAnchor.constraint(equalToConstant: 10),
+                badge.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -2),
+                badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -1),
             ])
         }
         popover.behavior = .transient
@@ -179,7 +176,7 @@ final class StatusItemController: NSObject {
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
         model.closePanel = { [weak self] in self?.closePanel() }
-        watchProblems()
+        watchBadge()
     }
 
     func showPanel() {
@@ -201,11 +198,69 @@ final class StatusItemController: NSObject {
         popover.isShown ? closePanel() : showPanel()
     }
 
-    private func watchProblems() {
+    private func watchBadge() {
         withObservationTracking {
-            dot.isHidden = !model.hasProblem
+            badge.kind = model.badge
         } onChange: { [weak self] in
-            Task { @MainActor in self?.watchProblems() }
+            Task { @MainActor in self?.watchBadge() }
+        }
+    }
+}
+
+/// The badge on the menu bar icon, drawn like the Windows tray icon's: a
+/// coloured circle with a white glyph. The glyphs are in the badge's own
+/// units: centre 0,0, radius 1, y downwards.
+final class MenuBarBadge: NSView {
+    var kind: MacModel.Badge = .none {
+        didSet {
+            isHidden = kind == .none
+            needsDisplay = true
+        }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard kind != .none else { return }
+        let r = min(bounds.width, bounds.height) / 2
+        let c = NSPoint(x: bounds.midX, y: bounds.midY)
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)).fill()
+        NSColor.white.set()
+        func lines(_ segments: [(CGFloat, CGFloat, CGFloat, CGFloat)], width: CGFloat) {
+            let path = NSBezierPath()
+            path.lineWidth = width * r
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            for (ax, ay, bx, by) in segments {
+                path.move(to: NSPoint(x: c.x + ax * r, y: c.y + ay * r))
+                path.line(to: NSPoint(x: c.x + bx * r, y: c.y + by * r))
+            }
+            path.stroke()
+        }
+        switch kind {
+        case .ok:
+            lines([(-0.4375, 0.021, -0.125, 0.333), (-0.125, 0.333, 0.458, -0.3125)], width: 0.333)
+        case .failed, .attention:
+            lines([(0, -0.479, 0, 0.104)], width: 0.35)
+            let d = 0.1875 * r
+            NSBezierPath(ovalIn: NSRect(x: c.x - d, y: c.y + 0.479 * r - d, width: 2 * d, height: 2 * d)).fill()
+        case .sending:
+            lines([(-0.36, 0.36, 0.34, -0.34), (-0.22, -0.36, 0.36, -0.36), (0.36, -0.36, 0.36, 0.22)], width: 0.3)
+        case .receiving:
+            lines([(0.36, -0.36, -0.34, 0.34), (0.22, 0.36, -0.36, 0.36), (-0.36, 0.36, -0.36, -0.22)], width: 0.3)
+        case .offline, .none:
+            break
+        }
+    }
+
+    /// The same colours as the Windows tray icon's badges.
+    private var color: NSColor {
+        switch kind {
+        case .ok: NSColor(srgbRed: 22 / 255.0, green: 163 / 255.0, blue: 74 / 255.0, alpha: 1)
+        case .failed, .attention: NSColor(srgbRed: 220 / 255.0, green: 38 / 255.0, blue: 38 / 255.0, alpha: 1)
+        case .offline: NSColor(srgbRed: 234 / 255.0, green: 88 / 255.0, blue: 12 / 255.0, alpha: 1)
+        case .sending, .receiving, .none: NSColor(srgbRed: 37 / 255.0, green: 99 / 255.0, blue: 235 / 255.0, alpha: 1)
         }
     }
 }

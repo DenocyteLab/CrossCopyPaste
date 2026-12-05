@@ -31,6 +31,9 @@ public enum AppError: Error, Equatable, LocalizedError {
     /// A clip was sealed with a different key.
     case decrypt
     case notSetUp
+    /// The account is suspended (the Cloud): the server's words, like
+    /// "This account is suspended: write to support@…".
+    case suspended(String)
     case message(String)
 
     /// A short headline.
@@ -41,6 +44,7 @@ public enum AppError: Error, Equatable, LocalizedError {
         case .untrusted: "The server's certificate isn't trusted"
         case .decrypt: "A clip couldn't be decrypted"
         case .notSetUp: "Not set up yet"
+        case .suspended: "This account is suspended"
         case .message(let text): text
         }
     }
@@ -53,6 +57,7 @@ public enum AppError: Error, Equatable, LocalizedError {
         case .untrusted(let host): Self.untrustedDetail(host)
         case .decrypt: "It was sent with a different secret. If you changed the secret, set the device that sent it up again."
         case .notSetUp: "Open Cross Copy Paste and set this \(ThisDevice.name) up."
+        case .suspended(let text): Self.afterColon(text)
         case .message: nil
         }
     }
@@ -60,6 +65,13 @@ public enum AppError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         if let detail { return "\(title). \(detail)" }
         return title
+    }
+
+    /// "This account is suspended: write to x@y." as "Write to x@y."; nil without a colon.
+    private static func afterColon(_ text: String) -> String? {
+        guard let colon = text.range(of: ": ") else { return nil }
+        let rest = text[colon.upperBound...]
+        return rest.prefix(1).uppercased() + rest.dropFirst()
     }
 
     private static func untrustedDetail(_ host: String) -> String {
@@ -260,6 +272,8 @@ public struct Client: Sendable {
 
     private struct ErrorJSON: Decodable {
         let error: String
+        /// The Cloud says so when the account is suspended.
+        var suspended: Bool?
     }
 
     /// The response body (empty for 204), or the error the status means.
@@ -296,6 +310,7 @@ public struct Client: Sendable {
         case 404, 405: throw AppError.message("The server doesn't know this request. Update this app and the server.")
         default:
             if let e = try? JSONDecoder().decode(ErrorJSON.self, from: data), !e.error.isEmpty {
+                if e.suspended == true { throw AppError.suspended(Self.sentence(e.error)) }
                 throw AppError.message(Self.sentence(e.error))
             }
             throw AppError.message("The server answered with HTTP \(http.statusCode).")

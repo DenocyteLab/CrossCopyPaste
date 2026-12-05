@@ -22,6 +22,8 @@ pub enum ErrorKind {
     Untrusted,
     /// A clip was encrypted with a different secret.
     Decrypt,
+    /// The account is suspended (the Cloud): nothing works until it's lifted.
+    Suspended,
     Other,
 }
 
@@ -309,9 +311,13 @@ impl Client {
                 #[derive(Deserialize)]
                 struct ApiError {
                     error: String,
+                    /// The Cloud says so when the account is suspended.
+                    #[serde(default)]
+                    suspended: bool,
                 }
-                let msg = serde_json::from_slice::<ApiError>(&data).map(|e| e.error).unwrap_or_default();
-                Err(Error::new(ErrorKind::Other, if msg.is_empty() { format!("The server answered with HTTP {status}.") } else { sentence(&msg) }))
+                let (msg, suspended) = serde_json::from_slice::<ApiError>(&data).map(|e| (e.error, e.suspended)).unwrap_or_default();
+                let kind = if suspended { ErrorKind::Suspended } else { ErrorKind::Other };
+                Err(Error::new(kind, if msg.is_empty() { format!("The server answered with HTTP {status}.") } else { sentence(&msg) }))
             }
         }
     }

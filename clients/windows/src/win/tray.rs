@@ -60,6 +60,9 @@ const TIMER_CLEAR: usize = 3;
 const TIMER_KEYS: usize = 4;
 const TIMER_TOAST: usize = 5;
 const TIMER_REFRESH: usize = 6;
+/// While the server can't be reached: look again each minute, so the tray
+/// icon's orange dot goes as soon as it's back.
+const TIMER_RECHECK: usize = 7;
 const KEY_POLL_MS: u32 = 25;
 /// How long to wait for the user to let go of a hotkey before pressing keys for them.
 const RELEASE_WAIT: Duration = Duration::from_secs(3);
@@ -266,6 +269,7 @@ struct Icons {
     error: HICON,
     sending: HICON,
     receiving: HICON,
+    offline: HICON,
 }
 
 struct App {
@@ -279,6 +283,10 @@ struct App {
     problem: Option<String>,
     stamps: Vec<Option<SystemTime>>,
     busy: Option<JobKind>,
+    /// A ✓ or ! is on the tray icon for a moment.
+    flashing: bool,
+    /// The Cloud said the account is suspended, and hasn't worked since.
+    suspended: bool,
     tx: mpsc::Sender<Done>,
     rx: mpsc::Receiver<Done>,
     clear_seq: Option<u32>,
@@ -365,6 +373,7 @@ pub fn run() {
             error: make_icon(size, Badge::Error),
             sending: make_icon(size, Badge::Sending),
             receiving: make_icon(size, Badge::Receiving),
+            offline: make_icon(size, Badge::Offline),
         },
         toasts: Toasts::new(&dir),
         last: setup::load_last(&dir),
@@ -374,6 +383,8 @@ pub fn run() {
         problem: None,
         stamps: Vec::new(),
         busy: None,
+        flashing: false,
+        suspended: false,
         tx,
         rx,
         clear_seq: None,
@@ -850,6 +861,7 @@ impl App {
         match kind {
             JobKind::Send | JobKind::Receive => {
                 unsafe { KillTimer(self.hwnd, TIMER_ICON) };
+                self.flashing = false; // the arrow takes the ✓ or !'s place
                 self.set_icon(if kind == JobKind::Send { self.icons.sending } else { self.icons.receiving });
             }
             _ => {}
@@ -921,13 +933,11 @@ impl App {
     fn finish_jobs(&mut self) {
         while let Ok(done) = self.rx.try_recv() {
             self.busy = None;
-            if matches!(done.job, JobKind::Send | JobKind::Receive) {
-                self.set_icon(self.icons.normal); // ✓ or ! may follow, for a moment
-            }
             match done.result {
                 Ok(outcome) => self.succeeded(done.job, outcome),
                 Err(e) => self.fail(done.job, e),
             }
+            self.show_lasting(); // unless a ✓ or ! is showing for a moment
             self.refresh_window();
         }
     }
@@ -935,6 +945,7 @@ impl App {
     fn succeeded(&mut self, job: JobKind, outcome: Outcome) {
         if job != JobKind::Setup {
             self.status = Status::Ready;
+            self.suspended = false;
         }
         match outcome {
             Outcome::Sent(chars) => {
@@ -1174,7 +1185,11 @@ impl App {
                     format!("{} Set this PC up again, with a new setup code.", e.message),
                 )
             }
-            ErrorKind::Unreachable => self.status = Status::Unreachable,
+            ErrorKind::Unreachable => {
+                self.status = Status::Unreachable;
+                unsafe { SetTimer(self.hwnd, TIMER_RECHECK, 60_000, None) };
+            }
+            ErrorKind::Suspended => self.suspended = true,
             ErrorKind::Decrypt | ErrorKind::Other => {}
         }
         if job == (JobKind::Check { quiet: true }) {
@@ -1526,9 +1541,33 @@ impl App {
             Badge::None => self.icons.normal,
             Badge::Sending => self.icons.sending,
             Badge::Receiving => self.icons.receiving,
+            Badge::Offline => self.icons.offline,
         };
         self.set_icon(icon);
-        unsafe { SetTimer(self.hwnd, TIMER_ICON, if badge == Badge::Error { 4000 } else { 1500 }, None) };
+        self.flashing = true;
+        unsafe { SetTimer(self.hwnd, TIMER_ICON, if badge == Badge::Error { 3000 } else { 2000 }, None) };
+    }
+
+    /// The badge that stays on the tray icon: a red ! while something needs
+    /// you (this PC was removed or signed out, the server's certificate isn't
+    /// trusted, the account is suspended, config.ini can't be read), an orange
+    /// dot while the server can't be reached, else none.
+    fn lasting_icon(&self) -> HICON {
+        if self.problem.is_some() || self.suspended || matches!(self.status, Status::Problem(..)) {
+            self.icons.error
+        } else if matches!(self.status, Status::Unreachable) {
+            self.icons.offline
+        } else {
+            self.icons.normal
+        }
+    }
+
+    /// Puts the lasting badge on the tray icon, unless a clip is on its way or
+    /// a ✓ or ! is showing for a moment (it comes back when that's over).
+    fn show_lasting(&mut self) {
+        if self.busy.is_none() && !self.flashing {
+            self.set_icon(self.lasting_icon());
+        }
     }
 
     fn schedule_clear(&mut self, seq: u32) {
@@ -1547,7 +1586,8 @@ impl App {
         match id {
             TIMER_ICON => {
                 unsafe { KillTimer(self.hwnd, TIMER_ICON) };
-                self.set_icon(self.icons.normal);
+                self.flashing = false;
+                self.show_lasting();
             }
             TIMER_CLEAR => {
                 unsafe { KillTimer(self.hwnd, TIMER_CLEAR) };
@@ -1559,6 +1599,13 @@ impl App {
             TIMER_TOAST => {
                 unsafe { KillTimer(self.hwnd, TIMER_TOAST) };
                 self.toasts.hide();
+            }
+            TIMER_RECHECK => {
+                if !matches!(self.status, Status::Unreachable) || self.client.is_none() {
+                    unsafe { KillTimer(self.hwnd, TIMER_RECHECK) };
+                } else if self.busy.is_none() {
+                    self.start(Job::Check { quiet: true });
+                }
             }
             TIMER_REFRESH => {
                 if window::is_open() {
@@ -1625,6 +1672,7 @@ impl App {
         // After loading: encrypting a token rewrites config.ini.
         self.stamps = self.current_stamps();
         self.update_tooltip();
+        self.show_lasting();
     }
 
     fn register_hotkeys(&mut self, s: &Settings) -> Vec<String> {
@@ -1671,7 +1719,7 @@ impl App {
         let mut n = self.icon_data();
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         n.uCallbackMessage = WM_TRAY;
-        n.hIcon = self.icons.normal;
+        n.hIcon = self.lasting_icon();
         copy_wide(&mut n.szTip, &self.tooltip());
         unsafe { Shell_NotifyIconW(NIM_ADD, &n) };
         n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -1743,10 +1791,10 @@ impl App {
         let n = self.icon_data();
         unsafe {
             Shell_NotifyIconW(NIM_DELETE, &n);
-            for t in [TIMER_ICON, TIMER_WATCH, TIMER_CLEAR, TIMER_KEYS, TIMER_TOAST, TIMER_REFRESH] {
+            for t in [TIMER_ICON, TIMER_WATCH, TIMER_CLEAR, TIMER_KEYS, TIMER_TOAST, TIMER_REFRESH, TIMER_RECHECK] {
                 KillTimer(self.hwnd, t);
             }
-            for icon in [self.icons.normal, self.icons.ok, self.icons.error, self.icons.sending, self.icons.receiving] {
+            for icon in [self.icons.normal, self.icons.ok, self.icons.error, self.icons.sending, self.icons.receiving, self.icons.offline] {
                 DestroyIcon(icon);
             }
         }

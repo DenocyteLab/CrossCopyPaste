@@ -83,8 +83,17 @@ while it's open.
 | The window (click the tray icon) | **Send** and **Receive**, the last clip, this PC's name (rename it there), options and hotkeys |
 | Tray icon menu (right-click) | Send, Receive, Delete clip from server, Open Cross Copy Paste, Check connection, Start with Windows, Ctrl+right-click menu, Quit |
 
-The icon briefly shows a green check or red mark after each action, and a
-notification says what happened. **Hide notifications after** (2, 3, 5 or 10
+The icon's badge says what's happening:
+
+| Badge | Means |
+|---|---|
+| Blue ↗ or ↙ | A clip is on its way out, or in |
+| Green ✓, for 2 seconds | It worked |
+| Red !, for 3 seconds | That didn't work. A notification says why |
+| Orange dot, until it's back | The server can't be reached. It looks again each minute |
+| Red !, until it's fixed | Something needs you: this PC was removed or signed out, the server's certificate isn't trusted, or the account is suspended, or config.ini can't be read. The window says which |
+
+A notification also says what happened. **Hide notifications after** (2, 3, 5 or 10
 seconds) sets how long they stay up; warnings and errors stay at least 10
 seconds, and always show, even with notifications off. They don't pile up in
 Windows' notification center.

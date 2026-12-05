@@ -13,6 +13,8 @@ pub enum Badge {
     Sending,
     /// A clip on its way in: a blue ↙.
     Receiving,
+    /// The server can't be reached: an orange dot, until it can.
+    Offline,
 }
 
 type Rgba = [f32; 4]; // premultiplied
@@ -23,6 +25,7 @@ const INK: [f32; 3] = [56.0 / 255.0, 56.0 / 255.0, 56.0 / 255.0]; // #383838
 const GREEN: [f32; 3] = [0.086, 0.639, 0.290]; // #16A34A
 const RED: [f32; 3] = [0.863, 0.149, 0.149]; // #DC2626
 const BLUE: [f32; 3] = [37.0 / 255.0, 99.0 / 255.0, 235.0 / 255.0]; // #2563EB
+const AMBER: [f32; 3] = [234.0 / 255.0, 88.0 / 255.0, 12.0 / 255.0]; // #EA580C
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 // The installer icon's box: dark inside, lit from the right.
 const INSIDE_TOP: [f32; 3] = [124.0 / 255.0, 58.0 / 255.0, 10.0 / 255.0]; // #7C3A0A
@@ -90,7 +93,7 @@ fn shade(u: f32, v: f32, badge: Badge) -> Rgba {
             c = [0.0; 4]; // a transparent ring separates the badge from the pages
         }
         if d < r {
-            over(&mut c, match badge { Badge::Ok => GREEN, Badge::Error => RED, _ => BLUE }, 1.0);
+            over(&mut c, match badge { Badge::Ok => GREEN, Badge::Error => RED, Badge::Offline => AMBER, _ => BLUE }, 1.0);
             // The glyph, in the badge's own units: centre 0,0, radius 1.
             let (gu, gv) = ((u - cx) / r, (v - cy) / r);
             let near = |segs: &[(f32, f32, f32, f32)], w: f32| segs.iter().any(|&(ax, ay, bx, by)| seg_dist(gu, gv, ax, ay, bx, by) < w);
@@ -99,7 +102,7 @@ fn shade(u: f32, v: f32, badge: Badge) -> Rgba {
                 Badge::Error => near(&[(0.0, -0.479, 0.0, 0.104)], 0.175) || (gu.powi(2) + (gv - 0.479).powi(2)).sqrt() < 0.1875,
                 Badge::Sending => near(&[(-0.36, 0.36, 0.34, -0.34), (-0.22, -0.36, 0.36, -0.36), (0.36, -0.36, 0.36, 0.22)], 0.15),
                 Badge::Receiving => near(&[(0.36, -0.36, -0.34, 0.34), (0.22, 0.36, -0.36, 0.36), (-0.36, 0.36, -0.36, -0.22)], 0.15),
-                Badge::None => false,
+                Badge::Offline | Badge::None => false,
             };
             if glyph {
                 over(&mut c, WHITE, 1.0);
@@ -379,6 +382,8 @@ mod tests {
             assert!(c[2] > c[1] && c[1] > c[0], "{badge:?} should be blue: {c:?}");
         }
         assert_ne!(rgba(n, Badge::Sending), rgba(n, Badge::Receiving), "the arrows point different ways");
+        let off = at(&rgba(n, Badge::Offline));
+        assert!(off[0] > off[1] && off[1] > off[2], "offline badge should be orange: {off:?}");
     }
 
     #[test]
@@ -426,7 +431,9 @@ fn export_icon() {
     for size in [16u32, 32, 256] {
         std::fs::write(dir.join(format!("setup-{size}.rgba")), setup_rgba(size)).unwrap();
     }
-    for (name, badge) in [("ok", Badge::Ok), ("error", Badge::Error), ("sending", Badge::Sending), ("receiving", Badge::Receiving)] {
+    for (name, badge) in
+        [("ok", Badge::Ok), ("error", Badge::Error), ("sending", Badge::Sending), ("receiving", Badge::Receiving), ("offline", Badge::Offline)]
+    {
         for size in [16u32, 24, 32] {
             std::fs::write(dir.join(format!("badge-{name}-{size}.rgba")), rgba(size, badge)).unwrap();
         }

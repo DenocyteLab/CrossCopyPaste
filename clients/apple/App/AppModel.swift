@@ -201,7 +201,7 @@ final class AppModel {
     func showError(_ error: Error) {
         if let e = error as? AppError {
             switch e {
-            case .revoked, .unreachable, .untrusted: status = .problem(e)
+            case .revoked, .unreachable, .untrusted, .suspended: status = .problem(e)
             default: break
             }
             show(Banner(title: e.title(cloud: isCloud), detail: e.detail(cloud: isCloud), ok: false))

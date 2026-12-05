@@ -62,6 +62,54 @@ final class MacModel {
         return false
     }
 
+    /// What the menu bar icon's badge says: the same badges as the Windows
+    /// tray icon. A clip on its way, then ✓ or ! for a moment; otherwise what
+    /// lasts: a red ! while something needs you, an orange dot while the
+    /// server can't be reached.
+    enum Badge: Equatable { case none, sending, receiving, ok, failed, offline, attention }
+
+    var badge: Badge {
+        if sending { return .sending }
+        if receiving { return .receiving }
+        if let flash { return flash }
+        guard case .problem(let e) = status else { return .none }
+        switch e {
+        case .unreachable: return .offline
+        case .revoked, .untrusted, .suspended: return .attention
+        default: return .none
+        }
+    }
+
+    /// The ✓ or ! after a send or receive, while it shows: 2 and 3 seconds.
+    private(set) var flash: Badge?
+    @ObservationIgnored private var flashEnds: Task<Void, Never>?
+
+    private func show(_ badge: Badge) {
+        flashEnds?.cancel()
+        flash = badge
+        flashEnds = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(badge == .ok ? 2 : 3))
+            guard !Task.isCancelled else { return }
+            self?.flash = nil
+        }
+    }
+
+    /// While the server can't be reached: look again each minute, so the
+    /// orange dot goes as soon as it's back.
+    @ObservationIgnored private var recheck: Task<Void, Never>?
+
+    private func recheckWhileUnreachable() {
+        guard recheck == nil, case .problem(.unreachable) = status else { return }
+        recheck = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, case .problem(.unreachable) = self.status else { break }
+                await self.check(quietly: true)
+            }
+            self?.recheck = nil
+        }
+    }
+
     /// Shown in place of Send and Receive: this Mac can't use the server until it's set up again.
     var blockingProblem: AppError? {
         if case .problem(let e) = status, e == .revoked || e.isUntrusted { return e }
@@ -239,6 +287,7 @@ final class MacModel {
             let outcome = try await ClipActions.send(text)
             reload()
             status = .ready
+            show(.ok)
             notify(outcome.title, outcome.detail)
         } catch {
             fail(error)
@@ -255,6 +304,7 @@ final class MacModel {
             let outcome = try await ClipActions.receive()
             reload()
             status = .ready
+            if outcome.text != nil { show(.ok) }
             notify(outcome.title, outcome.detail)
             guard outcome.text != nil else { return false }
             clearClipboardLater()
@@ -287,9 +337,11 @@ final class MacModel {
     // MARK: - This Mac
 
     /// Checks the connection, and picks up a rename made in the web UI.
-    func check() async {
+    /// Quietly: the status stays as it is until there's an answer (the
+    /// minute's look while the server can't be reached).
+    func check(quietly: Bool = false) async {
         guard state.setup != nil, !sending, !receiving else { return }
-        if status != .ready { status = .checking }
+        if status != .ready && !quietly { status = .checking }
         do {
             let me = try await ClipActions.client(state).device()
             ProblemReports.shared.allowed(me.reports)
@@ -305,6 +357,7 @@ final class MacModel {
             status = .ready
         } catch let error as AppError {
             status = .problem(error)
+            recheckWhileUnreachable()
         } catch {
             status = .problem(.message(error.localizedDescription))
         }
@@ -389,11 +442,13 @@ final class MacModel {
     }
 
     private func fail(_ error: Error) {
+        show(.failed)
         if let e = error as? AppError {
             switch e {
-            case .revoked, .unreachable, .untrusted: status = .problem(e)
+            case .revoked, .unreachable, .untrusted, .suspended: status = .problem(e)
             default: break
             }
+            recheckWhileUnreachable()
             notify(e.title(cloud: isCloud), e.detail(cloud: isCloud) ?? "", problem: true)
         } else {
             notify(error.localizedDescription, "", problem: true)

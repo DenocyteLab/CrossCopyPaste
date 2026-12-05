@@ -122,6 +122,8 @@ class MainActivity : Activity() {
         avatar.setOnClickListener { openAccountMenu() }
         findViewById<View>(R.id.credits).setOnClickListener { openCloudPage(this, "/credits") }
         findViewById<View>(R.id.privacy).setOnClickListener { openCloudPage(this, "/privacy") }
+        findViewById<View>(R.id.welcome_credits).setOnClickListener { openCloudPage(this, "/credits") }
+        findViewById<View>(R.id.welcome_privacy).setOnClickListener { openCloudPage(this, "/privacy") }
         findViewById<View>(R.id.account_premium).findViewById<Button>(R.id.premium_go).apply {
             text = starLabel(this@MainActivity, getString(R.string.go_premium))
             visibility = View.VISIBLE
@@ -248,6 +250,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.welcome_free_divider).visibility = free.visibility
         findViewById<View>(R.id.welcome_card_end).visibility = if (known) View.GONE else View.VISIBLE
         fillPremium(findViewById(R.id.welcome_premium), plans.second)
+        findViewById<TextView>(R.id.welcome_version).text = getString(R.string.welcome_version, versionName())
     }
 
     /** What the plans give comes from the Cloud: asked for while the welcome shows. */

@@ -142,7 +142,7 @@ private struct ProblemCard: View {
             case .revoked, .untrusted:
                 Button("Set Up Again") { model.settingUpAgain = true }
                     .buttonStyle(CapsuleButtonStyle())
-            case .unreachable, .message:
+            case .unreachable, .suspended, .message:
                 Button("Try Again") { Task { await model.check() } }
                     .buttonStyle(CapsuleButtonStyle(filled: false))
             case .decrypt, .notSetUp:

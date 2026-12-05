@@ -49,6 +49,27 @@ struct CloudWelcomeView: View {
                     .padding(.top, 8)
                     features
                     PremiumCard(premium: model.state.plans.premium)
+                    // Which version this is (handy when something doesn't work), and
+                    // the credits and privacy policy, before anyone signs up.
+                    HStack(spacing: 0) {
+                        Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ·")
+                        Link(destination: CloudActions.page("/credits")) {
+                            Text("Credits")
+                                .padding(.horizontal, 4)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        Text("·").accessibilityHidden(true)
+                        Link(destination: CloudActions.page("/privacy")) {
+                            Text("Privacy")
+                                .padding(.horizontal, 4)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Color.brandSecondary)
+                    .tint(Color.brandSecondary)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)

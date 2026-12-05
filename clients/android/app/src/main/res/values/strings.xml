@@ -95,6 +95,7 @@
     <string name="shortcut_tiles_manual">Turn on, then add them with the ✎ button in Quick Settings.</string>
     <string name="tiles_not_added">Tiles not added. Turn the switch on again whenever you want them.</string>
     <string name="footer">Self-hosted · v%1$s ·</string>
+    <string name="welcome_version">Version %1$s ·</string>
 
     <!-- Welcome (Cross Copy Paste Cloud) -->
     <string name="welcome_title">Copy on one device, paste on another</string>

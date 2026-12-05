@@ -53,7 +53,10 @@ to 3 are done.
 
    Only one copy runs at a time: one that starts quits the other, so running
    it from Xcode again replaces the one in Applications until you reopen it.
-   After an update, copy it over again the same way.
+
+   **After an update** (`git pull`): run `xcodegen`, press **Run** in Xcode
+   (step 5), then copy it over again the same way. The copy only takes what
+   Xcode last built, so copying without Run puts the old version back.
 
 ## Cross Copy Paste Cloud
 
@@ -104,8 +107,15 @@ Click the icon in the menu bar for:
   connects: Wi-Fi on your home network, a globe through a public address.
 - **Settings…** (⌘S while the panel is open), and **Quit**.
 
-A red dot on the icon means something's wrong: the server can't be reached,
-or this Mac was removed in the web UI. The panel says which.
+The icon's badge says what's happening:
+
+| Badge | Means |
+|---|---|
+| Blue ↗ or ↙ | A clip is on its way out, or in |
+| Green ✓, for 2 seconds | It worked |
+| Red !, for 3 seconds | That didn't work. A notification says why |
+| Orange dot, until it's back | The server can't be reached. It looks again each minute |
+| Red !, until it's fixed | Something needs you: this Mac was removed or signed out, the server's certificate isn't trusted, or the account is suspended. The panel says which |
 
 ### Keyboard shortcuts
 

@@ -84,7 +84,7 @@ enum ClipActions {
         case .unreachable(let host): return "Can't reach \(host). Check this \(ThisDevice.name)'s internet connection."
         case .untrusted: return "The server's certificate isn't trusted. Open Cross Copy Paste for help."
         case .decrypt: return "The clip couldn't be decrypted. It was sent with a different secret."
-        case .message(let text): return text
+        case .suspended(let text), .message(let text): return text
         }
     }
 }

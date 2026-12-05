@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The checks below are code in single quotes, run later by check(), so
-# shellcheck can't see them use $s and the like:
+# The checks below are code in single quotes, run later by check(): the
+# linter can't see them use $s and the like.
 # shellcheck disable=SC2016,SC2034
 #
 # Tests update.sh and autodeploy.sh on a pretend server: its files in a

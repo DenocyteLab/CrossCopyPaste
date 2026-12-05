@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [master]
-    # Nothing here is built or tested; cloud-build.yml tests what the server runs.
-    paths-ignore: ["docs/**", "**.md", "deploy/**", ".github/workflows/cloud-build.yml"]
+    # Nothing here is built or tested; cloud-build.yml tests what the server
+    # runs. (deploy/ is: its scripts are checked and tested here.)
+    paths-ignore: ["docs/**", "**.md", ".github/workflows/cloud-build.yml"]
   pull_request:
 
 permissions:

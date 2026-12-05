@@ -228,3 +228,33 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
             --draft --verify-tag "$@" ./*
           echo "A draft. Next, on your computer: scripts/publish-release.sh $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  # Tells your phone: the draft is ready to publish on your computer, or
+  # something failed (the repository's NTFY_* secrets; without them, nothing).
+  notify:
+    needs: [check-version, test, windows, cli, android, sign-android, image, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Tell the phone
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          MADE: ${{ needs.release.result }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          RELEASES_URL: ${{ github.server_url }}/${{ github.repository }}/releases
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$MADE" = success ]; then
+            bash .github/scripts/ntfy.sh 3 "Release $GITHUB_REF_NAME is built" \
+              "Publish it on your computer: scripts/release.sh is waiting for it, or run scripts/publish-release.sh $GITHUB_REF_NAME." \
+              package "Open the draft" "$RELEASES_URL"
+          elif [ "$FAILED" = true ]; then
+            bash .github/scripts/ntfy.sh 5 "Release failed: $GITHUB_REF_NAME" "A step of the release run failed." \
+              rotating_light "Open the run" "$RUN_URL"
+          fi

@@ -1,0 +1,16 @@
+# Looks for a newly picked Cloud build every 2 minutes, from 2 minutes after
+# the server starts. Goes to /etc/systemd/system/ccopy-cloud-autodeploy.timer.
+#
+#   sudo systemctl enable --now ccopy-cloud-autodeploy.timer   turn it on
+#   sudo systemctl stop ccopy-cloud-autodeploy.timer           hold deploys
+
+[Unit]
+Description=Cross Copy Paste Cloud: look for a build to deploy every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

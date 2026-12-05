@@ -1,6 +1,10 @@
 # Builds ccopy-cloud with the web app in it, and publishes it as the package
 # ghcr.io/<owner>/crosscopypaste-cloud. scripts/cloud-update.sh checks that it
 # was made here, and deploy/cloud/update.sh installs it on the server.
+#
+# It ends with one ntfy message (the repository secrets NTFY_URL, NTFY_TOPIC
+# and NTFY_TOKEN; without them nothing is sent): "Ready to deploy", whose
+# Deploy button opens the "Cloud deploy" workflow, or "Build failed".
 name: Cloud build
 
 on:
@@ -79,8 +83,9 @@ jobs:
         run: |
           set -o pipefail
           chmod 755 out/ccopy-cloud
-          install -m 755 deploy/cloud/update.sh out/
-          cp deploy/cloud/ccopy-cloud.service deploy/cloud/ccopy-cloud.env.example out/
+          install -m 755 deploy/cloud/update.sh deploy/cloud/autodeploy.sh out/
+          cp deploy/cloud/ccopy-cloud.service deploy/cloud/ccopy-cloud.env.example \
+            deploy/cloud/ccopy-cloud-autodeploy.service deploy/cloud/ccopy-cloud-autodeploy.timer out/
           echo "${GITHUB_SHA::7}" > out/VERSION
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste-cloud"
           # One layer of files, and nothing that runs.
@@ -100,3 +105,33 @@ jobs:
         with:
           subject-name: ${{ steps.publish.outputs.image }}
           subject-digest: ${{ steps.publish.outputs.digest }}
+
+  # Tells your phone: ready to deploy, or the build failed. A run cancelled by
+  # a newer push says nothing: the newer one will.
+  notify:
+    needs: [build, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Tell the phone
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          BUILT: ${{ needs.build.result }}
+          PUBLISHED: ${{ needs.publish.result }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          DEPLOY_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/cloud-deploy.yml
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          short=${GITHUB_SHA::7}
+          title=$(printf '%s\n' "$MESSAGE" | head -1)
+          if [ "$PUBLISHED" = success ]; then
+            bash .github/scripts/ntfy.sh 3 "Ready to deploy: Cloud $short" "$title" package Deploy "$DEPLOY_URL"
+          elif [ "$BUILT" != cancelled ] && [ "$PUBLISHED" != cancelled ]; then
+            bash .github/scripts/ntfy.sh 5 "Build failed: Cloud $short" "$title" rotating_light "Open the run" "$RUN_URL"
+          fi

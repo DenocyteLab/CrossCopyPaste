@@ -1,0 +1,78 @@
+# Picks the Cloud build to put on the server: the page the "Ready to deploy"
+# message opens. It checks that the Cloud build workflow made that build from
+# master, then points the package's "deploy" tag at it. The server's
+# ccopy-cloud-autodeploy timer installs it within 2 minutes, and its ntfy
+# message says how it went. Builds nothing.
+#
+# Run it from the GitHub app or site: Actions -> Cloud deploy -> Run workflow.
+# "latest" is the newest build; a short commit (7 characters, from the
+# package's page or the message) is that build, such as an earlier one to go
+# back to.
+name: Cloud deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "latest, or a commit's first 7 characters"
+        required: true
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  attestations: read
+
+# Two picks in a row both run, in order.
+concurrency:
+  group: cloud-deploy
+  cancel-in-progress: false
+
+jobs:
+  mark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only the owner deploys
+        if: github.actor != 'shifatul-i'
+        run: |
+          echo "::error::Only the owner may deploy (this was $GITHUB_ACTOR)."
+          exit 1
+
+      - name: Mark the build
+        env:
+          BUILD: ${{ inputs.build }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case $BUILD in
+            latest | [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *) echo "::error::Not a build: $BUILD (write latest, or a commit's first 7 characters)"; exit 1 ;;
+          esac
+          package="${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste-cloud"
+          accept='application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+          token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?scope=repository:$package:pull,push" | jq -r .token)
+
+          # The build: its manifest, exactly as stored, and its digest.
+          curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" -D headers -o manifest \
+            "https://ghcr.io/v2/$package/manifests/$BUILD" || { echo "::error::There's no build $BUILD."; exit 1; }
+          type=$(tr -d '\r' < headers | sed -n 's/^content-type: //Ip')
+          digest="sha256:$(sha256sum manifest | cut -d' ' -f1)"
+
+          # Made here, from master: the server checks again before installing.
+          gh attestation verify "oci://ghcr.io/$package@$digest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/cloud-build.yml" --source-ref refs/heads/master
+
+          # The same manifest under the tag "deploy", so the digest stays the same.
+          curl -fsS -X PUT -H "Authorization: Bearer $token" -H "Content-Type: $type" \
+            --data-binary @manifest "https://ghcr.io/v2/$package/manifests/deploy"
+          marked=$(curl -fsS -I -H "Authorization: Bearer $token" -H "Accept: $accept" \
+            "https://ghcr.io/v2/$package/manifests/deploy" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')
+          [ "$marked" = "$digest" ] || { echo "::error::The deploy tag points at $marked, not $digest."; exit 1; }
+          {
+            echo "### Marked $BUILD for deploying"
+            echo
+            echo "\`$digest\`"
+            echo
+            echo "The server installs it within 2 minutes; its ntfy message says how it went."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,13 @@
+# Installs the Cloud build you picked in GitHub's "Cloud deploy" workflow.
+# Goes to /etc/systemd/system/ccopy-cloud-autodeploy.service; started by
+# ccopy-cloud-autodeploy.timer. update.sh --autodeploy installs both.
+
+[Unit]
+Description=Cross Copy Paste Cloud: install the build picked for deploying
+Documentation=https://github.com/DenocyteLab/CrossCopyPaste
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ccopy-cloud-autodeploy

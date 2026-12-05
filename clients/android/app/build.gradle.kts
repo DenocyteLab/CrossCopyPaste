@@ -19,8 +19,8 @@ android {
         minSdk = 29
         targetSdk = 37
         // Room for 9,999 test builds of each version: Google Play takes each number once.
-        versionCode = 3000000 + (System.getenv("CCOPY_BUILD")?.toInt() ?: 0)
-        versionName = "0.3.0"
+        versionCode = 4000000 + (System.getenv("CCOPY_BUILD")?.toInt() ?: 0)
+        versionName = "0.4.0"
     }
 
     signingConfigs {

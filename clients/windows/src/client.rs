@@ -194,9 +194,9 @@ impl Client {
         }
         let Some(body) = self.call("GET", "/clip", None)? else { return Ok(None) };
         let c: Clip = json(Some(body))?;
-        // Clips wait 10 minutes on the Cloud, and a day at most on a server of your
-        // own. The rest is for clocks that are off.
-        let max_age = Duration::from_secs(if self.is_cloud() { 30 * 60 } else { 25 * 3600 });
+        // Clips wait a day at most, on the Cloud or a server of your own. The
+        // rest is for clocks that are off.
+        let max_age = Duration::from_secs(25 * 3600);
         let now = SystemTime::now();
         let proto::Opened { header, text } = match proto::open(&c.iv, &c.data, &self.key, now, max_age) {
             Ok(opened) => opened,

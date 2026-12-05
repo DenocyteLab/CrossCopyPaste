@@ -180,7 +180,7 @@ class ServerClient(
         if (r.code == 204) return Received.Nothing
         val o = json(r)
         val clip = try {
-            E2e.open(key, o.getString("iv"), o.getString("data"), System.currentTimeMillis(), if (cloud) MAX_AGE_CLOUD else MAX_AGE)
+            E2e.open(key, o.getString("iv"), o.getString("data"), System.currentTimeMillis(), MAX_AGE)
         } catch (e: JSONException) {
             throw AppException("The server sent a clip this app doesn't understand.", cause = e)
         }
@@ -302,11 +302,10 @@ class ServerClient(
 
     companion object {
         /**
-         * How far a clip's time may be from this phone's: clips wait 10 minutes on
-         * the Cloud, and a day at most on a server of your own. The rest is for
-         * clocks that are off.
+         * How far a clip's time may be from this phone's: clips wait a day at
+         * most, on the Cloud or a server of your own. The rest is for clocks
+         * that are off.
          */
-        private const val MAX_AGE_CLOUD = 30 * 60_000L
         private const val MAX_AGE = 25 * 3600_000L
 
         /** Largest answer this app downloads (an encrypted 16 MB clip, in base64). */

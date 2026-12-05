@@ -55,18 +55,13 @@ type clip struct {
 	ExpiresIn float64 `json:"expiresIn"`
 }
 
-// maxAge is how far a clip's time may be from this machine's: clips wait 10
-// minutes on the Cloud, and a day at most on a server of your own. The rest is
-// for clocks that are off.
-func (c *client) maxAge() time.Duration {
-	if c.cloud {
-		return 30 * time.Minute
-	}
-	return 25 * time.Hour
-}
+// maxAge is how far a clip's time may be from this machine's: clips wait a day
+// at most, on the Cloud or a server of your own. The rest is for clocks that
+// are off.
+const maxAge = 25 * time.Hour
 
 func (c *client) open(k *clip) (opened, error) {
-	return open(k.IV, k.Data, c.key, time.Now(), c.maxAge())
+	return open(k.IV, k.Data, c.key, time.Now(), maxAge)
 }
 
 type device struct {

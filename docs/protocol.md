@@ -419,9 +419,8 @@ Who sent it and when are only inside, where the server can't change them.
 
 **Old clips are refused.** A server could keep a clip, and hand it out again much
 later. So readers compare `at` with their own clock, and refuse a clip that's
-further away, either way, than one can wait: 30 minutes on the Cloud (where clips
-wait 10), 25 hours on a self-hosted server (`CCOPY_TTL` is at most 24). The rest is
-for clocks that are off. Say that it's too old, and to check the date and time on
+further away, either way, than one can wait: 25 hours (`CCOPY_TTL` is at most 24,
+on the Cloud and on a self-hosted server). The rest is for clocks that are off. Say that it's too old, and to check the date and time on
 both devices.
 
 A clip that fails to decrypt was sent with a different content key: tell the

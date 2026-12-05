@@ -49,7 +49,7 @@ func TestCheck(t *testing.T) {
 		"CCOPY_OPERATOR":       {"", "Jane Doe, USA"},
 		"CCOPY_CONTACT":        {"", "support@example.com"},
 		"CCOPY_MAIL_FROM":      {"Cross Copy Paste <no-reply@example.com>", "no-reply@example.com"},
-		"CCOPY_TTL":            {"1s", "5m", "10m"},
+		"CCOPY_TTL":            {"1s", "5m", "10m", "1h", "24h"},
 		"CCOPY_CLIP_BUDGET":    {"1048576", "536870912"},
 		"CCOPY_EMAIL_PASSWORD": {"on", "off", "Off"},
 	}
@@ -58,7 +58,7 @@ func TestCheck(t *testing.T) {
 		"CCOPY_OPERATOR":       {"Jane\nDoe"},
 		"CCOPY_CONTACT":        {"support", "Help <support@example.com>", "a@localhost"},
 		"CCOPY_MAIL_FROM":      {"", "nobody"},
-		"CCOPY_TTL":            {"0s", "11m", "soon"},
+		"CCOPY_TTL":            {"0s", "24h1s", "48h", "soon"},
 		"CCOPY_CLIP_BUDGET":    {"1000", "lots"},
 		"CCOPY_EMAIL_PASSWORD": {"yes", ""},
 		"CCOPY_NOPE":           {"x"},

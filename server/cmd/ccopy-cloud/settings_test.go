@@ -38,7 +38,7 @@ func TestSettingsCommand(t *testing.T) {
 	if _, err := run("set", "CCOPY_EMAIL_SIGN_IN", "off"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run("set", "CCOPY_TTL", "forever"); err == nil || !strings.Contains(err.Error(), "1s to 10m") {
+	if _, err := run("set", "CCOPY_TTL", "forever"); err == nil || !strings.Contains(err.Error(), "1s to 24h") {
 		t.Fatalf("a bad value was taken: %v", err)
 	}
 	if _, err := run("set", "server_key", "x"); err == nil {

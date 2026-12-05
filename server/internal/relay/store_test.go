@@ -167,3 +167,58 @@ func TestStoreExpiryTimerWipes(t *testing.T) {
 		t.Fatal("expired clip was not wiped")
 	}
 }
+
+// A shorter wait applies to the clips already waiting: the ones older than it
+// go at once, so their memory is free for new clips.
+func TestStoreShorterWaitDropsOldClips(t *testing.T) {
+	s, clk := newTestStore(24 * time.Hour)
+	var expired []string
+	s.expired = func(account, from string, bytes int64) { expired = append(expired, account) }
+	old := testClip("from half an hour ago")
+	s.Put("a", old)
+	clk.advance(30 * time.Minute)
+	recent := testClip("new")
+	s.Put("b", recent)
+	clk.advance(5 * time.Minute)
+
+	s.SetLimits(10*time.Minute, 0)
+	s.mu.Lock()
+	gone, kept, used := s.slots["a"] == nil, s.slots["b"] != nil, s.used
+	s.mu.Unlock()
+	if !gone || !kept || used != recent.size() {
+		t.Fatalf("a gone: %v, b kept: %v, %d bytes held", gone, kept, used)
+	}
+	if !wiped(old.Data) || len(expired) != 1 || expired[0] != "a" {
+		t.Fatalf("the old clip: wiped %v, told of %v", wiped(old.Data), expired)
+	}
+	// A longer wait again doesn't bring anything back, or keep clips longer.
+	s.SetLimits(24*time.Hour, 0)
+	if _, ok := s.Get("a"); ok {
+		t.Fatal("a came back")
+	}
+}
+
+// The clips left after a shorter wait go when it ends, not when the old one
+// would have.
+func TestStoreShorterWaitShortensTimers(t *testing.T) {
+	s := NewStore(time.Hour, 0)
+	c := testClip("waits less now")
+	s.Put("a", c)
+	s.SetLimits(20*time.Millisecond, 0)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		gone := s.slots["a"] == nil && s.used == 0
+		s.mu.Unlock()
+		if gone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the clip kept its old, longer timer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !wiped(c.Data) {
+		t.Fatal("the clip was not wiped")
+	}
+}

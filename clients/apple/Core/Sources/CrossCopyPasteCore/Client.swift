@@ -123,10 +123,10 @@ public struct Client: Sendable {
     /// Cross Copy Paste Cloud, rather than your own server.
     public var isCloud: Bool { server == CloudAPI.url }
 
-    /// How far a clip's time may be from this device's: clips wait 10 minutes on
-    /// the Cloud, and a day at most on a server of your own. The rest is for
-    /// clocks that are off.
-    private var maxAge: TimeInterval { isCloud ? 30 * 60 : 25 * 3600 }
+    /// How far a clip's time may be from this device's: clips wait a day at
+    /// most, on the Cloud or a server of your own. The rest is for clocks that
+    /// are off.
+    private let maxAge: TimeInterval = 25 * 3600
 
     /// Swaps the setup code's one-time token (this client's) for the device's
     /// own, and the content key, wrapped with the setup code's secret. Once the

@@ -52,12 +52,39 @@ func NewStore(ttl time.Duration, budget int64) *Store {
 }
 
 // SetLimits changes how long clips wait, and how many bytes they may take
-// together (0 = no limit), for clips put from now on. A clip already
-// waiting goes at the shorter of the two times.
+// together (0 = no limit). A clip already waiting goes at the shorter of the
+// two times: when the wait gets shorter, the clips already older than it go
+// at once, freeing their memory, and the rest when it ends.
 func (s *Store) SetLimits(ttl time.Duration, budget int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	shorter := ttl < s.ttl
 	s.ttl, s.budget = ttl, budget
+	if !shorter {
+		return
+	}
+	now := s.now()
+	for account, sl := range s.slots {
+		left := ttl - now.Sub(sl.clip.At)
+		if left <= 0 {
+			s.expireLocked(account)
+			continue
+		}
+		sl.timer.Stop()
+		sl.timer = s.expireAfter(account, sl.clip, left)
+	}
+}
+
+// expireAfter drops an account's clip c after d, if it's still the one
+// waiting then.
+func (s *Store) expireAfter(account string, c *Clip, d time.Duration) *time.Timer {
+	return time.AfterFunc(d, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if now := s.slots[account]; now != nil && now.clip == c {
+			s.expireLocked(account)
+		}
+	})
 }
 
 // Put replaces an account's clip. The store takes ownership of c's slices.
@@ -78,13 +105,7 @@ func (s *Store) Put(account string, c Clip) error {
 	s.slots[account] = sl
 	s.used += cur.size()
 	s.sent++
-	sl.timer = time.AfterFunc(s.ttl, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if now := s.slots[account]; now != nil && now.clip == cur {
-			s.expireLocked(account)
-		}
-	})
+	sl.timer = s.expireAfter(account, cur, s.ttl)
 	return nil
 }
 

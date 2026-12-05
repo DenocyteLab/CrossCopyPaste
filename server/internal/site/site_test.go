@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestSite(t *testing.T, free, premium Plan) *Site {
@@ -212,6 +213,28 @@ func TestOperator(t *testing.T) {
 	for _, path := range []string{"/privacy", "/terms"} {
 		if _, body := get(t, s, path); strings.Contains(body, "<mark>") || !strings.Contains(body, "Jane &lt;Doe&gt;, USA") {
 			t.Errorf("%s: the operator isn't named", path)
+		}
+	}
+}
+
+// The home page and the privacy policy say how long clips wait, as set.
+func TestPagesSayTheWaitTime(t *testing.T) {
+	s := newTestSite(t, Plan{ClipBytes: 16 << 10, Devices: 3}, Plan{ClipBytes: 1 << 20, Devices: 24})
+	check := func(home, privacy string) {
+		t.Helper()
+		if _, body := get(t, s, "/"); !strings.Contains(body, home) {
+			t.Errorf("the home page doesn't say %q", home)
+		}
+		if _, body := get(t, s, "/privacy"); !strings.Contains(body, privacy) {
+			t.Errorf("the privacy policy doesn't say %q", privacy)
+		}
+	}
+	check("gone after 10 minutes", "for up to 10 minutes")
+	s.SetLive(Live{Price: s.opts.Price, TTL: 2 * time.Hour})
+	check("gone after 2 hours", "for up to 2 hours")
+	for d, want := range map[time.Duration]string{time.Minute: "1 minute", 90 * time.Second: "90 seconds", 24 * time.Hour: "24 hours", 30 * time.Second: "30 seconds"} {
+		if got := DescribeWait(d); got != want {
+			t.Errorf("%v: %q, not %q", d, got, want)
 		}
 	}
 }

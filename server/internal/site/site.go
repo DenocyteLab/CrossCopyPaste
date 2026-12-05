@@ -51,7 +51,10 @@ type Options struct {
 	// policy and the terms. It's a setting so that it isn't in the code;
 	// without one they show a gap to fill.
 	Operator string
-	Logf     func(format string, args ...any)
+	// TTL is how long a clip waits for another device, for the home page
+	// and the privacy policy. Without one, 10 minutes.
+	TTL  time.Duration
+	Logf func(format string, args ...any)
 }
 
 // Pages are the paths the site answers, for the server's router.
@@ -83,6 +86,7 @@ type Site struct {
 // Live is what can change while the site runs (internal/settings).
 type Live struct {
 	Price, Contact, Operator string
+	TTL                      time.Duration
 }
 
 // SetLive changes what the pages say from now on.
@@ -103,7 +107,7 @@ func New(opts Options) (*Site, error) {
 		return nil, err
 	}
 	s := &Site{opts: opts, pages: map[string]*template.Template{}, guides: guides}
-	s.SetLive(Live{Price: opts.Price, Contact: opts.Contact, Operator: opts.Operator})
+	s.SetLive(Live{Price: opts.Price, Contact: opts.Contact, Operator: opts.Operator, TTL: opts.TTL})
 	for path, file := range map[string]string{"/": "home.html", "/download": "download.html", "/privacy": "privacy.html", "/terms": "terms.html", "/credits": "credits.html", "/guides": "guides.html", "/guides/": "guide.html", notFound: "notfound.html"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/parts.html", "templates/"+file)
 		if err != nil {
@@ -128,6 +132,7 @@ type pageData struct {
 	SourceURL string
 	Contact   string
 	Operator  string
+	ClipWait  string // how long a clip waits, like "10 minutes"
 	Year      int
 	Version   string  // of the apps
 	Guides    []Guide // every guide
@@ -178,7 +183,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	free, premium := s.opts.Plans()
 	live := s.live.Load()
-	data := pageData{Path: r.URL.Path, Free: free, Premium: premium, Price: live.Price, SourceURL: s.opts.SourceURL, Contact: live.Contact, Operator: live.Operator, Year: time.Now().Year(), Version: AppsVersion, Guides: s.guides, Guide: guide}
+	data := pageData{Path: r.URL.Path, Free: free, Premium: premium, Price: live.Price, SourceURL: s.opts.SourceURL, Contact: live.Contact, Operator: live.Operator,
+		ClipWait: DescribeWait(live.TTL), Year: time.Now().Year(), Version: AppsVersion, Guides: s.guides, Guide: guide}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		s.opts.Logf("error: the %s page: %v", r.URL.Path, err)

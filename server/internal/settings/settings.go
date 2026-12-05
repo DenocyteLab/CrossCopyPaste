@@ -35,15 +35,19 @@ func Defaults() Values {
 	return Values{
 		Price:      "$4.99",
 		MailFrom:   "Cross Copy Paste <no-reply@crosscopypaste.com>",
-		TTL:        MaxTTL,
+		TTL:        DefaultTTL,
 		ClipBudget: 512 << 20,
 		EmailOff:   map[mailer.Kind]bool{},
 	}
 }
 
-// MaxTTL is the longest a clip may wait: the apps count on it, and the
-// privacy policy says so.
-const MaxTTL = 10 * time.Minute
+// DefaultTTL is how long a clip waits unless a setting says otherwise.
+const DefaultTTL = 10 * time.Minute
+
+// MaxTTL is the longest a clip may wait: the apps refuse clips older than a
+// day (and a little, for clocks that are off). The website and the privacy
+// policy say the wait time that's set.
+const MaxTTL = 24 * time.Hour
 
 // Setting is one setting.
 type Setting struct {
@@ -98,10 +102,10 @@ var All = []Setting{
 		v.MailFrom = s
 		return nil
 	}},
-	{"CCOPY_TTL", "how long a clip waits for another device, from 1s to 10m, like 5m", func(v *Values, s string) error {
+	{"CCOPY_TTL", "how long a clip waits for another device, from 1s to 24h, like 10m", func(v *Values, s string) error {
 		d, err := time.ParseDuration(s)
 		if err != nil || d < time.Second || d > MaxTTL {
-			return errors.New("a time from 1s to 10m, like 5m")
+			return errors.New("a time from 1s to 24h, like 10m")
 		}
 		v.TTL = d
 		return nil

@@ -150,6 +150,7 @@ func run() error {
 		SourceURL: sourceURL,
 		Contact:   cfg.Contact,
 		Operator:  cfg.Operator,
+		TTL:       cfg.TTL,
 		Logf:      log.Printf,
 	})
 	if err != nil {
@@ -184,7 +185,7 @@ func run() error {
 		getenv: os.Getenv,
 		apply: func(v settings.Values) {
 			app.SetLive(relay.Live{Price: v.Price, Contact: v.Contact, TTL: v.TTL, ClipBudget: v.ClipBudget, EmailOff: v.EmailOff})
-			web.SetLive(site.Live{Price: v.Price, Contact: v.Contact, Operator: v.Operator})
+			web.SetLive(site.Live{Price: v.Price, Contact: v.Contact, Operator: v.Operator, TTL: v.TTL})
 			smtp.from.Store(&v.MailFrom)
 		},
 		logf: log.Printf,

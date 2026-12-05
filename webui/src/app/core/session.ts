@@ -138,12 +138,12 @@ export class Session {
   }
 
   /**
-   * How far a clip's time may be from this browser's (ms). On the Cloud clips
-   * wait 10 minutes; on a server of your own, a day at most. The rest is for
-   * clocks that are off.
+   * How far a clip's time may be from this browser's (ms): clips wait a day at
+   * most, on the Cloud or a server of your own. The rest is for clocks that
+   * are off.
    */
   get maxClipAge(): number {
-    return (this.cloud ? 30 : 25 * 60) * 60_000;
+    return 25 * 60 * 60_000;
   }
 
   /** Where the dashboard is: on the Cloud the website has "/". */

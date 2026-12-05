@@ -3,6 +3,7 @@ package site
 import (
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // DescribeClipSize says how much text a plan's clip size holds, in words
@@ -55,4 +56,23 @@ func thousands(n int64) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// DescribeWait says how long a clip waits, in words: "10 minutes", "1 hour",
+// "90 seconds". Without a time set, it's the default, 10 minutes.
+func DescribeWait(d time.Duration) string {
+	if d <= 0 {
+		d = 10 * time.Minute
+	}
+	n, unit := int64(d/time.Second), "second"
+	switch {
+	case d%time.Hour == 0:
+		n, unit = int64(d/time.Hour), "hour"
+	case d%time.Minute == 0:
+		n, unit = int64(d/time.Minute), "minute"
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.FormatInt(n, 10) + " " + unit + "s"
 }

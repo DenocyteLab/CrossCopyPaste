@@ -152,7 +152,8 @@ func (s *Server) Announce(local string) {
 
 // Run saves devices' last-seen times every few seconds (rather than on every
 // request), drops setup codes that lapsed every minute, and ended sessions and codes
-// every hour, until ctx is done.
+// every hour, until ctx is done. It logs the stats line each minute, and once
+// more when it stops, so the count of clips sent has nothing missing.
 func (s *Server) Run(ctx context.Context) {
 	flush := time.NewTicker(10 * time.Second)
 	defer flush.Stop()
@@ -171,6 +172,7 @@ func (s *Server) Run(ctx context.Context) {
 		case <-prune.C:
 			err = errors.Join(s.db.PruneSessions(), s.db.PruneBrowsers(), s.db.PruneCodes())
 		case <-ctx.Done():
+			s.logStats()
 			return
 		}
 		if err != nil {

@@ -36,11 +36,12 @@ func (s *Server) problem(kind string, kv ...any) {
 	s.logf("%s", problemLine(kind, kv...))
 }
 
-// logStats logs how many clips are waiting, and how much memory they take,
-// if that changed since it last did.
+// logStats logs how many clips are waiting, how much memory they take, and
+// how many were sent since the server started, if that changed since it last
+// did.
 func (s *Server) logStats() {
-	clips, used, budget := s.store.Stats()
-	line := fmt.Sprintf("stats clips=%d bytes=%d budget=%d", clips, used, budget)
+	clips, used, budget, sent := s.store.Stats()
+	line := fmt.Sprintf("stats clips=%d bytes=%d budget=%d sent=%d", clips, used, budget, sent)
 	if line != s.lastStats {
 		s.lastStats = line
 		s.logf("%s", line)

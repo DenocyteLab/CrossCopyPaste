@@ -148,5 +148,7 @@ problem clip-too-big account=7f3c2a91-… device=a1b2c3d4e5f60718 bytes=23456 li
 The lines name accounts and devices only by their ID. They never show a
 device's name, an email address, an IP address, or anything from a clip.
 
-A `stats` line says how many clips are waiting, and how much memory they use.
-It's written once a minute, but only when the numbers changed.
+A `stats` line says how many clips are waiting, how much memory they use,
+and how many clips were sent since the server started (`sent=`, a count
+only). It's written once a minute, but only when the numbers changed, and
+once more when the server stops.

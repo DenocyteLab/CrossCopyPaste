@@ -35,6 +35,7 @@ type Store struct {
 	now    func() time.Time
 	slots  map[string]*slot // account ID -> its clip
 	used   int64            // bytes held now
+	sent   int64            // clips taken since the server started
 	// expired, if set, hears of each clip that ran out before any device
 	// received it.
 	expired func(account, from string, bytes int64)
@@ -76,6 +77,7 @@ func (s *Store) Put(account string, c Clip) error {
 	sl := &slot{clip: cur}
 	s.slots[account] = sl
 	s.used += cur.size()
+	s.sent++
 	sl.timer = time.AfterFunc(s.ttl, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -114,11 +116,12 @@ func (s *Store) Received(account string) {
 	}
 }
 
-// Stats is how many clips are waiting, the bytes they take, and the budget.
-func (s *Store) Stats() (clips int, used, budget int64) {
+// Stats is how many clips are waiting, the bytes they take, the budget, and
+// how many clips were sent since the server started.
+func (s *Store) Stats() (clips int, used, budget, sent int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.slots), s.used, s.budget
+	return len(s.slots), s.used, s.budget, s.sent
 }
 
 // expireLocked drops a clip whose time ran out, telling expired if no

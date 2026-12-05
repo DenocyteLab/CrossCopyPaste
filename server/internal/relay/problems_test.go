@@ -170,7 +170,29 @@ func TestStatsLine(t *testing.T) {
 			stats = append(stats, l)
 		}
 	}
-	if len(stats) != 2 || stats[0] != "stats clips=0 bytes=0 budget=0" || !strings.HasPrefix(stats[1], "stats clips=1 bytes=") {
+	if len(stats) != 2 || stats[0] != "stats clips=0 bytes=0 budget=0 sent=0" || !strings.HasPrefix(stats[1], "stats clips=1 bytes=") || !strings.HasSuffix(stats[1], " sent=1") {
 		t.Fatalf("%q", stats)
+	}
+}
+
+// Stopping logs the stats line once more, so the clips sent since the last
+// minute's line are counted too.
+func TestStatsLineWhenStopping(t *testing.T) {
+	e := newTestEnv(t, 1024, nil)
+	e.server.logStats()
+	if err := e.store.Put("a", Clip{IV: make([]byte, ivSize), Data: make([]byte, 100)}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.server.Run(ctx)
+	var last string
+	for _, l := range e.logs.all() {
+		if strings.HasPrefix(l, "stats ") {
+			last = l
+		}
+	}
+	if !strings.HasSuffix(last, " sent=1") {
+		t.Fatalf("the last stats line: %q", last)
 	}
 }

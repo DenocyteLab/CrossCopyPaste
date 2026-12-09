@@ -1,0 +1,113 @@
+<section class="card" aria-labelledby="clip-title">
+  <div class="head">
+    <h2 id="clip-title">Clipboard</h2>
+    @if (expires()) {
+      <span class="chip"><ccopy-icon name="clock" [size]="14" /> {{ expires() }}</span>
+    }
+  </div>
+
+  @if (locked()) {
+    <div class="empty locked">
+      <span class="icon-chip"><ccopy-icon name="lock" [size]="24" /></span>
+      <strong>Your clips are locked</strong>
+      <span class="muted">Enter your password to read and send them on this browser.</span>
+      <button type="button" class="btn btn-primary" (click)="unlock()">Unlock</button>
+    </div>
+  } @else {
+  @if (hasClip()) {
+    <div class="clip">
+      @if (!decryptError()) {
+        <div class="meta">
+          <span class="icon-chip small"><ccopy-icon [name]="fromKind()" [size]="17" /></span>
+          <span class="meta-text">
+            <strong>From {{ from() }}</strong>
+            <span>{{ sentAgo() }} · {{ size() }}</span>
+          </span>
+        </div>
+      }
+      @if (decryptError()) {
+        <div class="content message bad" role="alert">
+          <ccopy-icon name="alert" [size]="18" />
+          {{ decryptError() }}
+        </div>
+      } @else if (hidden()) {
+        <div class="content message">Hidden. {{ size() }} waiting.</div>
+      } @else {
+        <div class="content" tabindex="0" aria-label="Clip">{{ text() }}</div>
+      }
+      <div class="actions">
+        <button type="button" class="btn btn-ghost clear" (click)="clear()">
+          <ccopy-icon name="x" />
+          Clear
+        </button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-primary" (click)="copy()" [disabled]="text() === null">
+          <ccopy-icon [name]="copied() ? 'check' : 'copy'" [stroke]="copied() ? 2.4 : 2" />
+          {{ copied() ? 'Copied' : 'Copy' }}
+        </button>
+        <button type="button" class="btn" (click)="toggleHidden()" [attr.aria-pressed]="hidden()">
+          <ccopy-icon [name]="hidden() ? 'eye' : 'eye-off'" />
+          {{ hidden() ? 'Show' : 'Hide' }}
+        </button>
+      </div>
+    </div>
+  } @else if (loaded()) {
+    <div class="empty">
+      <ccopy-icon name="inbox" [size]="28" [stroke]="1.8" />
+      <strong>Nothing to receive</strong>
+      <span class="muted">The clip expired or was cleared. Send one below or from any device.</span>
+    </div>
+  } @else {
+    <div class="empty" aria-busy="true"><span class="muted">Loading…</span></div>
+  }
+
+  @if (error() || loadError()) {
+    <p class="error" role="alert">
+      <ccopy-icon name="alert" [size]="16" /> {{ error() || loadError() }}
+    </p>
+  }
+
+  <div class="divider"></div>
+
+  <form (submit)="send($event)">
+    <label for="send-text" class="field-label">Send to your devices</label>
+    <textarea
+      id="send-text"
+      class="field"
+      rows="4"
+      placeholder="Type or paste text"
+      [value]="draft()"
+      (input)="draft.set($any($event.target).value)"
+      (keydown)="onKey($event)"
+    ></textarea>
+    <div class="send-row">
+      <span class="hint lock" role="status">
+        @if (notice()) {
+          <ccopy-icon name="check" [size]="14" /> {{ notice() }}
+        } @else {
+          <ccopy-icon name="lock" [size]="14" /> Encrypted before sending.{{ sizeNote() }}
+        }
+      </span>
+      @if (clipboard.canPaste) {
+        <button type="button" class="btn paste" (click)="paste()">
+          <ccopy-icon name="clipboard" />
+          Paste
+        </button>
+      }
+      <button
+        type="submit"
+        class="btn btn-primary"
+        [disabled]="!canSend()"
+        [attr.aria-busy]="sending() || null"
+      >
+        @if (sending()) {
+          <span class="ring" aria-hidden="true"></span>
+        } @else {
+          <ccopy-icon name="send" />
+        }
+        {{ sending() ? 'Sending…' : 'Send' }}
+      </button>
+    </div>
+  </form>
+  }
+</section>

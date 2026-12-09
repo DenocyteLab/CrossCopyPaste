@@ -1,0 +1,50 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+/private/
+data/
+*.key
+*.jks
+*.keystore
+keystore.properties
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.aab
+
+# Build output
+/dist/
+clients/windows/target/
+clients/android/.gradle/
+clients/android/build/
+clients/android/app/build/
+clients/android/local.properties
+clients/android/.kotlin/
+*.apk
+*.exe
+
+__pycache__/
+
+# Editors / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Web UI build output (embedded in the server)
+server/internal/webui/web/*
+!server/internal/webui/web/.gitkeep
+webui/node_modules/
+webui/.angular/
+
+# Programs built with "go build" in their own folder
+/server/cmd/ccopy-server/ccopy-server
+/clients/cli/ccopy
+
+# A database left by a local run
+ccopy.db
+ccopy.db-*

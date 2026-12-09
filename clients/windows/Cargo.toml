@@ -1,0 +1,83 @@
+[package]
+name = "crosscopypaste"
+version = "0.5.3"
+edition = "2024"
+description = "CrossCopyPaste tray app for Windows"
+license = "MIT" # this source; the program built from it is GPL-3.0, because of Slint (LICENSING.txt)
+repository = "https://github.com/DenocyteLab/CrossCopyPaste"
+publish = false
+
+[[bin]]
+name = "crosscopypaste"
+path = "src/main.rs"
+
+[dependencies]
+# HTTPS client (rustls). Trusts Windows' certificate store, or your server's
+# own CA when you use it directly on your network.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
+# AES-256-GCM for the clips, SHA-256 for certificate fingerprints, randomness.
+ring = "0.17.14"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+# The window (Slint, software-rendered: no GPU or browser engine needed).
+[target.'cfg(windows)'.dependencies.slint]
+version = "1.19.1"
+default-features = false
+features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "accessibility", "raw-window-handle-06"]
+
+# Elsewhere only the renderer, for `cargo run --example snapshot` (pictures of
+# the window, to review the UI without Windows).
+[target.'cfg(not(windows))'.dependencies.slint]
+version = "1.19.1"
+default-features = false
+features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts", "software-renderer-path"]
+
+# The window's HWND (for its title bar colour and the file dialog's owner).
+[target.'cfg(windows)'.dependencies.raw-window-handle]
+version = "0.6.2"
+
+# Windows' toast notifications (WinRT); everything else uses windows-sys.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62.2"
+features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"]
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WindowsWebServices",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies]
+png = "0.18.1"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+slint-build = "1.19.1"
+
+[profile.release]
+# Optimised for size (10.7 MB instead of 13 MB with the window), keeping
+# vectorisation for drawing it.
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A sheet sliding up from the bottom. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:topLeftRadius="28dp" android:topRightRadius="28dp" />
+    <solid android:color="@color/sheet_bg" />
+</shape>

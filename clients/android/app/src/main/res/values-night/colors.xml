@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_top">#0F0D0A</color>
+    <color name="bg_bottom">#1A140B</color>
+    <color name="glow_orange">#38FEA001</color>
+    <color name="glow_yellow">#1FFEE27B</color>
+    <color name="surface">#B31E1912</color>
+    <color name="surface_border">#33FEE27B</color>
+    <color name="field_bg">#FF14110C</color>
+    <color name="field_border">#3A3020</color>
+    <color name="text_primary">#F8F2E7</color>
+    <color name="text_secondary">#ADA291</color>
+    <color name="text_hint">#6E6556</color>
+    <color name="accent_text">#FFC04D</color>
+    <color name="accent_ripple">#40FEA001</color>
+    <color name="chip_bg">#2B2314</color>
+    <color name="ok">#3DDC84</color>
+    <color name="snackbar_bg">#F8F2E7</color>
+    <color name="snackbar_text">#231E17</color>
+    <color name="snackbar_check">#0E7A41</color>
+    <color name="ok_soft">#12291B</color>
+    <color name="divider">#1FFEE27B</color>
+    <color name="bad">#FF6B5E</color>
+    <color name="warn">#FFB020</color>
+    <color name="via_web_bg">#16304F</color>
+    <color name="via_web_fg">#7DB4FF</color>
+    <color name="via_local_bg">#173B26</color>
+    <color name="via_local_fg">#3DDC84</color>
+    <color name="via_ring">#1B1610</color>
+    <color name="premium_start">#3C2B0D</color>
+    <color name="premium_end">#17120B</color>
+    <color name="premium_border">#6BFEA001</color>
+    <color name="premium_chip">#29FEA001</color>
+    <color name="premium_text">#E9DFCD</color>
+    <color name="sheet_bg">#211B13</color>
+    <color name="menu_bg">#2A2219</color>
+    <color name="warn_soft">#2A2214</color>
+    <color name="warn_border">#5A4520</color>
+    <color name="warn_text">#F8E3B8</color>
+    <color name="scrim">#9E000000</color>
+    <color name="track">#3A3020</color>
+
+</resources>

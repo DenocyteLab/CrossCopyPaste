@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Mac app with passkeys (CCOPY_PASSKEYS = YES): crosscopypaste.com's
+	     passkeys and its /join links (Universal Links), which the site allows
+	     in its /.well-known/apple-app-site-association (webcredentials,
+	     applinks). Without passkeys the Mac app has no entitlements. Only a
+	     paid Apple developer team can sign this, and a Developer ID copy needs
+	     a Developer ID provisioning profile. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:crosscopypaste.com</string>
+		<string>applinks:crosscopypaste.com</string>
+	</array>
+</dict>
+</plist>

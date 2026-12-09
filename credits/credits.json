@@ -1,0 +1,207 @@
+[
+  {
+    "id": "icons",
+    "title": "Icons",
+    "credits": [
+      {
+        "name": "Material Symbols",
+        "url": "https://fonts.google.com/icons",
+        "by": "Google: icons in the Android app",
+        "license": "Apache 2.0"
+      }
+    ]
+  },
+  {
+    "id": "fonts",
+    "title": "Fonts",
+    "credits": [
+      {
+        "name": "Inter",
+        "url": "https://github.com/rsms/inter",
+        "by": "The Inter Project Authors",
+        "license": "SIL Open Font License 1.1"
+      },
+      {
+        "name": "Space Grotesk",
+        "url": "https://github.com/floriankarsten/space-grotesk",
+        "by": "The Space Grotesk Project Authors",
+        "license": "SIL Open Font License 1.1"
+      },
+      {
+        "name": "JetBrains Mono",
+        "url": "https://github.com/JetBrains/JetBrainsMono",
+        "by": "The JetBrains Mono Project Authors",
+        "license": "SIL Open Font License 1.1"
+      }
+    ]
+  },
+  {
+    "id": "web",
+    "title": "Website, web app and service",
+    "credits": [
+      {
+        "name": "Go",
+        "url": "https://go.dev",
+        "by": "The Go Authors: the language, and its crypto, net, sys and text libraries",
+        "license": "BSD 3-Clause"
+      },
+      {
+        "name": "SQLite for Go",
+        "url": "https://modernc.org/sqlite",
+        "by": "The SQLite, Libc, Memory and Mathutil Authors",
+        "license": "BSD 3-Clause"
+      },
+      {
+        "name": "goldmark",
+        "url": "https://github.com/yuin/goldmark",
+        "by": "Yusuke Inuzuka",
+        "license": "MIT"
+      },
+      {
+        "name": "go-humanize",
+        "url": "https://github.com/dustin/go-humanize",
+        "by": "Dustin Sallings",
+        "license": "MIT"
+      },
+      {
+        "name": "uuid",
+        "url": "https://github.com/google/uuid",
+        "by": "Google",
+        "license": "BSD 3-Clause"
+      },
+      {
+        "name": "bigfft",
+        "url": "https://github.com/remyoudompheng/bigfft",
+        "by": "The Go Authors",
+        "license": "BSD 3-Clause"
+      },
+      {
+        "name": "Angular",
+        "url": "https://angular.dev",
+        "by": "Google: Angular and its CDK",
+        "license": "MIT"
+      },
+      {
+        "name": "RxJS",
+        "url": "https://rxjs.dev",
+        "by": "Google, Netflix, Microsoft and contributors",
+        "license": "Apache 2.0"
+      },
+      {
+        "name": "tslib",
+        "url": "https://github.com/microsoft/tslib",
+        "by": "Microsoft",
+        "license": "0BSD"
+      },
+      {
+        "name": "hash-wasm",
+        "url": "https://github.com/Daninet/hash-wasm",
+        "by": "Dani Biró",
+        "license": "MIT"
+      },
+      {
+        "name": "qr",
+        "url": "https://github.com/paulmillr/qr",
+        "by": "Paul Miller",
+        "license": "MIT or Apache 2.0"
+      },
+      {
+        "name": "Passkey provider names",
+        "url": "https://github.com/passkeydeveloper/passkey-authenticator-aaguids",
+        "by": "The passkey developer community",
+        "license": "Community list"
+      }
+    ]
+  },
+  {
+    "id": "windows",
+    "title": "Windows",
+    "note": "The Windows program as a whole is under the GPL 3.0, because of Slint. Its source code is ours, and MIT too.",
+    "credits": [
+      {
+        "name": "Slint",
+        "url": "https://slint.dev",
+        "by": "SixtyFPS GmbH: the app’s window",
+        "license": "GPL 3.0"
+      },
+      {
+        "name": "ureq",
+        "url": "https://github.com/algesten/ureq",
+        "by": "Martin Algesten",
+        "license": "MIT or Apache 2.0"
+      },
+      {
+        "name": "rustls",
+        "url": "https://github.com/rustls/rustls",
+        "by": "The rustls contributors",
+        "license": "Apache 2.0, ISC or MIT"
+      },
+      {
+        "name": "ring",
+        "url": "https://github.com/briansmith/ring",
+        "by": "Brian Smith and contributors",
+        "license": "Apache 2.0 and ISC"
+      },
+      {
+        "name": "Serde",
+        "url": "https://serde.rs",
+        "by": "Erick Tryzelaar and David Tolnay",
+        "license": "MIT or Apache 2.0"
+      },
+      {
+        "name": "Rust for Windows",
+        "url": "https://github.com/microsoft/windows-rs",
+        "by": "Microsoft",
+        "license": "MIT or Apache 2.0"
+      },
+      {
+        "name": "raw-window-handle",
+        "url": "https://github.com/rust-windowing/raw-window-handle",
+        "by": "The rust-windowing contributors",
+        "license": "MIT, Apache 2.0 or Zlib"
+      },
+      {
+        "name": "NSIS",
+        "url": "https://nsis.sourceforge.io",
+        "by": "The NSIS contributors: the installer",
+        "license": "zlib/libpng"
+      }
+    ]
+  },
+  {
+    "id": "android",
+    "title": "Android",
+    "credits": [
+      {
+        "name": "Bouncy Castle",
+        "url": "https://www.bouncycastle.org",
+        "by": "The Legion of the Bouncy Castle",
+        "license": "MIT"
+      },
+      {
+        "name": "Kotlin",
+        "url": "https://kotlinlang.org",
+        "by": "JetBrains and contributors",
+        "license": "Apache 2.0"
+      }
+    ]
+  },
+  {
+    "id": "apple",
+    "title": "iPhone, iPad and Mac",
+    "note": "Only Apple’s own frameworks.",
+    "credits": []
+  },
+  {
+    "id": "linux",
+    "title": "Linux and the terminal",
+    "credits": [
+      {
+        "name": "Go",
+        "url": "https://go.dev",
+        "by": "The Go Authors: the language, and its crypto, net, sys and text libraries",
+        "license": "BSD 3-Clause"
+      }
+    ]
+  }
+]

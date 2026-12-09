@@ -1,0 +1,138 @@
+# The Xcode project, for XcodeGen: run `xcodegen` here to make
+# CrossCopyPaste.xcodeproj (it isn't committed). It has the iPhone app (with
+# its extensions) and the Mac app, which share the bundle ID com.crosscopypaste.
+# See docs/ios.md and docs/mac.md. The iPhone app and its extensions each
+# carry Apple's privacy manifest, Config/PrivacyInfo.xcprivacy.
+name: CrossCopyPaste
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Project.xcconfig
+  Release: Config/Project.xcconfig
+settings:
+  base:
+    MARKETING_VERSION: 0.5.3
+    # Like Android's versionCode (scripts/bump-version.sh); a TestFlight or Mac
+    # download build adds its own number (scripts/app-store-build.sh, mac-build.sh).
+    CURRENT_PROJECT_VERSION: 5030000
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: $(CCOPY_TEAM_ID)
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_ENTITLEMENTS: Config/CrossCopyPaste.entitlements
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+packages:
+  CrossCopyPasteCore:
+    path: Core
+targets:
+  CrossCopyPaste:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: CrossCopyPasteCore
+      - target: ControlsExtension
+      - target: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        # With passkeys, the Keychain group and crosscopypaste.com's passkeys and
+        # links (Config/Project.xcconfig).
+        CODE_SIGN_ENTITLEMENTS: $(CCOPY_IPHONE_ENTITLEMENTS_$(CCOPY_PASSKEYS))
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  # Control Center buttons (also for the Action button and the Lock Screen).
+  ControlsExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - path: Shared
+        excludes: [Theme.swift, CloudActions.swift, Joining.swift, Passkeys.swift]
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID).controls
+        INFOPLIST_FILE: Widgets/Info.plist
+        SKIP_INSTALL: YES
+  # "Cross Copy Paste" in the share sheet.
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - path: Shared
+        excludes: [Intents.swift, CloudActions.swift, Joining.swift, Passkeys.swift]
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID).share
+        INFOPLIST_FILE: Share/Info.plist
+        SKIP_INSTALL: YES
+  # The Mac app: a menu bar app (Mac/Info.plist has LSUIElement), not
+  # sandboxed, because it presses ⌘C and ⌘V for its shortcuts.
+  CrossCopyPasteMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac
+      - Shared/Store.swift
+      - Shared/ClipActions.swift
+      - Shared/CloudActions.swift
+      - Shared/Joining.swift
+      - Shared/Passkeys.swift
+      - Shared/Theme.swift
+    dependencies:
+      - package: CrossCopyPasteCore
+    settings:
+      base:
+        PRODUCT_NAME: Cross Copy Paste
+        PRODUCT_MODULE_NAME: CrossCopyPasteMac
+        PRODUCT_BUNDLE_IDENTIFIER: $(CCOPY_BUNDLE_ID)
+        INFOPLIST_FILE: Mac/Info.plist
+        # No Keychain group: the Mac app keeps its secrets in its own Keychain
+        # item. No entitlements at all, but crosscopypaste.com's passkeys and
+        # links when CCOPY_PASSKEYS is YES (Config/Project.xcconfig).
+        CODE_SIGN_ENTITLEMENTS: $(CCOPY_MAC_ENTITLEMENTS_$(CCOPY_PASSKEYS))
+        # The download's Developer ID profile, by name (scripts/mac-build.sh).
+        # Set here rather than on xcodebuild's command line, which would give
+        # it to the Core package too, and packages can't have one.
+        PROVISIONING_PROFILE_SPECIFIER: $(CCOPY_MAC_PROFILE)
+        # Other programs can't load code into the app, and so can't use what
+        # it's been allowed (Accessibility, its Keychain item).
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        COMBINE_HIDPI_IMAGES: YES
+schemes:
+  CrossCopyPaste:
+    build:
+      targets:
+        CrossCopyPaste: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  CrossCopyPasteMac:
+    build:
+      targets:
+        CrossCopyPasteMac: all
+    run:
+      config: Debug
+    archive:
+      config: Release

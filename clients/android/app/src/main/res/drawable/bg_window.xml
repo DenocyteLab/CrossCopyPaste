@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Warm gradient with two soft glows in the icon's colours. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><gradient android:angle="270" android:endColor="@color/bg_bottom" android:startColor="@color/bg_top" /></shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:centerX="1.0" android:centerY="0.0" android:endColor="#00FEA001" android:gradientRadius="420dp" android:startColor="@color/glow_orange" android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:centerX="0.0" android:centerY="0.62" android:endColor="#00FEE27B" android:gradientRadius="360dp" android:startColor="@color/glow_yellow" android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

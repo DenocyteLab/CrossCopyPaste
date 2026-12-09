@@ -1,0 +1,17 @@
+Cross Copy Paste for Windows
+Copyright (c) 2026 shifatul-i
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 3, as published by the
+Free Software Foundation. It's distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE.
+
+Its window is built with Slint (https://slint.dev), used under that license.
+Cross Copy Paste's own source code is also available under the MIT License.
+
+The source code: https://github.com/DenocyteLab/CrossCopyPaste
+Everything used: https://crosscopypaste.com/credits, and licenses.txt next to the app.
+
+Both licenses follow: the GNU General Public License, then the MIT License.
+

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The iPhone app with passkeys (CCOPY_PASSKEYS = YES): what
+	     CrossCopyPaste.entitlements has, crosscopypaste.com's passkeys, and
+	     its /join and /approve links (Universal Links), which then open this
+	     app and no other. The site names the app in its
+	     /.well-known/apple-app-site-association (webcredentials, applinks).
+	     Only a paid Apple developer team can sign this. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(CCOPY_BUNDLE_ID)</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:crosscopypaste.com</string>
+		<string>applinks:crosscopypaste.com</string>
+	</array>
+</dict>
+</plist>

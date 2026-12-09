@@ -1,0 +1,72 @@
+main {
+  max-width: 400px;
+  gap: 24px;
+}
+
+.title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+h1 {
+  font-size: 28px;
+}
+
+.title p {
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.secret-field {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  background: var(--field);
+}
+
+.secret-field:focus-within {
+  border-color: var(--accent);
+}
+
+.secret-field.invalid {
+  border-color: var(--bad);
+}
+
+.secret-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 15px;
+}
+
+.secret-field input:focus {
+  outline: none;
+}
+
+.footnote {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.footnote ccopy-icon {
+  margin-top: 2px;
+}

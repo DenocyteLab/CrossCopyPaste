@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light theme. The palette comes from the app icon: orange #FEA001,
+     yellow #FEE27B and charcoal #383838. -->
+<resources>
+    <color name="bg_top">#FFFBF3</color>
+    <color name="bg_bottom">#FFF0D2</color>
+    <color name="glow_orange">#4DFEA001</color>
+    <color name="glow_yellow">#66FEE27B</color>
+    <color name="surface">#E6FFFFFF</color>
+    <color name="surface_border">#F0E0BE</color>
+    <color name="field_bg">#FFFFFAF0</color>
+    <color name="field_border">#E9D7B2</color>
+    <color name="text_primary">#231E17</color>
+    <color name="text_secondary">#6F6556</color>
+    <color name="text_hint">#A39886</color>
+    <color name="accent">#FEA001</color>
+    <color name="accent_deep">#F08A00</color>
+    <color name="accent_bright">#FFC53D</color>
+    <color name="accent_text">#A35C00</color>
+    <color name="accent_ripple">#33FEA001</color>
+    <color name="yellow_light">#FFEFAE</color>
+    <color name="yellow_deep">#FDD24A</color>
+    <color name="ink">#383838</color>
+    <color name="snackbar_bg">#2A2117</color>
+    <color name="snackbar_text">#F8F2E7</color>
+    <color name="snackbar_check">#18A058</color>
+    <color name="ink_soft">#B3383838</color>
+    <color name="chip_bg">#FFF1C9</color>
+    <color name="ok">#18A058</color>
+    <color name="ok_soft">#E3F5EA</color>
+    <color name="divider">#1F7A5A1A</color>
+    <color name="bad">#D93A2B</color>
+    <color name="warn">#E58A00</color>
+    <!-- The local / web badge on this phone's icon; via_ring is the card's colour. -->
+    <color name="via_web_bg">#DCE9FB</color>
+    <color name="via_web_fg">#2563C9</color>
+    <color name="via_local_bg">#D9F3E3</color>
+    <color name="via_local_fg">#157A43</color>
+    <color name="via_ring">#FFFDF8</color>
+
+    <!-- Cloud: the Premium card, sheets, the password rules' bars. -->
+    <color name="premium_start">#FFF0C4</color>
+    <color name="premium_end">#FFFDF7</color>
+    <color name="premium_border">#F2C063</color>
+    <color name="premium_chip">#FFE6A8</color>
+    <color name="premium_text">#3B2E1A</color>
+    <color name="sheet_bg">#FFFBF3</color>
+    <color name="menu_bg">#FFFDF8</color>
+    <color name="warn_soft">#FFF6E0</color>
+    <color name="warn_border">#F0D9A6</color>
+    <color name="warn_text">#5A4520</color>
+    <color name="scrim">#8A000000</color>
+    <color name="track">#F0E0BE</color>
+
+    <!-- Launcher icon: the same in light and dark. -->
+    <color name="launcher_top">#2C2721</color>
+    <color name="launcher_bottom">#16130F</color>
+    <color name="icon_orange">#FEA001</color>
+    <color name="icon_yellow">#FEE27B</color>
+    <color name="icon_ink">#383838</color>
+</resources>

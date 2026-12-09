@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The profile icon: 44dp of orange in a 52dp touch target, which leaves room for bg_avatar_ring. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="4dp">
+    <ripple android:color="@color/accent_ripple">
+        <item>
+            <shape android:shape="oval">
+                <solid android:color="@color/accent" />
+            </shape>
+        </item>
+    </ripple>
+</inset>

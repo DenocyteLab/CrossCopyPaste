@@ -1,0 +1,27 @@
+# The public check (scripts/check-public.sh) on every push, docs included,
+# against the list in the PUBLIC_CHECK secret. It prints only file names and
+# line numbers, never what matched.
+name: Public check
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check
+        env:
+          CCOPY_PUBLIC_CHECK: ${{ secrets.PUBLIC_CHECK }}
+          # A pull request from a fork gets no secrets: it's checked once merged.
+          CCOPY_PUBLIC_CHECK_REQUIRED: ${{ github.event_name == 'push' && 'yes' || '' }}
+        run: sh scripts/check-public.sh

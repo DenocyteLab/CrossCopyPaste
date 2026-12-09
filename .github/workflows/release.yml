@@ -1,0 +1,524 @@
+# Push a tag like v0.3.0 (after scripts/bump-version.sh 0.3.0) to build a release:
+#  - the server image, ghcr.io/<owner>/crosscopypaste:0.3.0 (amd64 + arm64)
+#  - the Windows installer and portable crosscopypaste.exe, the Android APK, the
+#    Mac app's disk image and the ccopy command for Linux and macOS, on a draft
+#    release
+# Nobody gets any of it until scripts/publish-release.sh has checked, signed and
+# published the draft. Then latest.yml moves the image's :latest.
+#
+# Android signing: set the secrets ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, best in
+# the environment "release", limited to tags. Without them there's no release.
+#
+# Mac signing and notarizing, also in "release": APPLE_DEVELOPER_ID_P12 (the
+# Developer ID Application certificate and its key, base64) and
+# APPLE_DEVELOPER_ID_PASSWORD, APPLE_MAC_PROFILE (its Developer ID provisioning
+# profile, base64), and an App Store Connect API key: APPLE_API_KEY (the .p8,
+# base64), APPLE_API_KEY_ID, APPLE_API_ISSUER_ID. mac-build builds without
+# them; sign-mac signs with Apple's own tools only, like sign-android.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches the versions in the repo
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$v isn't a plain version"; exit 1; }
+          grep -q "^version = \"$v\"" clients/windows/Cargo.toml || { echo "Cargo.toml is not $v"; exit 1; }
+          grep -q "versionName = \"$v\"" clients/android/app/build.gradle.kts || { echo "build.gradle.kts is not $v"; exit 1; }
+          grep -q "^var version = \"$v\"" clients/cli/main.go || { echo "ccopy is not $v"; exit 1; }
+          grep -qx "$v" VERSION || { echo "VERSION is not $v"; exit 1; }
+          grep -q "MARKETING_VERSION: $v\$" clients/apple/project.yml || { echo "project.yml is not $v"; exit 1; }
+          IFS=. read -r a b c <<<"$v"
+          grep -q "CURRENT_PROJECT_VERSION: $(((a * 10000 + b * 100 + c) * 10000))\$" clients/apple/project.yml ||
+            { echo "project.yml's build number isn't $v's"; exit 1; }
+
+  # The other jobs test what they build.
+  test:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Test the server
+        working-directory: server
+        run: go vet ./... && go test ./...
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Test the web app
+        working-directory: webui
+        run: npm ci && npx ng test --watch=false
+
+  windows:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f clients/windows/Dockerfile -o dist .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          # The app, its installer, and the licenses of what it's built from.
+          path: |
+            dist/*.exe
+            dist/licenses.txt
+          if-no-files-found: error
+
+  cli:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f clients/cli/Dockerfile -o dist .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ccopy
+          path: dist/ccopy-*
+          if-no-files-found: error
+
+  android:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build in the SDK image
+        run: |
+          docker build --target sdk -t ccopy-android-sdk clients/android
+          docker run --rm -v "$PWD/clients/android":/src -w /src \
+            ccopy-android-sdk ./gradlew --no-daemon test lint assembleRelease
+          cp clients/android/app/build/outputs/apk/release/app-release.apk CrossCopyPaste.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: CrossCopyPaste.apk
+
+  # The signing key is only here, where nothing is built or downloaded but the
+  # APK. Without it, or with another, there's no release.
+  sign-android:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: clients/android/signing-certs.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::The secret ANDROID_$name isn't set"; exit 1; }
+          done
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          umask 077
+          base64 -d <<<"$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.jks"
+          apk="CrossCopyPaste-${GITHUB_REF_NAME}.apk"
+          "$apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out "$apk" CrossCopyPaste.apk
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: It's the key clients/android/signing-certs.txt names first
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs "CrossCopyPaste-${GITHUB_REF_NAME}.apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          want=$(grep -oE '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' clients/android/signing-certs.txt | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          [ -n "$got" ] && [ "$got" = "$want" ] || { echo "::error::Signed with $got, not $want"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: CrossCopyPaste-*.apk
+          if-no-files-found: error
+
+  # Whether the Mac app can be signed: the release environment has Apple's
+  # certificate and keys. Until it does, the release goes
+  # out without the Mac app, and says so; with only some of them, it fails.
+  mac-ready:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          APPLE_DEVELOPER_ID_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+          APPLE_MAC_PROFILE: ${{ secrets.APPLE_MAC_PROFILE }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          have=0 missing=""
+          for name in APPLE_DEVELOPER_ID_P12 APPLE_DEVELOPER_ID_PASSWORD APPLE_MAC_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -n "${!name}" ]; then have=$((have + 1)); else missing="$missing $name"; fi
+          done
+          case $have in
+          6) echo ready=yes >> "$GITHUB_OUTPUT" ;;
+          0)
+            echo "::warning::No Mac app in this release: the release environment has none of Apple's secrets yet"
+            echo ready=no >> "$GITHUB_OUTPUT" ;;
+          *) echo "::error::Some of Apple's secrets aren't set:$missing"; exit 1 ;;
+          esac
+
+  # The Mac app, built without signing: no secrets here (sign-mac signs it).
+  mac-build:
+    needs: mac-ready
+    if: needs.mac-ready.outputs.ready == 'yes'
+    # The Xcode 27 image (macOS 27, arm64), as in ci.yml.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Xcode project (XcodeGen, pinned by scripts/xcodegen.sh)
+        run: scripts/xcodegen.sh
+      - name: Build the Mac app, unsigned
+        run: |
+          set -euo pipefail
+          v=${GITHUB_REF_NAME#v}
+          build=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: \([0-9]*\)$/\1/p' clients/apple/project.yml)
+          xcodebuild archive -quiet -project clients/apple/CrossCopyPaste.xcodeproj -scheme CrossCopyPasteMac \
+            -configuration Release -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/Mac.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CCOPY_PASSKEYS=YES CURRENT_PROJECT_VERSION="$build"
+          app="$RUNNER_TEMP/Mac.xcarchive/Products/Applications/Cross Copy Paste.app"
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
+          [ "$(plist CFBundleShortVersionString)" = "$v" ] && [ "$(plist CFBundleVersion)" = "$build" ] &&
+            [ "$(plist CFBundleIdentifier)" = com.crosscopypaste ] && [ "$(plist CCOPYPasskeys)" = YES ] ||
+            { echo "::error::The app isn't com.crosscopypaste $v ($build) with passkeys"; exit 1; }
+          mkdir -p dist
+          # A zip keeps the app's links and permissions, which an artifact alone doesn't.
+          ditto -c -k --keepParent "$app" dist/CrossCopyPaste-unsigned.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-unsigned
+          path: dist/CrossCopyPaste-unsigned.zip
+          if-no-files-found: error
+
+  # Signs and notarizes what mac-build made, as sign-android does for the APK.
+  # Nothing from the repo, Homebrew or anywhere else runs here: only Apple's own
+  # tools, with every line written in this file. Each secret is in the one step
+  # that needs it, and gone at the end. (scripts/mac-build.sh does the same on a
+  # Mac, for trying the certificate and keys there.)
+  sign-mac:
+    needs: mac-build
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: release
+    env:
+      TEAM: 6T5AFW35TQ # the project's Apple team
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-unsigned
+      - name: Unpack it, and check what's inside
+        run: |
+          set -euo pipefail
+          ditto -x -k CrossCopyPaste-unsigned.zip "$RUNNER_TEMP/out"
+          app="$RUNNER_TEMP/out/Cross Copy Paste.app"
+          [ -f "$app/Contents/Info.plist" ] || { echo "::error::There's no app in the build"; exit 1; }
+          # Only the app's own program: anything nested would need signing too.
+          for d in Frameworks PlugIns XPCServices Library Helpers; do
+            [ ! -e "$app/Contents/$d" ] || { echo "::error::The app has $d, which this job doesn't sign"; exit 1; }
+          done
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}" ] ||
+            { echo "::error::The app isn't $GITHUB_REF_NAME"; exit 1; }
+      - name: The certificate, in a keychain of its own
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          APPLE_DEVELOPER_ID_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in APPLE_DEVELOPER_ID_P12 APPLE_DEVELOPER_ID_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::The secret $name isn't set"; exit 1; }
+          done
+          umask 077
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          pass=$(openssl rand -hex 24)
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          base64 -d <<<"$APPLE_DEVELOPER_ID_P12" > "$RUNNER_TEMP/developer-id.p12"
+          # -x: the key can't be exported again, and only codesign may use it.
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$APPLE_DEVELOPER_ID_PASSWORD" -x -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+      - name: Sign the app, with crosscopypaste.com's passkeys
+        env:
+          APPLE_MAC_PROFILE: ${{ secrets.APPLE_MAC_PROFILE }}
+        run: |
+          set -euo pipefail
+          [ -n "$APPLE_MAC_PROFILE" ] || { echo "::error::The secret APPLE_MAC_PROFILE isn't set"; exit 1; }
+          umask 077
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          app="$RUNNER_TEMP/out/Cross Copy Paste.app"
+          identity=$(security find-identity -v -p codesigning "$keychain" | grep "\"Developer ID Application: .* ($TEAM)\"" | head -1 | awk '{print $2}')
+          [ -n "$identity" ] || { echo "::error::The certificate isn't a Developer ID Application certificate of team $TEAM"; exit 1; }
+          # The profile allows the passkeys' entitlement (Associated Domains).
+          base64 -d <<<"$APPLE_MAC_PROFILE" > "$RUNNER_TEMP/mac.provisionprofile"
+          security cms -D -i "$RUNNER_TEMP/mac.provisionprofile" > "$RUNNER_TEMP/profile.plist"
+          pb() { /usr/libexec/PlistBuddy -c "Print $1" "$RUNNER_TEMP/profile.plist" 2> /dev/null; }
+          [ "$(pb :TeamIdentifier:0)" = "$TEAM" ] && [ "$(pb :Entitlements:com.apple.application-identifier)" = "$TEAM.com.crosscopypaste" ] &&
+            pb :Entitlements:com.apple.developer.associated-domains > /dev/null ||
+            { echo "::error::The profile isn't $TEAM's, for com.crosscopypaste, with Associated Domains"; exit 1; }
+          cp "$RUNNER_TEMP/mac.provisionprofile" "$app/Contents/embedded.provisionprofile"
+          # What Xcode would sign it with: the app's identity, and the passkeys'
+          # domain (clients/apple/Config/CrossCopyPasteMac-Passkeys.entitlements).
+          cat > "$RUNNER_TEMP/entitlements.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.application-identifier</key>
+          	<string>$TEAM.com.crosscopypaste</string>
+          	<key>com.apple.developer.team-identifier</key>
+          	<string>$TEAM</string>
+          	<key>com.apple.developer.associated-domains</key>
+          	<array>
+          		<string>webcredentials:crosscopypaste.com</string>
+          		<string>applinks:crosscopypaste.com</string>
+          	</array>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --options runtime --timestamp --keychain "$keychain" \
+            --entitlements "$RUNNER_TEMP/entitlements.plist" --sign "$identity" "$app"
+          codesign --verify --deep --strict "$app" || { echo "::error::The app's signature doesn't check out"; exit 1; }
+          sig=$(codesign -d --verbose=4 "$app" 2>&1)
+          grep -qx "TeamIdentifier=$TEAM" <<<"$sig" && grep -q '^Authority=Developer ID Application: ' <<<"$sig" &&
+            grep -q 'flags=.*runtime' <<<"$sig" ||
+            { echo "::error::The app isn't signed by $TEAM's Developer ID with the hardened runtime"; exit 1; }
+          entitlements=$(codesign -d --entitlements - --xml "$app" 2> /dev/null)
+          grep -q 'webcredentials:crosscopypaste.com' <<<"$entitlements" || { echo "::error::The app can't use crosscopypaste.com's passkeys"; exit 1; }
+          grep -q 'applinks:crosscopypaste.com' <<<"$entitlements" || { echo "::error::The app can't open crosscopypaste.com's links"; exit 1; }
+      - name: Notarize it, and make the disk image
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for name in APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            [ -n "${!name}" ] || { echo "::error::The secret $name isn't set"; exit 1; }
+          done
+          umask 077
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          app="$RUNNER_TEMP/out/Cross Copy Paste.app"
+          base64 -d <<<"$APPLE_API_KEY" > "$RUNNER_TEMP/api-key.p8"
+          # Apple checks it and keeps a ticket, which stapling puts in the file,
+          # so it opens the first time without asking Apple.
+          notarize() {
+            xcrun notarytool submit "$1" --key "$RUNNER_TEMP/api-key.p8" --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format plist > "$RUNNER_TEMP/notary.plist" || true
+            id=$(/usr/libexec/PlistBuddy -c 'Print :id' "$RUNNER_TEMP/notary.plist" 2> /dev/null) ||
+              { echo "::error::Apple's notary service didn't take $1"; exit 1; }
+            status=$(/usr/libexec/PlistBuddy -c 'Print :status' "$RUNNER_TEMP/notary.plist" 2> /dev/null || echo unknown)
+            if [ "$status" != Accepted ]; then
+              xcrun notarytool log "$id" --key "$RUNNER_TEMP/api-key.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" || true
+              echo "::error::Apple's notary service said: $status"
+              exit 1
+            fi
+          }
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"
+          notarize "$RUNNER_TEMP/app.zip"
+          xcrun stapler staple -q "$app"
+          mkdir "$RUNNER_TEMP/dmg"
+          ditto "$app" "$RUNNER_TEMP/dmg/Cross Copy Paste.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          mkdir -p dist
+          hdiutil create -quiet -volname "Cross Copy Paste" -srcfolder "$RUNNER_TEMP/dmg" -fs HFS+ -format UDZO dist/CrossCopyPaste.dmg
+          identity=$(security find-identity -v -p codesigning "$keychain" | grep "\"Developer ID Application: .* ($TEAM)\"" | head -1 | awk '{print $2}')
+          codesign --sign "$identity" --keychain "$keychain" --timestamp dist/CrossCopyPaste.dmg
+          notarize dist/CrossCopyPaste.dmg
+          xcrun stapler staple -q dist/CrossCopyPaste.dmg
+          xcrun stapler validate -q dist/CrossCopyPaste.dmg || { echo "::error::The disk image has no ticket"; exit 1; }
+          spctl -a -t open --context context:primary-signature -vv dist/CrossCopyPaste.dmg 2>&1 | grep -q 'source=Notarized Developer ID' ||
+            { echo "::error::Gatekeeper refuses the disk image"; exit 1; }
+          spctl -a -t exec -vv "$app" 2>&1 | grep -q 'source=Notarized Developer ID' || { echo "::error::Gatekeeper refuses the app"; exit 1; }
+      - name: Forget the certificate and keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/mac.provisionprofile" "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/api-key.p8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: dist/CrossCopyPaste.dmg
+          if-no-files-found: error
+
+  # Only once everything else is built: a failed release leaves no image. Each
+  # result is named, since a job after a failed one is "skipped", not
+  # "failure". sign-mac alone may be skipped, and only while the Apple secrets
+  # aren't set (mac-ready).
+  image:
+    needs: [test, windows, cli, sign-android, mac-ready, sign-mac]
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success' && needs.windows.result == 'success'
+      && needs.cli.result == 'success' && needs.sign-android.result == 'success' && needs.mac-ready.result == 'success'
+      && (needs.sign-mac.result == 'success' || needs.mac-ready.outputs.ready == 'no') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/crosscopypaste
+          # :latest and :0.3 only move once the release is published (latest.yml).
+          flavor: latest=false
+          tags: type=semver,pattern={{version}}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # Otherwise its build record is uploaded as an artifact and lands on the release.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste" >> "$GITHUB_OUTPUT"
+      - name: Say where it was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+  release:
+    needs: image
+    # Not success(): that also wants every job before image, and the Mac ones
+    # are skipped until Apple's secrets are set.
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: "{windows,ccopy,android,mac}"
+          merge-multiple: true
+      - name: Name and sum the files
+        run: |
+          cd artifacts
+          # Names that stay the same, for the website's links.
+          mv CrossCopyPaste-Setup-*.exe CrossCopyPaste-Setup.exe
+          mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk
+          sha256sum -- * > SHA256SUMS.txt
+      - name: Say where they were built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: artifacts/SHA256SUMS.txt
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
+          # Notes from .github/release-notes/<tag>.md when there are some.
+          notes="$GITHUB_WORKSPACE/.github/release-notes/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --draft --verify-tag "$@" ./*
+          echo "A draft. Next, on your computer: scripts/publish-release.sh $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  # Tells your phone: the draft is ready to publish on your computer, or
+  # something failed (the repository's NTFY_* secrets; without them, nothing).
+  notify:
+    needs: [check-version, test, windows, cli, android, sign-android, mac-ready, mac-build, sign-mac, image, release]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The default branch's script, not the tag's: a tag can't change what
+      # runs with the ntfy secrets.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+      - name: Tell the phone
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          MADE: ${{ needs.release.result }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          RELEASES_URL: ${{ github.server_url }}/${{ github.repository }}/releases
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$MADE" = success ]; then
+            bash .github/scripts/ntfy.sh 3 "Release $GITHUB_REF_NAME is built" \
+              "Publish it on your computer: scripts/release.sh is waiting for it, or run scripts/publish-release.sh $GITHUB_REF_NAME." \
+              package "Open the draft" "$RELEASES_URL"
+          elif [ "$FAILED" = true ]; then
+            bash .github/scripts/ntfy.sh 5 "Release failed: $GITHUB_REF_NAME" "A step of the release run failed." \
+              rotating_light "Open the run" "$RUN_URL"
+          else
+            bash .github/scripts/ntfy.sh 5 "Release not made: $GITHUB_REF_NAME" "Nothing failed, but the release step didn't run ($MADE)." \
+              rotating_light "Open the run" "$RUN_URL"
+          fi

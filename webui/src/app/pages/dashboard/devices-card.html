@@ -1,0 +1,196 @@
+<section class="card" aria-labelledby="devices-title">
+  <div class="head">
+    <h2 id="devices-title">Devices</h2>
+    @if (store.loaded()) {
+      <span class="chip count">{{ rows().length }}{{ limit() ? ' of ' + limit() : '' }}</span>
+    }
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-primary add" (click)="add()">
+      <ccopy-icon name="plus" [stroke]="2.2" />
+      <span class="add-long">Add device</span><span class="add-short">Add</span>
+    </button>
+  </div>
+
+  @if (store.loaded() && rows().length === 0) {
+    <div class="empty">
+      <strong>No devices yet</strong>
+      <span class="muted"
+        >Add your phone, computer or terminal to start sending clips between them.</span
+      >
+    </div>
+  } @else {
+    <div class="table">
+      <div class="row header" aria-hidden="true">
+        <span>Device</span><span>Last seen</span><span>Last action</span><span></span>
+      </div>
+      <ul>
+        @for (row of rows(); track row.device.id) {
+          <li class="row" [class.open]="menu() === row.device.id || editing() === row.device.id">
+            <div class="device">
+              <span class="icon-chip">
+                <ccopy-icon [name]="row.kind" [size]="20" />
+                @if (row.via) {
+                  <span
+                    class="via"
+                    [class.via-web]="row.via === 'web'"
+                    [class.via-local]="row.via === 'local'"
+                    role="img"
+                    [attr.aria-label]="row.viaLabel"
+                    [title]="row.viaLabel"
+                  >
+                    <ccopy-icon
+                      [name]="row.via === 'web' ? 'globe' : 'wifi'"
+                      [size]="12"
+                      [stroke]="2.4"
+                    />
+                  </span>
+                }
+              </span>
+              @if (editing() === row.device.id) {
+                <div class="rename">
+                  <label class="visually-hidden" [for]="'rename-' + row.device.id"
+                    >Device name</label
+                  >
+                  <input
+                    [id]="'rename-' + row.device.id"
+                    class="field"
+                    type="text"
+                    maxlength="40"
+                    autocomplete="off"
+                    [value]="draftName()"
+                    (input)="draftName.set($any($event.target).value)"
+                    (keydown)="onRenameKey($event)"
+                  />
+                </div>
+              } @else {
+                <div class="who">
+                  <div class="line">
+                    <span class="name">{{ row.name }}</span>
+                    <span class="seen-inline narrow"
+                      ><span class="dot" [class]="'dot-' + row.dot"></span>{{ row.seen }}</span
+                    >
+                  </div>
+                  <span class="sub">
+                    @if (row.pending) {
+                      <span class="wide-inline">{{ row.app }}</span><span class="narrow">{{
+                        row.when
+                      }}</span>
+                    } @else {
+                      {{ row.app
+                      }}<span class="narrow">
+                        ·
+                        @if (row.actionIcon) {
+                          <ccopy-icon
+                            [name]="row.actionIcon"
+                            [size]="14"
+                            [stroke]="2.4"
+                            [class]="'act-' + row.actionIcon"
+                          />
+                        }
+                        @if (row.actionLabel) {
+                          <span class="visually-hidden">{{ row.actionLabel }}</span>
+                        }
+                        {{ row.action }}</span
+                      >
+                    }
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-icon btn-ghost more narrow"
+                  (click)="toggleMenu(row.device.id)"
+                  [attr.aria-expanded]="menu() === row.device.id"
+                  [attr.aria-label]="'More for ' + row.name"
+                >
+                  <ccopy-icon name="more" [size]="20" />
+                </button>
+              }
+            </div>
+            <div class="seen wide">
+              <span class="seen-line"
+                ><span class="dot" [class]="'dot-' + row.dot"></span>{{ row.seen }}</span
+              >
+              <span class="sub">{{ row.when }}</span>
+            </div>
+            <span class="action wide">
+              @if (row.actionIcon) {
+                <ccopy-icon
+                  [name]="row.actionIcon"
+                  [size]="16"
+                  [stroke]="2.2"
+                  [class]="'act-' + row.actionIcon"
+                />
+              }
+              @if (row.actionLabel) {
+                <span class="visually-hidden">{{ row.actionLabel }}</span>
+              }
+              {{ row.action }}
+            </span>
+            <div class="buttons">
+              @if (editing() === row.device.id) {
+                <button type="button" class="btn" (click)="cancelRename()">Cancel</button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  (click)="saveRename()"
+                  [disabled]="busy()"
+                >
+                  Save
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="btn btn-icon wide"
+                  [id]="'rename-btn-' + row.device.id"
+                  (click)="startRename(row)"
+                  [attr.aria-label]="'Rename ' + row.name"
+                  title="Rename"
+                >
+                  <ccopy-icon name="pencil" [size]="17" />
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger-outline wide"
+                  (click)="revoke(row)"
+                  [attr.aria-label]="(row.pending ? 'Remove ' : 'Revoke ') + row.name"
+                >
+                  {{ row.pending ? 'Remove' : 'Revoke' }}
+                </button>
+                @if (menu() === row.device.id) {
+                  <button type="button" class="btn narrow menu-btn" (click)="startRename(row)">
+                    <ccopy-icon name="pencil" [size]="16" /> Rename
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-outline narrow menu-btn"
+                    (click)="revoke(row)"
+                  >
+                    <ccopy-icon name="ban" [size]="16" /> {{ row.pending ? 'Remove' : 'Revoke' }}
+                  </button>
+                }
+              }
+            </div>
+          </li>
+        }
+      </ul>
+    </div>
+  }
+
+  @if (error()) {
+    <p class="error" role="alert"><ccopy-icon name="alert" [size]="16" /> {{ error() }}</p>
+  }
+
+  @if (session.cloud) {
+    <p class="footnote">
+      Revoking cuts a device off right away: it can’t send or receive clips any more.
+    </p>
+  } @else {
+    <p class="footnote">
+      Revoking cuts a device off right away. If one was lost or stolen, revoke it and then
+      <button type="button" class="link-button" (click)="changeSecret()">change the secret</button>,
+      because it still holds the key that decrypts your clips.
+    </p>
+  }
+
+  <ccopy-browsers-list />
+</section>

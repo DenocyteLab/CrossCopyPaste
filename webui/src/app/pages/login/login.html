@@ -1,0 +1,59 @@
+<div class="center-page">
+  <ccopy-theme-toggle class="corner" />
+  <main>
+    <div class="title">
+      <ccopy-logo [size]="56" />
+      <div>
+        <h1>Cross Copy Paste</h1>
+        <p class="muted">{{ host }}</p>
+      </div>
+    </div>
+
+    <form class="card" (submit)="submit($event)" novalidate>
+      <div class="stack">
+        <label for="secret" class="field-label">Secret</label>
+        <div class="secret-field" [class.invalid]="!!error()">
+          <input
+            id="secret"
+            [type]="show() ? 'text' : 'password'"
+            autocomplete="current-password"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="Enter your secret"
+            [value]="secret()"
+            (input)="secret.set($any($event.target).value)"
+            [attr.aria-invalid]="!!error()"
+            aria-describedby="secret-error"
+          />
+          <button
+            type="button"
+            class="btn btn-icon btn-ghost"
+            (click)="show.set(!show())"
+            [attr.aria-label]="show() ? 'Hide secret' : 'Show secret'"
+          >
+            <ccopy-icon [name]="show() ? 'eye-off' : 'eye'" [size]="20" />
+          </button>
+        </div>
+        @if (error()) {
+          <p id="secret-error" class="error" role="alert">
+            <ccopy-icon name="alert" [size]="16" />
+            <span>{{ error() }}</span>
+          </p>
+        }
+      </div>
+      <label class="checkbox">
+        <input type="checkbox" [checked]="remember()" (change)="remember.set($any($event.target).checked)" />
+        <span>Stay signed in on this browser</span>
+      </label>
+      <button type="submit" class="btn btn-primary btn-lg btn-block" [disabled]="busy()">
+        {{ busy() ? 'Signing in…' : 'Sign in' }}
+      </button>
+    </form>
+
+    <p class="footnote">
+      <ccopy-icon name="lock" [size]="15" />
+      <span>Your secret decrypts your clips in this browser. It's never sent to the server.</span>
+    </p>
+    <p class="footnote"><a routerLink="/guide" fragment="help">Lost your secret?</a></p>
+  </main>
+</div>

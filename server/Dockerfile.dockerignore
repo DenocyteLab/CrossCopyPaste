@@ -1,0 +1,11 @@
+# Only what server/Dockerfile needs (it builds from the repo root).
+*
+!server/go.mod
+!server/go.sum
+!server/cmd/
+!server/internal/
+server/internal/webui/web/
+!webui/
+webui/node_modules/
+webui/dist/
+webui/.angular/

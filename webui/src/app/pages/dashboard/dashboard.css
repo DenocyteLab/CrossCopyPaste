@@ -1,0 +1,240 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+header {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* One row at every width: what fits less goes, rather than wrapping. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 12px 24px;
+}
+
+.brand-block {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bar > :not(.brand-block) {
+  flex: none;
+}
+
+.names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-family: var(--font-display);
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.e2e {
+  padding: 6px 12px;
+}
+
+/* Cloud: the plan. */
+.plan {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.plan:not(:has(.upgrade)) {
+  padding-right: 14px;
+  color: var(--accent-text);
+}
+
+.plan-name {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.upgrade {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+main {
+  display: flex;
+  flex: 1 0 auto;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 24px 40px;
+}
+
+ccopy-clip-card {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+ccopy-devices-card {
+  flex: 999 1 600px;
+  min-width: 0;
+}
+
+footer {
+  padding: 0 24px 28px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+footer a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 860px) {
+  .e2e {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .bar {
+    gap: 6px;
+    padding: 10px 8px 10px 16px;
+  }
+
+  .plan-name {
+    display: none;
+  }
+
+  .host {
+    display: none;
+  }
+
+  .name {
+    font-size: 17px;
+  }
+
+  .sign-out {
+    width: 44px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-2);
+  }
+
+  .sign-out-label {
+    display: none;
+  }
+
+  /* The plan is just a star button, like Sign out is just its icon. */
+  .plan {
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .upgrade-label {
+    display: none;
+  }
+
+  .upgrade {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 12px;
+  }
+
+  ccopy-theme-toggle ::ng-deep .btn {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-2);
+  }
+
+  main {
+    gap: 16px;
+    padding: 16px;
+  }
+
+  ccopy-clip-card,
+  ccopy-devices-card {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .premium-label {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .plan:not(:has(.upgrade)) {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  .brand-block {
+    gap: 8px;
+  }
+
+  .name {
+    font-size: 15px;
+  }
+}
+
+/* Just the logo: the name is there for screen readers. */
+@media (max-width: 350px) {
+  .names {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "/api": { "target": "https://localhost:8443", "secure": false },
+  "/clip": { "target": "https://localhost:8443", "secure": false },
+  "/device": { "target": "https://localhost:8443", "secure": false }
+}

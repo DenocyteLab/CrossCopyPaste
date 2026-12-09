@@ -1,0 +1,639 @@
+/* Self-hosted fonts: nothing is loaded from other servers. */
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/space-grotesk/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
+/* Colours from the app icon: orange #FEA001, yellow #FEE27B, charcoal #383838. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f0d0a;
+  --surface: #1a1610;
+  --border: #3a3020;
+  --divider: #2a2318;
+  --field: #14110c;
+  --field-border: #3a3020;
+  --text: #f8f2e7;
+  --text-2: #ada291;
+  --accent: #fea001;
+  --accent-hover: #ffb52e;
+  --on-accent: #231e17;
+  --accent-text: #ffc04d;
+  --chip: #2b2314;
+  --hover: #231d14;
+  --code: #100d09;
+  --ok: #3ddc84;
+  --ok-text: #3ddc84;
+  --ok-soft: #12291b;
+  --warn: #ffb020;
+  --warn-text: #ffb020;
+  --warn-soft: #2a2214;
+  --warn-border: #5a4520;
+  --idle: #6e6556;
+  --bad: #ff6b5e;
+  --on-bad: #231e17;
+  --bad-soft: #2e1714;
+  --web-bg: #16304f;
+  --web-fg: #7db4ff;
+  --local-bg: #173b26;
+  --local-fg: #3ddc84;
+  --shadow: none;
+  --backdrop: rgb(0 0 0 / 60%);
+  --dialog-shadow: 0 24px 64px rgb(0 0 0 / 50%);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fffbf3;
+  --surface: #ffffff;
+  --border: #f0e0be;
+  --divider: #f4ead6;
+  --field: #fffaf0;
+  --field-border: #e9d7b2;
+  --text: #231e17;
+  --text-2: #6f6556;
+  --accent: #fea001;
+  --accent-hover: #f39a00;
+  --on-accent: #231e17;
+  --accent-text: #a35c00;
+  --chip: #fff1c9;
+  --hover: #fff6e3;
+  --code: #fff8ea;
+  --ok: #18a058;
+  --ok-text: #0e7a41;
+  --ok-soft: #e3f5ea;
+  --warn: #e58a00;
+  --warn-text: #b26b00;
+  --warn-soft: #fff6e0;
+  --warn-border: #f2d08a;
+  --idle: #c9bda8;
+  --bad: #b42318;
+  --on-bad: #ffffff;
+  --bad-soft: #fdecea;
+  --web-bg: #dce9fb;
+  --web-fg: #2563c9;
+  --local-bg: #d9f3e3;
+  --local-fg: #157a43;
+  --shadow: 0 1px 2px rgb(80 55 10 / 5%), 0 12px 32px rgb(80 55 10 / 6%);
+  --backdrop: rgb(35 30 23 / 45%);
+  --dialog-shadow: 0 24px 64px rgb(60 40 10 / 18%);
+}
+
+:root {
+  --font-body: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Space Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+/* No pinch zoom: Safari ignores the viewport tag for it. */
+html {
+  touch-action: pan-x pan-y;
+}
+
+body {
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+::placeholder {
+  color: currentColor;
+  opacity: 0.65;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+p {
+  margin: 0;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.hint {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+/* Buttons. Every one is at least 44px tall, for fingers. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    opacity 0.12s;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn-primary:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.btn-primary:disabled {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* Busy (sending): the ring says so; the button doesn't also fade. */
+.btn[aria-busy='true']:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+/* A faint ring with a turning arc: something is under way (as in the apps). */
+.ring {
+  flex: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2.4px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: ring-turn 0.9s linear infinite;
+}
+
+@keyframes ring-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.btn-danger {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-bad);
+}
+
+.btn-danger:hover {
+  border-color: var(--bad);
+  background: var(--bad);
+  opacity: 0.9;
+}
+
+.btn-danger-outline {
+  color: var(--bad);
+}
+
+.btn-icon {
+  width: 44px;
+  padding: 0;
+}
+
+.btn-lg {
+  min-height: 48px;
+  font-size: 16px;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Cards, chips, fields */
+.card {
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.field {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.field:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+textarea.field {
+  min-height: 112px;
+  padding: 12px 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.field-label {
+  font-weight: 600;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--code);
+}
+
+.note {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--code);
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.note strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.error {
+  display: flex;
+  gap: 8px;
+  color: var(--bad);
+  font-size: 14px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+
+.dot-ok {
+  background: var(--ok);
+}
+
+.dot-warn {
+  background: var(--warn);
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.checkbox input {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 1.5px solid var(--field-border);
+  border-radius: 7px;
+  background: var(--field);
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+
+.checkbox input::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: var(--on-accent);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0);
+  transition: transform 0.12s;
+}
+
+.checkbox input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.checkbox input:checked::before {
+  transform: scale(1);
+}
+
+.icon-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--chip);
+  color: var(--accent-text);
+}
+
+/* Dialogs (Angular CDK) */
+.ccopy-backdrop {
+  background: var(--backdrop);
+}
+
+.ccopy-dialog-panel {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 480px;
+  max-width: 100%;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
+  color: var(--text);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dialog-head h2 {
+  flex: 1 1 auto;
+  font-size: 22px;
+}
+
+.dialog-head .btn-icon {
+  margin: -10px -10px 0 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .dialog {
+    padding: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+
+  /* Still turning, slowly: a ring that stops would look stuck. */
+  .ring {
+    animation-duration: 2.4s;
+  }
+}
+
+/* Sign-in, setup and join: one card in the middle of the page. */
+.center-page {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 72px 20px 40px;
+}
+
+.center-page > .corner {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.center-page > .corner.left {
+  right: auto;
+  left: 16px;
+}
+
+.center-page > main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 440px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.step-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+/* A label with a link-like action on its right (e.g. "Use a passkey instead"). */
+.label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.link-button {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* In place of the password: a passkey will be asked for. */
+.confirm-passkey {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--field);
+  border: 1px dashed var(--field-border);
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.confirm-passkey ccopy-icon {
+  color: var(--accent-text);
+}
+
+/* Links next to a label: as easy to tap as a button, in the same place. */
+.label-row a,
+.label-row .link-button {
+  margin-block: -12px;
+  padding-block: 12px;
+}
+
+/* Phones */
+@media (max-width: 640px) {
+  /* Smaller, and iPhones zoom in on the box you tap. */
+  .field,
+  .input input {
+    font-size: 16px !important;
+  }
+
+  /* The steps of signing in and up start at the same place. */
+  .center-page {
+    align-items: flex-start;
+    padding: 72px 16px 40px;
+  }
+
+  ccopy-home-button .btn,
+  ccopy-theme-toggle .btn {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-2);
+  }
+}

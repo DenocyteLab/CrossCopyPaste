@@ -1,0 +1,55 @@
+# When a release is published (scripts/publish-release.sh), its image becomes
+# ghcr.io/<owner>/crosscopypaste:latest, which self-hosted servers update to.
+name: Latest image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency: latest-image
+
+jobs:
+  latest:
+    # v1.0.0-rc.1 never becomes :latest.
+    if: ${{ !github.event.release.prerelease && !contains(github.event.release.tag_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move the tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          v=${TAG#v}
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG isn't a plain version"; exit 1; }
+          # Not a fix of an older release, made later.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [ "$newest" = "$TAG" ] || { echo "::error::$newest is newer"; exit 1; }
+          # Published by the owner: signed with the offline key that ccopy update
+          # trusts (scripts/publish-release.sh), which GitHub never has.
+          cd "$RUNNER_TEMP"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -p SHA256SUMS.txt.sig
+          printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/SOaQDVUDh3VcKMhmATF6w+JFToIblsy0Mca8txfMuk=\n-----END PUBLIC KEY-----\n' > release-key.pem
+          { printf 'Cross Copy Paste release %s\n' "$TAG"; cat SHA256SUMS.txt; } > signed
+          base64 -d SHA256SUMS.txt.sig > sig
+          openssl pkeyutl -verify -rawin -pubin -inkey release-key.pem -in signed -sigfile sig > /dev/null ||
+            { echo "::error::$TAG isn't signed with the release key"; exit 1; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste"
+          digest=$(docker buildx imagetools inspect "$image:$v" --format '{{.Manifest.Digest}}')
+          gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG"
+          docker buildx imagetools create -t "$image:latest" -t "$image:${v%.*}" "$image@$digest"

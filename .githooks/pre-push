@@ -1,0 +1,9 @@
+#!/bin/sh
+# Before anything is pushed, the public check (scripts/check-public.sh): the
+# files, and each commit being pushed (its message, its files' names and the
+# lines it adds), so a mistake never reaches GitHub. Without the list, nothing
+# is pushed. Turn it on once in each clone:
+#   git config core.hooksPath .githooks
+#   git config ccopy.publicCheck <the list's file>
+export CCOPY_PUBLIC_CHECK_REQUIRED=yes
+exec "$(git rev-parse --show-toplevel)/scripts/check-public.sh" --pushed

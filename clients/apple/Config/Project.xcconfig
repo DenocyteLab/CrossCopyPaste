@@ -1,0 +1,21 @@
+// Defaults. Your own values go in Signing.xcconfig next to this file (copy
+// Signing.xcconfig.example); it's not committed.
+CCOPY_TEAM_ID =
+// The app's bundle ID, shared by the iPhone and Mac apps (one App Store
+// purchase unlocks both); the extensions add .controls and .share.
+CCOPY_BUNDLE_ID = com.crosscopypaste
+CCOPY_SHORTCUT_LINK =
+// Sign In with a Passkey, with crosscopypaste.com's passkeys, and the Cloud's
+// QR code links opening the app itself: YES only in the project's own builds.
+// It needs Associated Domains, which only a paid Apple developer team can
+// sign, for the project's own bundle ID.
+CCOPY_PASSKEYS = NO
+// Which entitlements each app gets (project.yml), by CCOPY_PASSKEYS.
+CCOPY_IPHONE_ENTITLEMENTS_NO = Config/CrossCopyPaste.entitlements
+CCOPY_IPHONE_ENTITLEMENTS_YES = Config/CrossCopyPaste-Passkeys.entitlements
+CCOPY_MAC_ENTITLEMENTS_NO =
+CCOPY_MAC_ENTITLEMENTS_YES = Config/CrossCopyPasteMac-Passkeys.entitlements
+// Only for the Mac download, signed with the project's Developer ID: its
+// provisioning profile's name (scripts/mac-build.sh sets it).
+CCOPY_MAC_PROFILE =
+#include? "Signing.xcconfig"

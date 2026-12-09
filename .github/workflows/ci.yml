@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    # Nothing there is built or tested.
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Lint and test
+        working-directory: server
+        run: |
+          unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "not gofmt'ed: $unformatted"; exit 1; }
+          go vet ./...
+          go test -race ./...
+      # Known vulnerabilities in what the server and ccopy call (a check only).
+      - name: govulncheck
+        working-directory: server
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          cd ../clients/cli && go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Build image
+        run: docker build -f server/Dockerfile -t crosscopypaste:ci .
+      - name: End to end, with the real cryptography (e2e/self-hosted.mjs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          docker network create ccopy
+          docker run -d --name ccopy --network ccopy -e CCOPY_HOSTS=ccopy \
+            -e PUID="$(id -u)" -e PGID="$(id -g)" -v "$RUNNER_TEMP/data":/data \
+            --read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
+            --security-opt no-new-privileges crosscopypaste:ci
+          for _ in $(seq 30); do docker logs ccopy 2>&1 | grep -q 'Setup code' && break; sleep 1; done
+          docker logs ccopy
+          docker exec ccopy /ccopy-server healthcheck
+          code=$(docker logs ccopy 2>&1 | sed -n 's/.*Setup code: \([0-9A-Z-]*\).*/\1/p' | tail -1)
+          docker run --rm --network ccopy -v "$PWD/e2e":/e2e:ro -v "$RUNNER_TEMP/data/ca.crt":/ca.crt:ro \
+            -e NODE_EXTRA_CA_CERTS=/ca.crt -e CCOPY_URL=https://ccopy:8443 -e CCOPY_SETUP_CODE="$code" \
+            node:26-alpine node /e2e/self-hosted.mjs
+          test -s "$RUNNER_TEMP/data/ccopy.db"
+      - name: Health check with a named volume (the data folder stays mode 700)
+        run: |
+          docker run -d --name ccopy-volume -v ccopy-data:/data \
+            --read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
+            --security-opt no-new-privileges crosscopypaste:ci
+          for _ in $(seq 30); do docker logs ccopy-volume 2>&1 | grep -q 'Setup code' && break; sleep 1; done
+          docker exec ccopy-volume /ccopy-server healthcheck
+
+  webui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+      # Known vulnerabilities in what the web UI ships (a check only).
+      - run: npm audit --omit=dev --audit-level=moderate
+      - run: npx ng test --watch=false
+      - run: npx ng build
+
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test and build ccopy for Linux and macOS
+        run: docker build -f clients/cli/Dockerfile -o dist .
+      - run: shellcheck scripts/*.sh .github/scripts/*.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ccopy
+          path: dist/ccopy-*
+
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test and cross-compile
+        run: |
+          # Compiler and test errors also become annotations, readable without the log.
+          set -o pipefail
+          if ! docker build --progress=plain -f clients/windows/Dockerfile -o dist . 2>&1 | tee build.log; then
+            python3 scripts/ci-annotate.py build.log clients/windows
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ccopy-windows
+          path: dist/*.exe
+          # What release.yml gets from the same build: no app is a failure.
+          if-no-files-found: error
+      - name: Pictures of the window (the Slint snapshot test)
+        run: |
+          set -o pipefail
+          if ! docker build --progress=plain -f clients/windows/Dockerfile --target snapshots -o windows-snapshots . 2>&1 | tee shots.log; then
+            python3 scripts/ci-annotate.py shots.log clients/windows
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-snapshots
+          path: windows-snapshots/*.png
+      - name: Known vulnerabilities in the crates (cargo audit)
+        run: docker build --progress=plain -f clients/windows/Dockerfile --target audit .
+      - name: The crates' licenses, for the Credits page (scripts/licenses.py)
+        run: docker build --progress=plain -f clients/windows/Dockerfile --target licenses -o windows-licenses .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-licenses
+          path: windows-licenses/
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Signed with a throwaway key: only a release gets the real one.
+      - name: Test, lint and build
+        run: |
+          docker build --target sdk -t ccopy-android-sdk clients/android
+          docker run --rm -v "$PWD/clients/android":/src -w /src \
+            ccopy-android-sdk ./gradlew --no-daemon -q test lint assembleRelease
+
+  ios:
+    # The Xcode 27 image (macOS 27, arm64).
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the core (protocol vectors)
+        working-directory: clients/apple/Core
+        run: swift test
+      - name: Build the iPhone app (and its extensions) and the Mac app
+        working-directory: clients/apple
+        run: |
+          ../../scripts/xcodegen.sh
+          # Compiler errors also become annotations, readable without the log.
+          build() {
+            xcodebuild build -project CrossCopyPaste.xcodeproj -scheme "$1" \
+              -destination "$2" CODE_SIGNING_ALLOWED=NO > "$1.log" 2>&1
+            local status=$?
+            tail -40 "$1.log"
+            grep -E '^/.+:[0-9]+:[0-9]+: error: ' "$1.log" | sort -u | head -40 |
+              sed -E 's#^/.*/clients/apple/([^:]+):([0-9]+):([0-9]+): error: (.*)$#::error file=clients/apple/\1,line=\2,col=\3::\4#'
+            return $status
+          }
+          ok=0
+          build CrossCopyPaste 'generic/platform=iOS Simulator' || ok=1
+          build CrossCopyPasteMac 'generic/platform=macOS' || ok=1
+          exit $ok

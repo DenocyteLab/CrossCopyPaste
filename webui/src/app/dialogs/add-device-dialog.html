@@ -1,0 +1,106 @@
+<div class="dialog">
+  @switch (step()) {
+    @case ('name') {
+      <form class="body" (submit)="create($event)" novalidate>
+        <div class="dialog-head">
+          <div class="title">
+            <h2 id="add-title">Add a device</h2>
+            <p class="muted">It gets its own key to this server, so you can revoke it on its own later.</p>
+          </div>
+          <button type="button" class="btn btn-icon btn-ghost" (click)="ref.close()" aria-label="Close">
+            <ccopy-icon name="x" [size]="20" />
+          </button>
+        </div>
+        <div class="stack">
+          <label for="device-name" class="field-label">Name</label>
+          <input
+            id="device-name"
+            class="field"
+            type="text"
+            maxlength="40"
+            autocomplete="off"
+            placeholder="e.g. Work laptop"
+            [value]="name()"
+            (input)="name.set($any($event.target).value); error.set('')"
+            [attr.aria-invalid]="!!error()"
+          />
+          @if (error()) {
+            <p class="error" role="alert"><ccopy-icon name="alert" [size]="16" /> {{ error() }}</p>
+          } @else {
+            <span class="hint">Shown in the device list and on the clips it sends.</span>
+          }
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn" (click)="ref.close()">Cancel</button>
+          <button type="submit" class="btn btn-primary" [disabled]="busy()">
+            {{ busy() ? 'Creating…' : 'Create setup code' }}
+          </button>
+        </div>
+      </form>
+    }
+    @case ('code') {
+      <div class="dialog-head">
+        <h2 id="add-title">Set up {{ deviceName() }}</h2>
+        <button type="button" class="btn btn-icon btn-ghost" (click)="ref.close()" aria-label="Close">
+          <ccopy-icon name="x" [size]="20" />
+        </button>
+      </div>
+      <div class="status" role="status">
+        <span class="dot dot-warn"></span>
+        <span class="status-text">Waiting for {{ deviceName() }} to connect…</span>
+        <span class="chip">Expires in {{ left() }}</span>
+      </div>
+      <div class="qr">
+        <ccopy-qr-code [text]="link()" [label]="'QR code for setting up ' + deviceName()" />
+        <span class="muted"><strong>On a phone:</strong> scan it with the Camera app.</span>
+      </div>
+      <div class="or" aria-hidden="true"><span></span>or<span></span></div>
+      <div class="stack">
+        <span id="code-label" class="muted"><strong>On a computer:</strong> paste this code into the app's Settings.</span>
+        <ccopy-code-box [text]="code()" what="setup code" />
+        <span class="hint">On Linux or a Mac: run <code class="inline">ccopy setup</code> and paste it.</span>
+      </div>
+      <p class="warning">
+        <ccopy-icon name="lock" [size]="16" />
+        <span>The code holds the key to your clips. It works once, until it expires. Don't share it.</span>
+      </p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" (click)="ref.close()">Done</button>
+      </div>
+    }
+    @case ('connected') {
+      <div class="dialog-head">
+        <h2 id="add-title" class="visually-hidden">Set up {{ deviceName() }}</h2>
+        <span class="grow"></span>
+        <button type="button" class="btn btn-icon btn-ghost" (click)="ref.close()" aria-label="Close">
+          <ccopy-icon name="x" [size]="20" />
+        </button>
+      </div>
+      <div class="result" role="status">
+        <span class="badge ok"><ccopy-icon name="check" [size]="32" [stroke]="2.4" /></span>
+        <strong>{{ deviceName() }} is connected</strong>
+        <span class="muted">It can send and receive clips now.</span>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" (click)="ref.close()">Done ({{ closesIn() }})</button>
+      </div>
+    }
+    @case ('expired') {
+      <div class="dialog-head">
+        <h2 id="add-title" class="visually-hidden">Set up {{ deviceName() }}</h2>
+        <span class="grow"></span>
+        <button type="button" class="btn btn-icon btn-ghost" (click)="ref.close()" aria-label="Close">
+          <ccopy-icon name="x" [size]="20" />
+        </button>
+      </div>
+      <div class="result" role="status">
+        <span class="badge"><ccopy-icon name="clock" [size]="30" /></span>
+        <strong>The setup code expired</strong>
+        <span class="muted">{{ deviceName() }} didn't connect in time. Add it again for a new code.</span>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" (click)="ref.close()">Close</button>
+      </div>
+    }
+  }
+</div>

@@ -7,11 +7,17 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
+import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ScrollView
 
 /** Lets the background glow run behind the status and navigation bars (Android 11+). */
@@ -80,4 +86,29 @@ fun boldArg(template: String, arg: CharSequence): CharSequence {
         setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         append(template.substring(at + 4))
     }
+}
+
+/** The eye beside a password: shows what was typed, or hides it again. */
+fun passwordToggle(field: EditText, button: ImageButton) {
+    button.setOnClickListener {
+        val shown = field.inputType and InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        val at = field.selectionEnd
+        field.inputType = InputType.TYPE_CLASS_TEXT or if (shown) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        field.setSelection(at.coerceIn(0, field.text.length))
+        button.setImageResource(if (shown) R.drawable.ic_eye else R.drawable.ic_eye_off)
+        button.contentDescription = button.context.getString(if (shown) R.string.show_password else R.string.hide_password)
+    }
+}
+
+/** [action] when the keyboard's Done (or a hardware Enter) is pressed in [field]. */
+fun onDone(field: EditText, action: () -> Unit) {
+    field.setOnEditorActionListener { _, id, event ->
+        val enter = id == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+        if (enter) action()
+        enter
+    }
+}
+
+fun Activity.hideKeyboard() {
+    currentFocus?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
 }

@@ -4,13 +4,14 @@ import CrossCopyPasteCore
 import SwiftUI
 
 /// The Settings window: this Mac, options, and keyboard shortcuts. Changes
-/// apply as they're made.
+/// apply as they're made. On the Cloud it's the General tab, next to Account
+/// (AccountSettingsView, SettingsTabs).
 struct SettingsView: View {
+    /// Shorter under the tabs' toolbar, so the window stays as tall as before.
+    var height: CGFloat = 760
     @Environment(MacModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var renaming = false
-    @State private var deleting = false
-    @State private var premiumSoon = false
 
     var body: some View {
         ScrollView {
@@ -35,10 +36,6 @@ struct SettingsView: View {
                             Button("Set Up…") { model.setUpAgain() }
                         }
                     }
-                }
-
-                if model.isCloud {
-                    section("Account") { accountRow }
                 }
 
                 section("Options") {
@@ -106,7 +103,7 @@ struct SettingsView: View {
             }
             .padding(EdgeInsets(top: 20, leading: 24, bottom: 18, trailing: 24))
         }
-        .frame(width: 600, height: 760)
+        .frame(width: 600, height: height)
         .toggleStyle(.switch)
         .tint(.brandAccent)
         .onAppear { model.refreshPermissions() }
@@ -116,62 +113,6 @@ struct SettingsView: View {
         .sheet(isPresented: $renaming) {
             RenameSheet(current: model.name) { await model.rename(to: $0) }
         }
-        .sheet(isPresented: $deleting) {
-            DeleteAccountSheet { await model.deleteAccount(password: $0) }
-        }
-        .alert("Premium", isPresented: $premiumSoon) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Buying Premium in the app opens soon. It's a one-time payment, with no subscription, and one purchase covers all your devices.")
-        }
-    }
-
-    /// The Cloud account: who, the plan, Go Premium (on the free plan), and
-    /// one ⋯ menu for the rest.
-    private var accountRow: some View {
-        let account = model.state.setup?.account
-        return HStack(spacing: 12) {
-            Text(String((account?.email ?? "?").prefix(1)).uppercased())
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.brandOnAccent)
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(Color.brandAccent))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(account?.email ?? "").font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                if let account, !account.plan.isEmpty {
-                    Text(account.planLine).font(.system(size: 12)).foregroundStyle(.secondary)
-                    if account.limits.clipBytes > 0 {
-                        Text("Clips up to \(Words.clip(account.limits.clipBytes))").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            if let account, !account.isPremium {
-                Button {
-                    premiumSoon = true
-                } label: {
-                    Label("Go Premium…", systemImage: "star")
-                }
-                .buttonStyle(PillButtonStyle())
-            }
-            Menu {
-                Button("Manage Account") { openURL(CloudActions.page("/account")) }
-                Button(model.signingOut ? "Signing Out…" : "Sign Out") { Task { await model.signOut() } }
-                    .disabled(model.signingOut)
-                Divider()
-                Button("Delete Account…", role: .destructive) { deleting = true }
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Account options")
-            .accessibilityLabel("Account options")
-        }
-        .padding(.vertical, 12)
     }
 
     private var needsAccessibility: Bool {
@@ -234,58 +175,6 @@ struct SettingsView: View {
 
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    }
-}
-
-/// Deleting the account asks for the password, which signs a fresh challenge.
-/// (A sheet: a SwiftUI alert's text fields aren't dependable on macOS.)
-private struct DeleteAccountSheet: View {
-    /// Deletes; returns what went wrong, or nil.
-    let delete: (String) async -> String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var password = ""
-    @State private var error: String?
-    @State private var busy = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Delete your account?").font(.headline)
-                Text("Your account goes at once, with its devices. It can’t be undone. Enter your password to confirm.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            SecureField("Password", text: $password)
-                .textFieldStyle(.roundedBorder)
-                .textContentType(.password)
-                .focused($focused)
-                .onSubmit(confirm)
-            if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Color.brandBad).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(busy ? "Deleting…" : "Delete Account", role: .destructive, action: confirm)
-                    .disabled(busy || password.isEmpty)
-            }
-        }
-        .padding(20)
-        .frame(width: 380)
-        .onAppear { focused = true }
-    }
-
-    private func confirm() {
-        guard !busy, !password.isEmpty else { return }
-        busy = true
-        Task {
-            error = await delete(password)
-            busy = false
-            if error == nil { dismiss() }
-        }
     }
 }
 

@@ -74,10 +74,12 @@ right there. The iPhone keeps only its own token and that key, in its Keychain.
 On a full plan, signing in shows which devices fill it: remove one at
 crosscopypaste.com, or go Premium (a one-time payment, no subscription).
 
-The profile icon, top right, opens your account: your plan, **Manage Account**
-(crosscopypaste.com, for your password, passkeys and devices), **Sign Out**
-(removes the iPhone from your devices, which frees its place) and **Delete
-Account…** (after your password).
+The profile icon, top right, shows your plan, **Account** and **Sign Out**
+(removes the iPhone from your devices, which frees its place). **Account** is
+where you change your email or password, add or remove passkeys (adding one
+works in the project's own app), and delete your account. Each change asks for
+your password first, or one of your passkeys. Your devices stay signed in when
+you change the password.
 
 ## Or set up with your own server
 

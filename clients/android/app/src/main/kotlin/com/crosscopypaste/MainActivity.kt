@@ -2,9 +2,7 @@ package com.crosscopypaste
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -16,17 +14,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.method.LinkMovementMethod
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -75,7 +69,6 @@ class MainActivity : Activity() {
 
     /** "Use your own server" was chosen on the welcome: show the setup steps. */
     private var ownServer = false
-    private var deleteDialog: AlertDialog? = null
     private var afterLocalNetwork: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,7 +99,6 @@ class MainActivity : Activity() {
             ownServer = false
             render()
         }
-        live = this
         // The app starts afresh: a join that Android closed it in the middle of gives its place up.
         if (savedInstanceState == null) JoinActivity.releaseLeftOver(this)
         ownServer = savedInstanceState?.getBoolean("ownServer") ?: intent.getBooleanExtra(EXTRA_OWN_SERVER, false)
@@ -197,8 +189,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         status.stop()
-        deleteDialog?.dismiss()
-        if (live === this) live = null
         super.onDestroy()
     }
 
@@ -298,13 +288,13 @@ class MainActivity : Activity() {
         avatar.contentDescription = getString(R.string.account_menu, account.email)
     }
 
-    /** The account's menu: who's signed in, the plan, the account's page, signing out, deleting. */
+    /** The account's menu: who's signed in, the plan, the Account page, and signing out. */
     internal fun openAccountMenu(): PopupWindow? {
         val account = settings.account ?: return null
         val view = layoutInflater.inflate(R.layout.account_menu, FrameLayout(this), false)
         view.findViewById<TextView>(R.id.account_email).text = account.email
         view.findViewById<TextView>(R.id.account_plan).apply {
-            text = planLine(account)
+            text = planLine(this@MainActivity, account)
             visibility = if (account.limits.devices > 0) View.VISIBLE else View.GONE
         }
         view.findViewById<TextView>(R.id.account_clips).apply {
@@ -317,9 +307,8 @@ class MainActivity : Activity() {
             menu.dismiss()
             action()
         }
-        row(R.id.menu_manage) { openCloudPage(this, "/account") }
+        row(R.id.menu_account) { startActivity(Intent(this, AccountActivity::class.java)) }
         row(R.id.menu_sign_out, ::signOut)
-        row(R.id.menu_delete, ::confirmDelete)
         menu.setBackgroundDrawable(getDrawable(R.drawable.bg_menu))
         menu.elevation = 12 * density
         avatar.foreground = getDrawable(R.drawable.bg_avatar_ring)
@@ -328,15 +317,6 @@ class MainActivity : Activity() {
         val edge = (-4 * density).toInt()
         menu.showAsDropDown(avatar, edge, (4 * density).toInt(), Gravity.END)
         return menu
-    }
-
-    /** "Free plan · 2 of 3 devices", or a star and "Premium · 3 of 24 devices". */
-    private fun planLine(account: AccountInfo): CharSequence {
-        if (account.plan != "premium") return getString(R.string.plan_free, account.deviceCount, account.limits.devices)
-        val star = SpannableString(iconLabel(this, R.drawable.ic_star, R.color.accent_text, getString(R.string.premium), 14)).apply {
-            setSpan(ForegroundColorSpan(getColor(R.color.accent_text)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        return boldArg(getString(R.string.plan_premium, "%1\$s", account.deviceCount, account.limits.devices), star)
     }
 
     /** Signs out: this phone leaves the account's devices (freeing its place), and forgets its keys. */
@@ -355,56 +335,6 @@ class MainActivity : Activity() {
             settings.client().signOut()
             ""
         }
-    }
-
-    /** Deleting the account asks for the password, which signs a fresh challenge. */
-    private fun confirmDelete() {
-        val view = layoutInflater.inflate(R.layout.dialog_delete, null)
-        val password = view.findViewById<EditText>(R.id.delete_password)
-        val error = view.findViewById<TextView>(R.id.delete_error)
-        val dialog = AlertDialog.Builder(this)
-            .setView(view)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete, null)
-            .create()
-        dialog.setOnShowListener {
-            val delete = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            delete.setTextColor(getColor(R.color.bad))
-            delete.filterTouchesWhenObscured = true
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(getColor(R.color.accent_text))
-            delete.setOnClickListener {
-                val pw = password.text.toString()
-                if (pw.isEmpty()) {
-                    error.setText(R.string.need_password)
-                    error.visibility = View.VISIBLE
-                    return@setOnClickListener
-                }
-                val email = settings.account?.email.orEmpty()
-                delete.isEnabled = false
-                delete.setText(R.string.deleting)
-                error.visibility = View.GONE
-                Clips.run({ outcome ->
-                    if (outcome.ok) {
-                        if (!isDestroyed) dialog.dismiss()
-                        (live ?: this).forgetThisPhone()
-                        Clips.toast(this, getString(R.string.account_deleted))
-                    } else if (!isDestroyed) {
-                        delete.isEnabled = true
-                        delete.setText(R.string.delete)
-                        error.text = outcome.message
-                        error.visibility = View.VISIBLE
-                    }
-                }) {
-                    settings.client().deleteAccount(CloudApi().signedToDelete(email, pw))
-                    ""
-                }
-            }
-        }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        deleteDialog = dialog
-        dialog.setOnDismissListener { deleteDialog = null }
-        dialog.show()
-        password.requestFocus()
     }
 
     /** Back to the welcome, with nothing of the old setup left. */
@@ -787,10 +717,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        /** The screen that's there now. */
-        @SuppressLint("StaticFieldLeak")
-        private var live: MainActivity? = null
-
         /** Set by [JoinActivity] and [CloudActivity] when a setup has just finished. */
         const val EXTRA_JUST_SET_UP = "just_set_up"
 

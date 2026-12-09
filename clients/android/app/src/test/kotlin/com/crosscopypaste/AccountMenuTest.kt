@@ -1,7 +1,6 @@
 package com.crosscopypaste
 
 import android.content.Context
-import android.content.Intent
 import android.view.View
 import android.widget.TextView
 import org.junit.Assert.assertEquals
@@ -15,7 +14,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowDialog
 
 /** The profile icon and its menu: only on the Cloud, only once set up. */
 @RunWith(RobolectricTestRunner::class)
@@ -74,16 +72,15 @@ class AccountMenuTest {
     fun rows_closeTheMenu_andDoTheirThing() {
         setUp(CloudApi.CLOUD_URL)
         val activity = open(AccountInfo("ana@example.com", "free", free, 2, premium))
-        var menu = activity.openAccountMenu()!!
-        menu.contentView.findViewById<View>(R.id.menu_manage).performClick()
+        val menu = activity.openAccountMenu()!!
+        // Account opens the app's own page (Delete moved there), then Sign out.
+        val rows = (menu.contentView as android.view.ViewGroup).let { m -> (0 until m.childCount).map { m.getChildAt(it).id } }
+        assertEquals(listOf(R.id.menu_account, R.id.menu_sign_out), rows.filter { it != View.NO_ID })
+        assertNotNull(menu.contentView.findViewById<View>(R.id.menu_sign_out))
+        menu.contentView.findViewById<View>(R.id.menu_account).performClick()
         assertFalse(menu.isShowing)
         val page = shadowOf(activity).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, page.action)
-        assertEquals("/account", page.data?.path)
-
-        menu = activity.openAccountMenu()!!
-        menu.contentView.findViewById<View>(R.id.menu_delete).performClick()
-        assertFalse(menu.isShowing)
-        assertNotNull(ShadowDialog.getLatestDialog())
+        assertEquals(AccountActivity::class.java.name, page.component?.className)
+        assertEquals(null, page.data)
     }
 }

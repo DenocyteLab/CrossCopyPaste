@@ -4,9 +4,9 @@
 
 use super::{keys, theme};
 use crate::config::HIDE_AFTER_CHOICES;
-use crate::ui::{self, AppWindow, Screen, Theme};
+use crate::ui::{self, AppWindow, Dialog, PasskeyRow, Screen, Theme};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::{CloseRequestResponse, ComponentHandle, SharedString};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::HWND;
@@ -55,15 +55,41 @@ pub enum Command {
     /// Setting up again: leave it as it is.
     CancelSetup,
     GoPremium,
-    ManageAccount,
     SignOut,
-    DeleteAccount(String),
+    // The Account page.
+    OpenAccount,
+    CloseAccount,
+    ChangeEmail,
+    EmailAgain,
+    EmailCancel,
+    ChangePassword,
+    AddPasskey,
+    /// Remove: which of the page's passkeys.
+    RemovePasskey(usize),
+    DeleteAccount,
+    DialogCancel,
+    /// "Use a passkey instead" (true), or the password.
+    DialogUsePasskey(bool),
+    /// The dialog's button: what its fields hold.
+    DialogSubmit(DialogFields),
+    /// "Have a promo code?"
+    PromoLink,
     /// "Sign in with a passkey".
     SignInPasskey,
     /// After a passkey that can't unlock: the password.
     Unlock(String),
     /// Giving up on unlocking: sign this PC out again.
     UnlockSignOut,
+}
+
+/// What a dialog's fields hold when its button is clicked.
+#[derive(Default)]
+pub struct DialogFields {
+    pub password: String,
+    pub new_password: String,
+    pub repeat: String,
+    pub email: String,
+    pub code: String,
 }
 
 /// What the window shows.
@@ -129,8 +155,34 @@ pub struct View {
     pub premium_offer: bool,
     /// On Premium: its badge.
     pub premium: bool,
-    pub delete_error: String,
-    pub delete_busy: bool,
+    // The Account page.
+    pub page_plan: String,
+    pub password_date: String,
+    pub password_note: bool,
+    pub email_waiting: String,
+    pub email_next: String,
+    pub email_busy: bool,
+    pub passkeys_on: bool,
+    /// Name, "Added … · Used …", and whether it unlocks by itself.
+    pub passkey_rows: Vec<(String, String, bool)>,
+    pub can_add_passkey: bool,
+    pub passkey_note: bool,
+    // Its dialogs.
+    pub dialog: Dialog,
+    pub dialog_error: String,
+    pub dialog_field_error: bool,
+    pub dialog_busy: bool,
+    pub dialog_passkey: bool,
+    pub can_use_passkey: bool,
+    pub confirm_email: bool,
+    pub remove_name: String,
+    pub premium_price: String,
+    pub promo_price: String,
+    pub premium_words: String,
+    pub premium_devices: String,
+    pub promo_entering: bool,
+    pub premium_done: bool,
+    pub premium_note: String,
     /// The problem card's button ("Set up again", "Sign in again").
     pub problem_action: String,
     /// Windows can sign in with a passkey (and asked for one now).
@@ -270,9 +322,32 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
     w.on_use_own_server(move |on| on_command(Command::UseOwnServer(on)));
     w.on_cancel_setup(move || on_command(Command::CancelSetup));
     w.on_go_premium(move || on_command(Command::GoPremium));
-    w.on_manage_account(move || on_command(Command::ManageAccount));
     w.on_sign_out(move || on_command(Command::SignOut));
-    w.on_delete_account(move |password| on_command(Command::DeleteAccount(password.to_string())));
+    // The Account page.
+    w.on_open_account(move || on_command(Command::OpenAccount));
+    w.on_close_account(move || on_command(Command::CloseAccount));
+    w.on_change_email(move || on_command(Command::ChangeEmail));
+    w.on_email_again(move || on_command(Command::EmailAgain));
+    w.on_email_cancel(move || on_command(Command::EmailCancel));
+    w.on_change_password(move || on_command(Command::ChangePassword));
+    w.on_add_passkey(move || on_command(Command::AddPasskey));
+    w.on_remove_passkey(move |i| on_command(Command::RemovePasskey(i.max(0) as usize)));
+    w.on_delete_account(move || on_command(Command::DeleteAccount));
+    w.on_dialog_cancel(move || on_command(Command::DialogCancel));
+    w.on_dialog_use_passkey(move |on| on_command(Command::DialogUsePasskey(on)));
+    w.on_promo_link(move || on_command(Command::PromoLink));
+    let fields = weak.clone();
+    w.on_dialog_submit(move || {
+        if let Some(w) = fields.upgrade() {
+            on_command(Command::DialogSubmit(DialogFields {
+                password: w.get_dialog_password().to_string(),
+                new_password: w.get_new_password().to_string(),
+                repeat: w.get_repeat_password().to_string(),
+                email: w.get_new_email().trim().to_string(),
+                code: w.get_promo_code().trim().to_string(),
+            }));
+        }
+    });
     w.on_sign_in_passkey(move || on_command(Command::SignInPasskey));
     let cloud = weak.clone();
     w.on_unlock(move || {
@@ -347,8 +422,33 @@ pub fn refresh(view: &View) {
         w.set_account_plan(view.account_plan.as_str().into());
         w.set_premium_offer(view.premium_offer);
         w.set_premium(view.premium);
-        w.set_delete_error(view.delete_error.as_str().into());
-        w.set_delete_busy(view.delete_busy);
+        w.set_page_plan(view.page_plan.as_str().into());
+        w.set_password_date(view.password_date.as_str().into());
+        w.set_password_note(view.password_note);
+        w.set_email_waiting(view.email_waiting.as_str().into());
+        w.set_email_next(view.email_next.as_str().into());
+        w.set_email_busy(view.email_busy);
+        w.set_passkeys_on(view.passkeys_on);
+        let rows: Vec<PasskeyRow> =
+            view.passkey_rows.iter().map(|(name, detail, unlocks)| PasskeyRow { name: name.into(), detail: detail.into(), unlocks: *unlocks }).collect();
+        w.set_passkey_rows(ModelRc::new(VecModel::from(rows)));
+        w.set_can_add_passkey(view.can_add_passkey);
+        w.set_passkey_note(view.passkey_note);
+        w.set_dialog(view.dialog);
+        w.set_dialog_error(view.dialog_error.as_str().into());
+        w.set_dialog_field_error(view.dialog_field_error);
+        w.set_dialog_busy(view.dialog_busy);
+        w.set_dialog_passkey(view.dialog_passkey);
+        w.set_can_use_passkey(view.can_use_passkey);
+        w.set_confirm_email(view.confirm_email);
+        w.set_remove_name(view.remove_name.as_str().into());
+        w.set_premium_price(view.premium_price.as_str().into());
+        w.set_promo_price(view.promo_price.as_str().into());
+        w.set_premium_words(view.premium_words.as_str().into());
+        w.set_premium_devices(view.premium_devices.as_str().into());
+        w.set_promo_entering(view.promo_entering);
+        w.set_premium_done(view.premium_done);
+        w.set_premium_note(view.premium_note.as_str().into());
         w.set_passkeys(view.passkeys);
         w.set_passkey_busy(view.passkey_busy);
         w.set_unlock_email(view.unlock_email.as_str().into());
@@ -366,9 +466,29 @@ pub fn clear_secrets() {
         w.set_password(SharedString::new());
         w.set_new_password(SharedString::new());
         w.set_code(SharedString::new());
-        w.set_delete_password(SharedString::new());
-        w.set_deleting(false);
     });
+    clear_dialog();
+}
+
+/// A dialog opened or closed: its fields start empty, and so do the rules ticked off.
+pub fn clear_dialog() {
+    with_window(|w| {
+        for set in
+            [AppWindow::set_dialog_password, AppWindow::set_new_password, AppWindow::set_repeat_password, AppWindow::set_new_email, AppWindow::set_promo_code]
+        {
+            set(w, SharedString::new());
+        }
+        w.set_rule_length(false);
+        w.set_rule_upper(false);
+        w.set_rule_lower(false);
+        w.set_rule_digit(false);
+        w.set_rules_met(0);
+    });
+}
+
+/// The fields a wrong password or code was typed in, emptied for another try.
+pub fn clear_dialog_password() {
+    with_window(|w| w.set_dialog_password(SharedString::new()));
 }
 
 /// Puts text in the setup code box (pasted from the clipboard).

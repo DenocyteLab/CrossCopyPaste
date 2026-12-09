@@ -309,6 +309,89 @@
         <item name="android:textSize">14sp</item>
     </style>
 
+    <!-- A row on the Account page: an icon, a line or two, maybe a chevron.
+         It runs edge to edge across its Card, so its ripple does too. -->
+    <style name="AccountRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">-18dp</item>
+        <item name="android:layout_marginEnd">-18dp</item>
+        <item name="android:paddingHorizontal">18dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <style name="AccountRowIcon">
+        <item name="android:layout_width">22dp</item>
+        <item name="android:layout_height">22dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:tint">@color/accent_text</item>
+    </style>
+
+    <style name="AccountRowText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">14dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="AccountRowTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="AccountRowDetail">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="AccountChevron">
+        <item name="android:layout_width">18dp</item>
+        <item name="android:layout_height">18dp</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:src">@drawable/ic_chevron</item>
+        <item name="android:tint">@color/text_secondary</item>
+    </style>
+
+    <!-- Done: a tick and a line, in green ("Password changed."). -->
+    <style name="DoneNote">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:accessibilityLiveRegion">polite</item>
+        <item name="android:drawableStart">@drawable/ic_check_small</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:drawableTint">@color/ok</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:textColor">@color/ok</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <!-- "Use a passkey instead": a key and a link-like button. -->
+    <style name="PasskeyLink" parent="TextButton">
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_marginStart">-12dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:drawableStart">@drawable/ic_key_small</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:drawableTint">@color/accent_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
     <style name="ShortcutSwitch">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

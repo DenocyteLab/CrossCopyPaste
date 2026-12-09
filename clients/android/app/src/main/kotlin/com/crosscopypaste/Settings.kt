@@ -224,6 +224,16 @@ class Settings(private val context: Context) {
     fun keepPasskeyPhone(credentialId: String, phone: String) = prefs.edit().putString(KEY_PASSKEY + credentialId, phone).apply()
 
     /**
+     * The server forgot what it kept for the passkey [credentialId] (it was
+     * removed), or for every passkey (null: the password changed), so the
+     * password is asked once again: this phone forgets it too.
+     */
+    fun forgetPasskeyPhones(credentialId: String? = null) {
+        val gone = if (credentialId != null) listOf(KEY_PASSKEY + credentialId) else prefs.all.keys.filter { it.startsWith(KEY_PASSKEY) }
+        prefs.edit().apply { gone.forEach(::remove) }.apply()
+    }
+
+    /**
      * What this phone claims setup codes with ([ServerClient.claim]): 32 random
      * bytes, made the first time and kept, out of backups like the rest, so no
      * other phone has them. Written before the claim goes out (commit, not
@@ -253,14 +263,23 @@ class Settings(private val context: Context) {
      * [Reports] hears when the server can't be reached.
      */
     fun client(watch: Boolean = true): ServerClient {
+        val (token, key) = secrets()
+        val onReach: ((Boolean) -> Unit)? = if (watch) { ok -> Reports.reached(context, ok) } else null
+        return ServerClient(serverUrl, token, key, ca, name = deviceName, onReach = onReach, clipBytes = clipBytes)
+    }
+
+    /** The Cloud account's own calls, for its Account page ([CloudAccount]). */
+    fun accountClient(): CloudAccount = CloudAccount(client(), secrets().second, account?.email.orEmpty())
+
+    /** This phone's token and the content key, or a [AppException] saying what's missing. */
+    private fun secrets(): Pair<String, ByteArray> {
         if (!isSetUp) throw AppException("Open Cross Copy Paste and set this phone up first.")
         val token = prefs.getString(KEY_TOKEN, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() }
         val key = prefs.getString(KEY_CONTENT, null)?.let { runCatching { E2e.unb64(Sealer.decrypt(it)) }.getOrNull() }
         if (token == null || key == null) {
             throw AppException("This phone's keys can't be read any more. Set it up again.", AppException.Kind.REVOKED)
         }
-        val onReach: ((Boolean) -> Unit)? = if (watch) { ok -> Reports.reached(context, ok) } else null
-        return ServerClient(serverUrl, token, key, ca, name = deviceName, onReach = onReach, clipBytes = clipBytes)
+        return token to key
     }
 
     private companion object {

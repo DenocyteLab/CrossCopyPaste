@@ -85,8 +85,25 @@ data class DeviceInfo(
     val clipBytes: Long = 0,
 )
 
-/** A Cloud account, as a device sees it: for the home screen's Account section. */
-data class AccountInfo(val email: String, val plan: String, val limits: Limits, val deviceCount: Int, val premium: Limits?)
+/**
+ * A Cloud account, as a device sees it: for the account menu, and for the
+ * Account page what else GET /device says (not kept: asked for afresh). Times
+ * are ms; [passkeys] says whether the Cloud has them turned on.
+ */
+data class AccountInfo(
+    val email: String,
+    val plan: String,
+    val limits: Limits,
+    val deviceCount: Int,
+    val premium: Limits?,
+    val passkeys: Boolean = false,
+    /** When the password last changed; null if never. */
+    val passwordChanged: Long? = null,
+    /** A new address waiting for its link to be opened. */
+    val emailChange: EmailChange? = null,
+    /** Until when the address can't change again (once a month); null if it can now. */
+    val emailChangeAfter: Long? = null,
+)
 
 /** A new device's own token, swapped for its setup code's, and the content key, wrapped with the setup code's secret. */
 data class Claimed(val device: DeviceInfo, val token: String, val wrappedKey: ByteArray)
@@ -155,13 +172,6 @@ class ServerClient(
     /** Removes this device: signing out of the Cloud, which frees its place on the plan. */
     fun signOut() {
         call("DELETE", "/device")
-    }
-
-    /** Deletes the whole Cloud account, with a fresh signature from the password ([CloudApi.signedToDelete]). */
-    fun deleteAccount(signed: JSONObject) {
-        val r = request("DELETE", "/device/account", signed.toString())
-        if (r.code == 403) throw AppException("That isn’t your password.")
-        r.ok()
     }
 
     /** Has the server keep the content key [wrapped] for a passkey used on this phone ([PasskeyKey]); [phone] is what it calls itself. */
@@ -316,6 +326,10 @@ class ServerClient(
                 limits = CloudApi.limits(o.optJSONObject("limits") ?: JSONObject()),
                 deviceCount = o.optInt("deviceCount"),
                 premium = o.optJSONObject("premium")?.let(CloudApi::limits),
+                passkeys = o.optBoolean("passkeys"),
+                passwordChanged = parseTime(o.optString("passwordChanged")),
+                emailChange = o.optJSONObject("emailChange")?.let(::emailChange),
+                emailChangeAfter = parseTime(o.optString("emailChangeAfter")),
             )
         }
         val clipBytes = o.optJSONObject("limits")?.optLong("clipBytes")?.coerceAtLeast(0) ?: 0

@@ -72,6 +72,12 @@ export global Icons {
     out property <string> star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z";
     out property <string> eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z";
     out property <string> eye-off: "M3 3l18 18M10.6 5.1A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-2.6 3.6M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2";
+    // The Account page.
+    out property <string> person: "M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM4 21c0-4 3.6-6 8-6s8 2 8 6";
+    out property <string> mail: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 7l9 6 9-6";
+    out property <string> plus: "M12 5v14M5 12h14";
+    out property <string> back: "M19 12H5M11 18l-6-6 6-6";
+    out property <string> error: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18ZM12 8v5M11.75 16.5a.25.25 0 1 0 .5 0a.25.25 0 1 0-.5 0Z";
 }
 
 component Icon inherits Path {
@@ -858,6 +864,8 @@ component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> placeholder;
     in property <bool> password;
+    // What was typed was refused: the label and the box turn red.
+    in property <bool> invalid;
     in-out property <string> text;
     // Showing the password; hidden again once the field is cleared.
     property <bool> reveal;
@@ -867,15 +875,15 @@ component Field inherits VerticalLayout {
     changed text => { if root.text == "" { root.reveal = false; } }
     Text {
         text: root.label;
-        color: Theme.accent-text;
+        color: root.invalid ? Theme.bad : Theme.accent-text;
         font-size: 13px;
         font-weight: 600;
     }
     Rectangle {
         height: 44px;
         border-radius: 12px;
-        border-width: input.has-focus ? 2px : 1.5px;
-        border-color: input.has-focus ? Theme.accent : Theme.field-border;
+        border-width: input.has-focus || root.invalid ? 2px : 1.5px;
+        border-color: root.invalid ? Theme.bad : input.has-focus ? Theme.accent : Theme.field-border;
         background: Theme.field;
         clip: true;
         if root.text == "": Text {
@@ -967,43 +975,6 @@ component RuleItem inherits HorizontalLayout {
         font-size: 13px;
         vertical-alignment: center;
         horizontal-stretch: 1;
-    }
-}
-
-// A button for what can't be undone.
-component DangerButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    callback clicked;
-    height: 36px;
-    min-width: label.preferred-width + 34px;
-    border-radius: 18px;
-    background: Theme.bad;
-    opacity: !enabled ? 0.55 : touch.pressed ? 0.85 : 1;
-    accessible-role: button;
-    accessible-label: text;
-    accessible-enabled: enabled;
-    accessible-action-default => { if enabled { clicked(); } }
-    FocusRing { show: focus.has-focus; radius: 18px; w: root.width; h: root.height; }
-    focus := FocusScope {
-        enabled: root.enabled;
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
-            return reject;
-        }
-    }
-    label := Text {
-        text: root.text;
-        color: #FFFFFF;
-        font-size: 14px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
     }
 }
 
@@ -1112,7 +1083,383 @@ component JoinRow inherits HorizontalLayout {
     }
 }
 
-export enum Screen { setup, join, home }
+// ---- The Account page (Cross Copy Paste Cloud) ----
+
+// The account's initial, in a circle.
+component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <length> size: 36px;
+    in property <length> text-size: 15px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: Theme.accent;
+    accessible-role: none;
+    Text {
+        text: root.initial;
+        color: #231E17;
+        font-size: root.text-size;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// "● Ready · crosscopypaste.com", with "Try again" while it can't be reached.
+component StatusPill inherits Rectangle {
+    in property <bool> ready;
+    in property <bool> cert-warning;
+    in property <string> status-text;
+    in property <string> host;
+    callback retry;
+    height: 34px;
+    width: status-row.preferred-width + 28px;
+    border-radius: 17px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: text;
+    accessible-label: root.status-text + " " + root.host;
+    status-row := HorizontalLayout {
+        x: 14px;
+        width: parent.width - 28px;
+        spacing: 8px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: root.cert-warning ? Theme.warn : root.ready ? Theme.ok : Theme.bad;
+        }
+        Text {
+            text: root.status-text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.host;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if !root.ready: LinkText {
+            text: "Try again";
+            font-size: 13px;
+            vertical-alignment: center;
+            clicked => { root.retry(); }
+        }
+    }
+}
+
+// A rounded outline button with an icon: "Change email", "Sign out"; red
+// for deleting. Also the dialogs' Cancel.
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <length> h: 34px;
+    in property <length> text-size: 13px;
+    in property <length> pad: 15px;
+    in property <length> radius: h / 2;
+    in property <brush> line: danger ? Theme.bad.transparentize(0.5) : Theme.button-border;
+    callback clicked;
+    height: h;
+    width: label.preferred-width + (root.icon != "" ? 16px + 7px : 0px) + 2 * root.pad;
+    horizontal-stretch: 0;
+    border-radius: root.radius;
+    border-width: 1.5px;
+    border-color: root.line;
+    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    FocusRing { show: focus.has-focus; radius: root.radius; w: root.width; h: root.height; }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    if root.icon != "": Icon {
+        x: root.pad;
+        y: (parent.height - self.height) / 2;
+        d: root.icon;
+        size: 16px;
+        stroke: root.danger ? Theme.bad : Theme.text;
+    }
+    label := Text {
+        x: root.pad + (root.icon != "" ? 23px : 0px);
+        height: parent.height;
+        text: root.text;
+        color: root.danger ? Theme.bad : Theme.text;
+        font-size: root.text-size;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// What went wrong, under a field: red, with its sign.
+component ErrorLine inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 6px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 2px;
+        Icon { d: Icons.error; size: 15px; stroke: Theme.bad; }
+    }
+    Text {
+        text: root.text;
+        color: Theme.bad;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        accessible-role: none;
+    }
+}
+
+// What just worked: "Password changed."
+component OkLine inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 6px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        d: Icons.check;
+        size: 15px;
+        stroke: Theme.ok;
+        stroke-width: 2.6px;
+    }
+    Text {
+        text: root.text;
+        color: Theme.ok;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        accessible-role: none;
+    }
+}
+
+// "Use a passkey instead", under the password.
+component KeyLink inherits HorizontalLayout {
+    in property <string> text;
+    callback clicked;
+    alignment: start;
+    link := Rectangle {
+        width: row.preferred-width;
+        height: 22px;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        row := HorizontalLayout {
+            spacing: 6px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                d: Icons.key;
+                size: 16px;
+                stroke: Theme.accent-text;
+            }
+            Text {
+                text: root.text;
+                color: Theme.accent-text;
+                font-size: 14px;
+                font-weight: 500;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// In place of the password, when a passkey confirms it.
+component KeyNote inherits Rectangle {
+    in property <string> text;
+    border-radius: 12px;
+    background: Theme.chip;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        Icon {
+            d: Icons.key;
+            size: 18px;
+            stroke: Theme.accent-text;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// A dialog's icon, in its rounded square.
+component ChipIcon inherits Rectangle {
+    in property <string> d;
+    in property <bool> danger;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: root.danger ? Theme.bad-soft : Theme.chip;
+    Icon {
+        d: root.d;
+        size: 20px;
+        stroke: root.danger ? Theme.bad : Theme.accent-text;
+    }
+}
+
+// A dialog's title, with its icon.
+component DialogTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> danger;
+    // A ✕, for a dialog without Cancel.
+    in property <bool> closable;
+    callback close;
+    spacing: 12px;
+    if root.icon != "": ChipIcon { d: root.icon; danger: root.danger; }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 22px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+    }
+    if root.closable: IconButton {
+        y: (parent.height - self.height) / 2;
+        d: Icons.cross;
+        label: "Close";
+        tint: Theme.text2;
+        clicked => { root.close(); }
+    }
+}
+
+// A ✓ line of what Premium gives.
+component Bullet inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 2px;
+        Icon { d: Icons.check; size: 16px; stroke: Theme.accent; stroke-width: 2.4px; }
+    }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+// "✓ One-time payment"
+component Pill inherits Rectangle {
+    in property <string> text;
+    height: 30px;
+    width: pill-row.preferred-width + 24px;
+    border-radius: 15px;
+    background: Theme.chip;
+    border-width: 1.5px;
+    border-color: Theme.accent;
+    pill-row := HorizontalLayout {
+        x: 12px;
+        spacing: 6px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            d: Icons.check;
+            size: 14px;
+            stroke: Theme.accent-text;
+            stroke-width: 2.6px;
+        }
+        Text {
+            text: root.text;
+            color: Theme.accent-text;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export struct PasskeyRow {
+    name: string,
+    // "Added 1 Dec 2026 · Used today"
+    detail: string,
+    // It opens the clips by itself (PRF).
+    unlocks: bool,
+}
+
+// A dialog over the window: what's under it can't be clicked meanwhile.
+// Escape closes it.
+component DialogCard inherits Rectangle {
+    callback cancel;
+    background: #00000099;
+    TouchArea { }
+    // Around the dialog, so that Escape reaches it from any field in it.
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            return reject;
+        }
+        card := Rectangle {
+            width: min(520px, root.width - 48px);
+            height: min(body.preferred-height, root.height - 48px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            clip: true;
+            Flickable {
+                width: card.width;
+                height: card.height;
+                content-width: self.width;
+                content-height: body.preferred-height;
+                body := VerticalLayout {
+                    width: card.width;
+                    padding-top: 24px;
+                    padding-bottom: 22px;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    spacing: 16px;
+                    @children
+                }
+            }
+        }
+    }
+}
+
+export enum Screen { setup, join, home, account }
+
+// The dialogs: confirming it's you (before changing the email or adding a
+// passkey), a new password, a new email address, removing a passkey,
+// deleting the account, and Go Premium.
+export enum Dialog { none, confirm, password, email, remove, delete, premium }
 
 export component AppWindow inherits Window {
     title: "Cross Copy Paste";
@@ -1224,13 +1571,62 @@ export component AppWindow inherits Window {
     in property <string> account-plan;
     in property <bool> premium-offer;
     in property <bool> premium;
-    callback manage-account();
+    callback open-account();
     callback sign-out();
-    in-out property <bool> deleting;
-    in-out property <string> delete-password;
-    in property <string> delete-error;
-    in property <bool> delete-busy;
-    callback delete-account(string);
+
+    // The Account page.
+    callback close-account();
+    // "Free plan · 2 of 3 devices", or "Premium · 3 of 24 devices".
+    in property <string> page-plan;
+    // When the password was last changed: "1 Dec 2026" (or "").
+    in property <string> password-date;
+    in property <bool> password-note;
+    // A new address waiting for its link, or "".
+    in property <string> email-waiting;
+    // The address changes once a month: the next day it may, or "".
+    in property <string> email-next;
+    in property <bool> email-busy;
+    callback change-email();
+    callback email-again();
+    callback email-cancel();
+    callback change-password();
+    in property <bool> passkeys-on;
+    in property <[PasskeyRow]> passkey-rows;
+    in property <bool> can-add-passkey;
+    in property <bool> passkey-note;
+    callback add-passkey();
+    callback remove-passkey(int);
+    callback delete-account();
+
+    // The dialogs.
+    in property <Dialog> dialog;
+    in property <string> dialog-error;
+    // The error is about what was typed: the field turns red.
+    in property <bool> dialog-field-error;
+    in property <bool> dialog-busy;
+    // A passkey confirms it, in place of the password.
+    in property <bool> dialog-passkey;
+    in property <bool> can-use-passkey;
+    // "Confirm it's you" before changing the email (else adding a passkey).
+    in property <bool> confirm-email;
+    in-out property <string> dialog-password;
+    in-out property <string> repeat-password;
+    in-out property <string> new-email;
+    in property <string> remove-name;
+    callback dialog-cancel();
+    callback dialog-use-passkey(bool);
+    callback dialog-submit();
+    // Go Premium.
+    in property <string> premium-price;
+    // With a code for part of the price.
+    in property <string> promo-price;
+    in property <string> premium-words;
+    in property <string> premium-devices;
+    in property <bool> promo-entering;
+    in-out property <string> promo-code;
+    in property <bool> premium-done;
+    in property <string> premium-note;
+    callback promo-link();
 
     // Options.
     in-out property <bool> notify;
@@ -1277,7 +1673,7 @@ export component AppWindow inherits Window {
             padding-bottom: 18px;
             spacing: 18px;
 
-            if root.screen != Screen.home: VerticalLayout {
+            if root.screen == Screen.setup || root.screen == Screen.join: VerticalLayout {
                 alignment: start;
                 spacing: 20px;
                 HorizontalLayout {
@@ -1928,47 +2324,13 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if root.problem-title == "": Rectangle {
+                    if root.problem-title == "": StatusPill {
                         y: (parent.height - self.height) / 2;
-                        height: 34px;
-                        width: status-row.preferred-width + 28px;
-                        border-radius: 17px;
-                        background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        accessible-role: text;
-                        accessible-label: root.status-text + " " + root.host;
-                        status-row := HorizontalLayout {
-                            x: 14px;
-                            width: parent.width - 28px;
-                            spacing: 8px;
-                            Rectangle {
-                                y: (parent.height - self.height) / 2;
-                                width: 9px;
-                                height: 9px;
-                                border-radius: 4.5px;
-                                background: root.cert-warning ? Theme.warn : root.ready ? Theme.ok : Theme.bad;
-                            }
-                            Text {
-                                text: root.status-text;
-                                color: Theme.text;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: root.host;
-                                color: Theme.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                            if !root.ready: LinkText {
-                                text: "Try again";
-                                font-size: 13px;
-                                vertical-alignment: center;
-                                clicked => { root.retry(); }
-                            }
-                        }
+                        ready: root.ready;
+                        cert-warning: root.cert-warning;
+                        status-text: root.status-text;
+                        host: root.host;
+                        retry => { root.retry(); }
                     }
                     if root.cloud: Rectangle {
                         y: (parent.height - self.height) / 2;
@@ -2024,34 +2386,15 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     MenuItem {
-                                        text: "Manage account";
-                                        hint: "Password, devices";
-                                        d: Icons.external;
-                                        clicked => { root.manage-account(); }
+                                        text: "Account";
+                                        d: Icons.person;
+                                        clicked => { root.open-account(); }
                                     }
                                     MenuItem {
                                         text: "Sign out";
                                         hint: "Frees this PC’s place";
                                         d: Icons.sign-out;
                                         clicked => { root.sign-out(); }
-                                    }
-                                    Rectangle {
-                                        height: 11px;
-                                        Rectangle {
-                                            x: 6px;
-                                            width: parent.width - 12px;
-                                            height: 1px;
-                                            background: Theme.divider;
-                                        }
-                                    }
-                                    MenuItem {
-                                        text: "Delete account…";
-                                        d: Icons.trash;
-                                        danger: true;
-                                        clicked => {
-                                            root.delete-password = "";
-                                            root.deleting = true;
-                                        }
                                     }
                                 }
                             }
@@ -2568,68 +2911,756 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+
+            // The Account page (the Cloud), in place of the home screen.
+            if root.screen == Screen.account: VerticalLayout {
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: back-touch.has-hover ? Theme.hover : Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        accessible-role: button;
+                        accessible-label: "Back";
+                        accessible-action-default => { root.close-account(); }
+                        FocusRing { show: back-focus.has-focus; radius: 20px; w: parent.width; h: parent.height; }
+                        back-focus := FocusScope {
+                            key-pressed(e) => {
+                                if e.text == " " || e.text == Key.Return || e.text == Key.Escape { root.close-account(); return accept; }
+                                return reject;
+                            }
+                        }
+                        Icon { d: Icons.back; stroke: Theme.text; }
+                        back-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-account(); }
+                        }
+                    }
+                    Text {
+                        text: "Account";
+                        color: Theme.text;
+                        font-size: 24px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                    }
+                    StatusPill {
+                        y: (parent.height - self.height) / 2;
+                        ready: root.ready;
+                        cert-warning: root.cert-warning;
+                        status-text: root.status-text;
+                        host: root.host;
+                        retry => { root.retry(); }
+                    }
+                    Avatar {
+                        y: (parent.height - self.height) / 2;
+                        initial: root.account-initial;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 20px;
+                    // Left: the account, the password, deleting it.
+                    VerticalLayout {
+                        width: (page.width - 48px - 20px) / 2;
+                        alignment: start;
+                        spacing: 14px;
+                        Heading { text: "ACCOUNT"; }
+                        Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 14px;
+                                    Avatar {
+                                        y: (parent.height - self.height) / 2;
+                                        initial: root.account-initial;
+                                        size: 40px;
+                                        text-size: 16px;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: "Email";
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                        }
+                                        Text {
+                                            text: root.account-email;
+                                            color: Theme.text;
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                                Divider { }
+                                HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    PillButton {
+                                        text: "Change email";
+                                        icon: Icons.mail;
+                                        enabled: root.email-next == "";
+                                        clicked => { root.change-email(); }
+                                    }
+                                    PillButton {
+                                        text: "Sign out";
+                                        icon: Icons.sign-out;
+                                        clicked => { root.sign-out(); }
+                                    }
+                                }
+                                // Waiting for the new address's link: amber, as it isn't an error.
+                                if root.email-waiting != "": VerticalLayout {
+                                    padding-bottom: 14px;
+                                    Rectangle {
+                                        border-radius: 14px;
+                                        background: Theme.warn-soft;
+                                        border-width: 1px;
+                                        border-color: Theme.warn-border;
+                                        accessible-role: groupbox;
+                                        VerticalLayout {
+                                            padding-top: 12px;
+                                            padding-bottom: 12px;
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 10px;
+                                            HorizontalLayout {
+                                                spacing: 10px;
+                                                VerticalLayout {
+                                                    alignment: start;
+                                                    padding-top: 1px;
+                                                    Icon { d: Icons.mail; size: 18px; stroke: Theme.warn; }
+                                                }
+                                                StyledText {
+                                                    text: @markdown("Waiting for you to confirm **\{root.email-waiting}**. Open the link we sent there, within 24 hours.");
+                                                    default-color: Theme.warn-text;
+                                                    default-font-size: 13px;
+                                                    horizontal-stretch: 1;
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 28px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                PillButton {
+                                                    text: root.email-busy ? "Sending…" : "Send again";
+                                                    h: 30px;
+                                                    line: Theme.accent.transparentize(0.55);
+                                                    enabled: !root.email-busy;
+                                                    clicked => { root.email-again(); }
+                                                }
+                                                LinkText {
+                                                    text: "Cancel the change";
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                    clicked => { if !root.email-busy { root.email-cancel(); } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.email-waiting == "" && root.email-next != "": Text {
+                                    text: "You can change your email once a month. Next change: " + root.email-next + ".";
+                                    color: Theme.text2;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                if root.email-waiting == "" && root.email-next != "": Rectangle { height: 14px; }
+                            }
+                        }
+
+                        Heading { text: "PASSWORD"; }
+                        Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 14px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        if root.password-date != "": Text {
+                                            text: "Last changed";
+                                            color: Theme.text2;
+                                            font-size: 13px;
+                                        }
+                                        if root.password-date != "": Text {
+                                            text: root.password-date;
+                                            color: Theme.text;
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PillButton {
+                                            text: "Change password";
+                                            icon: Icons.lock;
+                                            clicked => { root.change-password(); }
+                                        }
+                                    }
+                                }
+                                if root.password-note: OkLine { text: "Password changed."; }
+                                if root.password-note: Rectangle { height: 14px; }
+                                Text {
+                                    text: "Your devices stay signed in when you change it. Other browsers are signed out.";
+                                    color: Theme.text2;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                Rectangle { height: 14px; }
+                            }
+                        }
+
+                        Rectangle { height: 6px; }
+                        Card {
+                            border-color: Theme.bad.transparentize(0.65);
+                            HorizontalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 14px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon { d: Icons.trash; stroke: Theme.bad; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: "Delete account";
+                                        color: Theme.bad;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: "Deletes your account with its devices and passkeys, at once. It can’t be undone.";
+                                        color: Theme.text2;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PillButton {
+                                        text: "Delete account…";
+                                        danger: true;
+                                        clicked => { root.delete-account(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right: the plan, and passkeys.
+                    VerticalLayout {
+                        width: (page.width - 48px - 20px) / 2;
+                        alignment: start;
+                        spacing: 14px;
+                        Heading { text: "PLAN"; }
+                        Card {
+                            HorizontalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 14px;
+                                Text {
+                                    text: root.page-plan;
+                                    color: Theme.text;
+                                    font-size: 15px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                                if root.premium-offer: SmallButton {
+                                    y: (parent.height - self.height) / 2;
+                                    text: "Go Premium";
+                                    icon: Icons.star;
+                                    clicked => { root.go-premium(); }
+                                }
+                            }
+                        }
+
+                        if root.passkeys-on: Heading { text: "PASSKEYS"; }
+                        if root.passkeys-on: Card {
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                VerticalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 4px;
+                                    Text {
+                                        text: "Sign in with your fingerprint, face or your device’s PIN instead of typing your password.";
+                                        color: Theme.text2;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                for row[i] in root.passkey-rows: VerticalLayout {
+                                    if i > 0: Divider { }
+                                    HorizontalLayout {
+                                        padding-top: 14px;
+                                        padding-bottom: 14px;
+                                        spacing: 14px;
+                                        VerticalLayout {
+                                            alignment: start;
+                                            Rectangle {
+                                                width: 40px;
+                                                height: 40px;
+                                                border-radius: 12px;
+                                                background: Theme.chip;
+                                                Icon { d: Icons.key; size: 19px; stroke: Theme.accent-text; }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: row.name;
+                                                color: Theme.text;
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: row.detail;
+                                                color: Theme.text2;
+                                                font-size: 13px;
+                                                overflow: elide;
+                                            }
+                                            if !row.unlocks: VerticalLayout {
+                                                padding-top: 2px;
+                                                Text {
+                                                    text: "Signs you in, then asks for your password once on each device, to unlock your clips.";
+                                                    color: Theme.text2;
+                                                    font-size: 13px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            LinkText {
+                                                text: "Remove";
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                accessible-label: "Remove " + row.name;
+                                                clicked => { root.remove-passkey(i); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.passkey-note: OkLine { text: "Passkey added. Next time, sign in with it."; }
+                                if root.passkey-note: Rectangle { height: 14px; }
+                                if root.can-add-passkey && root.passkey-rows.length > 0: Divider { }
+                                if root.can-add-passkey: HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    alignment: start;
+                                    PillButton {
+                                        text: "Add a passkey";
+                                        icon: Icons.plus;
+                                        clicked => { root.add-passkey(); }
+                                    }
+                                }
+                                if !root.can-add-passkey: Rectangle { height: 10px; }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: "Cloud · v" + root.version;
+                    color: Theme.text2;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+            }
         }
     }
 
-    // Deleting the account asks for the password, which signs a fresh challenge.
-    if root.deleting: Rectangle {
+    // The Account page's dialogs. What needs a fresh proof takes the
+    // password, or a passkey in its place if the account has one.
+    if root.dialog != Dialog.none: DialogCard {
         width: root.width;
         height: root.height;
-        background: #00000099;
-        TouchArea { }
-        Rectangle {
-            width: min(440px, root.width - 48px);
-            height: dialog.preferred-height;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            border-radius: 16px;
-            background: Theme.popup;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000080;
-            dialog := VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
+        cancel => { root.dialog-cancel(); }
+
+        // Before changing the email or adding a passkey.
+        if root.dialog == Dialog.confirm: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Confirm it’s you"; icon: Icons.key; }
+            Text {
+                text: root.confirm-email
+                    ? "Your email is how you sign in, so changing it takes your password first."
+                    : "A passkey can sign in to your account and unlock your clips, so adding one takes your password first.";
+                color: Theme.text2;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if !root.dialog-passkey: confirm-field := Field {
+                label: "Password";
+                password: true;
+                text <=> root.dialog-password;
+                accepted => { root.dialog-submit(); }
+                init => { self.focus-input(); }
+            }
+            if root.dialog-passkey: KeyNote { text: "You’ll confirm with one of your passkeys."; }
+            if root.can-use-passkey: KeyLink {
+                text: root.dialog-passkey ? "Use your password instead" : "Use a passkey instead";
+                clicked => { root.dialog-use-passkey(!root.dialog-passkey); }
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Cancel"; h: 42px; text-size: 14px; pad: 22px; clicked => { root.dialog-cancel(); } }
+                PrimaryButton {
+                    height: 42px;
+                    text: !root.dialog-busy ? "Continue" : root.dialog-passkey ? "Waiting for your passkey…" : "Checking…";
+                    enabled: !root.dialog-busy;
+                    clicked => { root.dialog-submit(); }
+                }
+            }
+        }
+
+        if root.dialog == Dialog.password: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Change password"; }
+            if !root.dialog-passkey: Field {
+                label: "Current password";
+                password: true;
+                text <=> root.dialog-password;
+                accepted => { next-password-field.focus-input(); }
+                init => { self.focus-input(); }
+            }
+            if root.dialog-passkey: KeyNote { text: "You’ll confirm with one of your passkeys when you change it."; }
+            if root.can-use-passkey: KeyLink {
+                text: root.dialog-passkey ? "Use your password instead" : "Use a passkey instead";
+                clicked => { root.dialog-use-passkey(!root.dialog-passkey); }
+            }
+            next-password-field := Field {
+                label: "New password";
+                password: true;
+                text <=> root.new-password;
+                accepted => { repeat-field.focus-input(); }
+                edited(t) => { root.password-edited(t); }
+            }
+            repeat-field := Field {
+                label: "Repeat new password";
+                password: true;
+                text <=> root.repeat-password;
+                accepted => { root.dialog-submit(); }
+            }
+            // Two even columns.
+            Rectangle {
+                height: 47px;
+                RuleItem { x: 0; y: 0; width: (parent.width - 12px) / 2; height: 20px; text: "At least 10 characters"; met: root.rule-length; }
+                RuleItem { x: (parent.width + 12px) / 2; y: 0; width: (parent.width - 12px) / 2; height: 20px; text: "An uppercase letter"; met: root.rule-upper; }
+                RuleItem { x: 0; y: 27px; width: (parent.width - 12px) / 2; height: 20px; text: "A lowercase letter"; met: root.rule-lower; }
+                RuleItem { x: (parent.width + 12px) / 2; y: 27px; width: (parent.width - 12px) / 2; height: 20px; text: "A number"; met: root.rule-digit; }
+            }
+            Text {
+                text: "Your devices stay signed in when you change it. Other browsers are signed out.";
+                color: Theme.text2;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Cancel"; h: 42px; text-size: 14px; pad: 22px; clicked => { root.dialog-cancel(); } }
+                PrimaryButton {
+                    height: 42px;
+                    text: root.dialog-busy ? "Changing…" : "Change password";
+                    enabled: !root.dialog-busy;
+                    clicked => { root.dialog-submit(); }
+                }
+            }
+        }
+
+        if root.dialog == Dialog.email: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Change email"; }
+            Text {
+                text: "A link goes to the new address. Your email changes when you open it. You can change it once a month.";
+                color: Theme.text2;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                spacing: 2px;
                 Text {
-                    text: "Delete your account?";
-                    color: Theme.text;
-                    font-size: 20px;
+                    text: "Current email";
+                    color: Theme.accent-text;
+                    font-size: 13px;
                     font-weight: 600;
-                    accessible-role: text;
                 }
                 Text {
-                    text: "Your account goes at once, with its devices. It can’t be undone. Enter your password to confirm.";
+                    text: root.account-email;
+                    color: Theme.text;
+                    font-size: 14px;
+                    wrap: char-wrap;
+                }
+            }
+            Field {
+                label: "New email";
+                placeholder: "you@example.com";
+                invalid: root.dialog-field-error;
+                text <=> root.new-email;
+                accepted => { root.dialog-submit(); }
+                init => { self.focus-input(); }
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Cancel"; h: 42px; text-size: 14px; pad: 22px; clicked => { root.dialog-cancel(); } }
+                PrimaryButton {
+                    height: 42px;
+                    text: root.dialog-busy ? "Sending…" : "Continue";
+                    enabled: !root.dialog-busy;
+                    clicked => { root.dialog-submit(); }
+                }
+            }
+        }
+
+        if root.dialog == Dialog.remove: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Remove this passkey?"; }
+            StyledText {
+                text: @markdown("You won’t be able to sign in with the passkey in **\{root.remove-name}** any more. Your password and your other passkeys still work.");
+                default-color: Theme.text2;
+                default-font-size: 14px;
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Cancel"; h: 42px; text-size: 14px; pad: 22px; clicked => { root.dialog-cancel(); } }
+                PillButton {
+                    text: root.dialog-busy ? "Removing…" : "Remove";
+                    danger: true;
+                    enabled: !root.dialog-busy;
+                    h: 42px;
+                    text-size: 14px;
+                    pad: 22px;
+                    clicked => { root.dialog-submit(); }
+                }
+            }
+        }
+
+        if root.dialog == Dialog.delete: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Delete your account?"; icon: Icons.trash; danger: true; }
+            Text {
+                text: root.dialog-passkey
+                    ? "Your account goes at once, with its devices and passkeys. It can’t be undone."
+                    : "Your account goes at once, with its devices and passkeys. It can’t be undone. Enter your password to confirm.";
+                color: Theme.text2;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if !root.dialog-passkey: Field {
+                label: "Password";
+                password: true;
+                text <=> root.dialog-password;
+                accepted => { root.dialog-submit(); }
+                init => { self.focus-input(); }
+            }
+            if root.dialog-passkey: KeyNote { text: "You’ll confirm with one of your passkeys."; }
+            if root.can-use-passkey: KeyLink {
+                text: root.dialog-passkey ? "Use your password instead" : "Use a passkey instead";
+                clicked => { root.dialog-use-passkey(!root.dialog-passkey); }
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Cancel"; h: 42px; text-size: 14px; pad: 22px; clicked => { root.dialog-cancel(); } }
+                PillButton {
+                    text: root.dialog-busy ? "Deleting…" : "Delete account";
+                    danger: true;
+                    enabled: !root.dialog-busy && (root.dialog-passkey || root.dialog-password != "");
+                    h: 42px;
+                    text-size: 14px;
+                    pad: 22px;
+                    clicked => { root.dialog-submit(); }
+                }
+            }
+        }
+
+        // Go Premium: paying opens soon; until then, a promo code for the whole price.
+        if root.dialog == Dialog.premium && !root.premium-done: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "Go Premium"; icon: Icons.star; closable: true; close => { root.dialog-cancel(); } }
+            if root.premium-price != "": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.promo-price != "" ? root.promo-price : root.premium-price;
+                    color: Theme.text;
+                    font-size: 40px;
+                    font-weight: 600;
+                    letter-spacing: -1px;
+                }
+                if root.promo-price == "": Text {
+                    text: "once";
                     color: Theme.text2;
                     font-size: 14px;
-                    wrap: word-wrap;
+                    vertical-alignment: bottom;
                 }
-                delete-field := Field {
-                    label: "Password";
-                    password: true;
-                    text <=> root.delete-password;
-                    accepted => { root.delete-account(root.delete-password); }
+                if root.promo-price != "": VerticalLayout {
+                    alignment: end;
+                    StyledText {
+                        text: @markdown("~~\{root.premium-price}~~ once");
+                        default-color: Theme.text2;
+                        default-font-size: 14px;
+                    }
                 }
-                if root.delete-error != "": Text {
-                    text: root.delete-error;
-                    color: Theme.bad;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Pill { text: "One-time payment"; }
+                Pill { text: "No subscription"; }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Bullet { text: root.premium-words; }
+                if root.premium-devices != "": Bullet { text: root.premium-devices; }
+                Bullet { text: "One purchase covers all your devices: iPhone, iPad, Android, Mac, Windows, Linux and the web"; }
+            }
+            // Quiet on purpose.
+            if !root.promo-entering: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: have-code.preferred-width + 20px;
+                    height: 32px;
+                    accessible-role: button;
+                    accessible-label: "Have a promo code?";
+                    accessible-action-default => { root.promo-link(); }
+                    have-code := StyledText {
+                        x: 10px;
+                        y: (parent.height - self.preferred-height) / 2;
+                        text: @markdown("<u>Have a promo code?</u>");
+                        default-color: Theme.text2;
+                        default-font-size: 13px;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.promo-link(); }
+                    }
+                }
+            }
+            if root.promo-entering: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Promo code";
+                    color: root.dialog-field-error ? Theme.bad : Theme.accent-text;
                     font-size: 13px;
-                    wrap: word-wrap;
+                    font-weight: 600;
                 }
                 HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
-                    OutlineButton {
-                        text: "Cancel";
-                        clicked => { root.deleting = false; }
+                    spacing: 10px;
+                    Rectangle {
+                        height: 44px;
+                        horizontal-stretch: 1;
+                        border-radius: 12px;
+                        border-width: promo-input.has-focus || root.dialog-field-error ? 2px : 1.5px;
+                        border-color: root.dialog-field-error ? Theme.bad : promo-input.has-focus ? Theme.accent : Theme.field-border;
+                        background: Theme.field;
+                        clip: true;
+                        if root.promo-code == "": Text {
+                            x: 14px;
+                            height: parent.height;
+                            text: "CCOPY-XXXX-XXXX-XXXX";
+                            color: Theme.text2;
+                            font-family: Theme.mono;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                        promo-input := TextInput {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            height: parent.height;
+                            text <=> root.promo-code;
+                            single-line: true;
+                            font-family: Theme.mono;
+                            font-size: 14px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            accessible-label: "Promo code";
+                            accepted => { root.dialog-submit(); }
+                            init => { self.focus(); }
+                        }
                     }
-                    DangerButton {
-                        text: root.delete-busy ? "Deleting…" : "Delete account";
-                        enabled: !root.delete-busy && root.delete-password != "";
-                        clicked => { root.delete-account(root.delete-password); }
+                    PillButton {
+                        text: root.dialog-busy ? "Checking…" : "Apply";
+                        enabled: !root.dialog-busy;
+                        h: 44px;
+                        radius: 12px;
+                        text-size: 14px;
+                        pad: 22px;
+                        clicked => { root.dialog-submit(); }
                     }
                 }
-                init => { delete-field.focus-input(); }
+            }
+            if root.dialog-error != "": ErrorLine { text: root.dialog-error; }
+            PrimaryButton {
+                height: 42px;
+                text: "Continue to payment";
+                enabled: false;
+            }
+            Text {
+                text: root.premium-note;
+                color: Theme.text2;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.dialog == Dialog.premium && root.premium-done: VerticalLayout {
+            spacing: 16px;
+            DialogTitle { text: "You’re on Premium"; icon: Icons.star; }
+            Text {
+                text: "It’s yours for good, on all your devices. They pick it up by themselves.";
+                color: Theme.text2;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Bullet { text: root.premium-words; }
+                if root.premium-devices != "": Bullet { text: root.premium-devices; }
+            }
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    height: 42px;
+                    text: "Done";
+                    clicked => { root.dialog-cancel(); }
+                }
             }
         }
     }

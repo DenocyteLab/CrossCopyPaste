@@ -70,10 +70,17 @@ the window. **Forgot Password?** opens crosscopypaste.com.
 Your password never leaves the Mac: it makes the key that opens your clips,
 right there. The Mac keeps only its own token and that key, in your Keychain.
 
-**Settings › Account** shows your plan, with **Go Premium…** on the free plan,
-and a **⋯** menu: **Manage Account** (crosscopypaste.com, for your password and
-devices), **Sign Out** (removes the Mac from your devices, freeing its place)
-and **Delete Account…** (after your password).
+On the Cloud, **Settings** has two tabs. **General** has this Mac, the options
+and the shortcuts. **Account** has your email (**Change Email…**, and **Sign
+Out**, which removes the Mac from your devices, freeing its place), your plan,
+your password (**Change Password…**), your passkeys (**Add a Passkey…** in the
+project's own app, and **Remove**) and **Delete Account…**. Each change asks for
+your password first, or one of your passkeys. Your devices stay signed in when
+you change the password.
+
+**Go Premium…** shows what Premium gives and costs. Paying opens soon; until
+then, **Have a Promo Code?** takes a code, and one for the whole price gives
+you Premium at once.
 
 ## Or set up with your own server
 

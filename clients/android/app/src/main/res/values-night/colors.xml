@@ -21,6 +21,7 @@
     <color name="ok_soft">#12291B</color>
     <color name="divider">#1FFEE27B</color>
     <color name="bad">#FF6B5E</color>
+    <color name="bad_border">#59FF8A7F</color>
     <color name="warn">#FFB020</color>
     <color name="via_web_bg">#16304F</color>
     <color name="via_web_fg">#7DB4FF</color>

@@ -74,7 +74,7 @@ public enum CloudKeys {
         public var publicKey: Data { signing.publicKey.rawRepresentation }
 
         /// Signs a challenge from /api/login/start, for one purpose: "login",
-        /// "delete-account" or "get-key".
+        /// "get-key" or a `ProofPurpose`.
         public func sign(_ purpose: String, challenge: String) throws -> Data {
             try signing.signature(for: Data("ccopy v2 \(purpose):\(challenge)".utf8))
         }
@@ -245,20 +245,43 @@ public struct Limits: Codable, Equatable, Sendable {
     }
 }
 
-/// A Cloud account, as a device sees it: for the Account section.
+/// A Cloud account, as a device sees it: for the account menu and the
+/// Account page. What's optional may be missing from what an earlier version
+/// kept, or from an older Cloud.
 public struct AccountInfo: Codable, Equatable, Sendable {
     public let email: String
     public let plan: String
     public let limits: Limits
     public let deviceCount: Int
     public let premium: Limits?
+    /// Premium's one-time price, like "$4.99" ("" if the Cloud couldn't say).
+    public var price: String?
+    /// Whether the Cloud has passkeys on.
+    public var passkeys: Bool?
+    /// When the password was last changed, if it was.
+    public var passwordChanged: Date?
+    /// A new address waiting for its link to be opened.
+    public var emailChange: EmailChange?
+    /// When the address can change again, if not yet (once a month).
+    public var emailChangeAfter: Date?
 
-    public init(email: String, plan: String, limits: Limits, deviceCount: Int, premium: Limits?) {
+    public init(email: String, plan: String, limits: Limits, deviceCount: Int, premium: Limits?, price: String? = nil, passkeys: Bool? = nil,
+                passwordChanged: Date? = nil, emailChange: EmailChange? = nil, emailChangeAfter: Date? = nil) {
         self.email = email
         self.plan = plan
         self.limits = limits
         self.deviceCount = deviceCount
         self.premium = premium
+        self.price = price
+        self.passkeys = passkeys
+        self.passwordChanged = passwordChanged
+        self.emailChange = emailChange
+        self.emailChangeAfter = emailChangeAfter
+    }
+
+    /// Whether the address can't change yet, at `now`.
+    public func emailLocked(now: Date = Date()) -> Bool {
+        (emailChangeAfter ?? .distantPast) > now
     }
 
     public var isPremium: Bool { plan == "premium" }
@@ -290,6 +313,15 @@ public struct CloudSession: Sendable {
 public struct PasskeyOptions: Sendable {
     public let challenge: Data
     public let rpId: String
+    /// The passkeys that may answer (confirming a change: the account's
+    /// own); empty for any of the site's.
+    public let allowed: [Data]
+
+    public init(challenge: Data, rpId: String, allowed: [Data] = []) {
+        self.challenge = challenge
+        self.rpId = rpId
+        self.allowed = allowed
+    }
 }
 
 /// A passkey's answer: what the server gets (WebAuthn's
@@ -518,26 +550,34 @@ public struct CloudAPI: Sendable {
     /// from the password, and creates the account with the emailed code and
     /// the attempt `startSignUp` gave. This device becomes its first.
     public func finishSignUp(email: String, attempt: String, code: String, password: String, deviceName: String) async throws -> CloudSession {
-        let kdf = CloudKeys.KDF.new()
-        let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
-        let content = CloudKeys.newContentKey()
-        let body: [String: Any] = [
-            "email": email,
-            "attempt": attempt,
-            "code": code,
-            "kdf": ["type": kdf.type, "salt": kdf.salt, "m": kdf.m, "t": kdf.t, "p": kdf.p],
-            "publicKey": Base64URL.encode(keys.publicKey),
-            "wrappedKey": Base64URL.encode(try CloudKeys.wrap(content, with: keys.wrapKey)),
-            "device": ["name": deviceName],
-        ]
-        return try session(try await request("POST", "/api/signup/finish", json: body), keys: keys, signUp: true)
+        let new = try PasswordKeys(password: password, contentKey: CloudKeys.newContentKey())
+        var body = new.json
+        body["email"] = email
+        body["attempt"] = attempt
+        body["code"] = code
+        body["device"] = ["name": deviceName]
+        return try session(try await request("POST", "/api/signup/finish", json: body), keys: new.keys, signUp: true)
     }
 
-    /// A fresh signature from the password, for deleting the account.
-    public func signedToDelete(email: String, password: String) async throws -> [String: String] {
+    /// A fresh signature from the password, for one change (docs/protocol.md, Proofs).
+    public func proof(email: String, password: String, for purpose: ProofPurpose) async throws -> Proof {
         let (challenge, kdf) = try await start(email: email)
         let keys = try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
-        return ["challenge": challenge, "signature": Base64URL.encode(try keys.sign("delete-account", challenge: challenge))]
+        return .signature(challenge: challenge, signature: try keys.sign(purpose.rawValue, challenge: challenge))
+    }
+
+    /// The password's sign-in key, for signing a change later
+    /// (`proof(email:keys:for:)`): each signature needs a fresh challenge,
+    /// which works for two minutes.
+    public func signingKeys(email: String, password: String) async throws -> CloudKeys.Keys {
+        let (_, kdf) = try await start(email: email)
+        return try CloudKeys.Keys(unlock: try CloudKeys.unlockKey(password: password, kdf: kdf))
+    }
+
+    /// A fresh signature from keys `signingKeys` made.
+    public func proof(email: String, keys: CloudKeys.Keys, for purpose: ProofPurpose) async throws -> Proof {
+        let (challenge, _) = try await start(email: email)
+        return .signature(challenge: challenge, signature: try keys.sign(purpose.rawValue, challenge: challenge))
     }
 
     // MARK: - HTTP

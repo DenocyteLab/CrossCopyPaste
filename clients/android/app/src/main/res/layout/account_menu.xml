@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Cloud account's menu, from the profile icon: who's signed in, the
-     plan, the account's page, signing out, deleting. -->
+     plan, the Account page, and signing out. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="300dp"
     android:layout_height="wrap_content"
@@ -51,37 +51,24 @@
         android:background="@color/divider" />
 
     <LinearLayout
-        android:id="@+id/menu_manage"
+        android:id="@+id/menu_account"
         style="@style/MenuRow">
 
         <ImageView
             android:layout_width="21dp"
             android:layout_height="21dp"
             android:importantForAccessibility="no"
-            android:src="@drawable/ic_external"
+            android:src="@drawable/ic_user"
             android:tint="@color/accent_text" />
 
-        <LinearLayout
+        <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/manage_account"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/manage_account_detail"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
-        </LinearLayout>
+            android:text="@string/account"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -107,33 +94,6 @@
                 android:layout_height="wrap_content"
                 android:text="@string/sign_out"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/menu_delete"
-        style="@style/MenuRow">
-
-        <ImageView
-            android:layout_width="21dp"
-            android:layout_height="21dp"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_trash"
-            android:tint="@color/bad" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/delete_account"
-                android:textColor="@color/bad"
                 android:textSize="16sp" />
         </LinearLayout>
     </LinearLayout>

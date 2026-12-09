@@ -1,7 +1,7 @@
 //! HTTPS client for a Cross Copy Paste server, as one device: its own token,
 //! and the key clips are encrypted with before they leave.
 
-use crate::cloud::{Account, CLOUD_URL, Limits};
+use crate::cloud::{Account, CLOUD_URL, EmailChange, Limits};
 use crate::proto::{self, ClipError, Header, Sealed};
 use serde::Deserialize;
 use std::fmt;
@@ -35,6 +35,9 @@ pub enum ErrorKind {
     Suspended,
     /// The server needs a newer version of this app.
     TooOld,
+    /// What was typed was refused (an address that can't receive email, a
+    /// promo code that isn't right): the Account page marks the field.
+    Invalid,
     Other,
 }
 
@@ -61,7 +64,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(kind: ErrorKind, message: impl Into<String>) -> Error {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Error {
         Error { kind, message: message.into() }
     }
 }
@@ -94,6 +97,26 @@ pub struct Device {
     /// Whether the account's apps send problem reports (reports.rs).
     #[serde(default = "yes")]
     pub reports: bool,
+    // For the Account page (the Cloud): times as RFC 3339.
+    #[serde(default, rename = "passwordChanged")]
+    pub password_changed: String,
+    #[serde(default, rename = "emailChange")]
+    pub email_change: Option<EmailChangeJson>,
+    #[serde(default, rename = "emailChangeAfter")]
+    pub email_change_after: String,
+    #[serde(default)]
+    pub price: String,
+    #[serde(default)]
+    pub passkeys: bool,
+}
+
+/// A change of address waiting for its link, as GET /device says it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct EmailChangeJson {
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub expires: String,
 }
 
 impl Device {
@@ -105,6 +128,15 @@ impl Device {
             limits: self.limits,
             device_count: self.device_count,
             premium: self.premium,
+            password_changed: crate::account::parse_time(&self.password_changed),
+            email_change: self
+                .email_change
+                .as_ref()
+                .filter(|c| !c.email.is_empty())
+                .map(|c| EmailChange { email: c.email.clone(), expires: crate::account::parse_time(&c.expires) }),
+            email_change_after: crate::account::parse_time(&self.email_change_after),
+            price: self.price.clone(),
+            passkeys: self.passkeys,
         })
     }
 }
@@ -298,14 +330,9 @@ impl Client {
         self.call("POST", "/device/passkey", Some(serde_json::to_vec(&body).expect("JSON"))).map(drop)
     }
 
-    /// Deletes the whole Cloud account, with a fresh signature from the
-    /// password (`CloudApi::signed_to_delete`).
-    pub fn delete_account(&self, signed: &serde_json::Value) -> Result<(), Error> {
-        let (status, data) = self.request("DELETE", "/device/account", Some(serde_json::to_vec(signed).expect("JSON")))?;
-        match status {
-            403 => Err(Error::new(ErrorKind::Other, "That isn’t your password.")),
-            _ => self.status(status, data).map(drop),
-        }
+    /// The key clips are encrypted with: a new password or passkey wraps it.
+    pub fn content_key(&self) -> &[u8] {
+        &self.key
     }
 
     /// Cross Copy Paste Cloud, rather than your own server.

@@ -5,7 +5,7 @@ import UIKit
 #endif
 
 /// Cross Copy Paste Cloud for the iPhone and Mac apps: signing in, creating
-/// an account, signing out and deleting the account. The keys are made on
+/// an account, signing out, and the Account page. The keys are made on
 /// this device (CrossCopyPasteCore's CloudAPI); only the device's own token and the
 /// content key are kept, in the Keychain, as for a setup code.
 enum CloudActions {
@@ -142,11 +142,96 @@ enum CloudActions {
         return (forget(), freed)
     }
 
-    /// Deletes the account, after a fresh signature from the password.
-    static func deleteAccount(_ state: AppState, password: String) async throws -> AppState {
-        guard let email = state.setup?.account?.email else { throw AppError.notSetUp }
-        let signed = try await api.signedToDelete(email: email, password: password)
-        try await ClipActions.client(state).deleteAccount(signed)
+    // MARK: - The Account page
+
+    /// How someone confirms it's them, for a change: the password, or one of
+    /// the account's passkeys (Apple's sheet).
+    enum Confirmation {
+        case password(String)
+        case passkey
+    }
+
+    /// A fresh proof, the password's or a passkey's. Closing the passkey's
+    /// sheet throws `PasskeyCancelled`.
+    @MainActor
+    static func proof(_ state: AppState, _ how: Confirmation, for purpose: ProofPurpose) async throws -> Proof {
+        switch how {
+        case .password(let password):
+            return try await api.proof(email: try email(state), password: password, for: purpose)
+        case .passkey:
+            let options = try await ClipActions.client(state).passkeyConfirmOptions(for: purpose)
+            return .passkey(try await PasskeyRequest.ask(options))
+        }
+    }
+
+    /// The password's sign-in key, kept while a change is made: it signs a
+    /// fresh challenge when the change is sent (`proof(_:keys:for:)`).
+    static func signingKeys(_ state: AppState, password: String) async throws -> CloudKeys.Keys {
+        try await api.signingKeys(email: try email(state), password: password)
+    }
+
+    static func proof(_ state: AppState, keys: CloudKeys.Keys, for purpose: ProofPurpose) async throws -> Proof {
+        try await api.proof(email: try email(state), keys: keys, for: purpose)
+    }
+
+    /// The account's address, as last heard (the Account page asks again as it opens).
+    private static func email(_ state: AppState) throws -> String {
+        guard let email = state.setup?.account?.email, !email.isEmpty else { throw AppError.notSetUp }
+        return email
+    }
+
+    static func passkeys(_ state: AppState) async throws -> PasskeyList {
+        try await ClipActions.client(state).passkeys()
+    }
+
+    /// The new password's keys are made here; the content key stays, and so
+    /// does every device. The Cloud forgets the keys it kept for passkeys
+    /// that can't unlock by themselves, so this device forgets its own too:
+    /// the next sign-in with such a passkey asks for the password once.
+    static func changePassword(_ state: AppState, to password: String, proof: Proof) async throws {
+        try await ClipActions.client(state).changePassword(to: password, proof: proof)
+        _ = try? Store.update {
+            $0.passkeyKey = nil
+            $0.passkeyDevices = nil
+        }
+    }
+
+    static func changeEmail(_ state: AppState, to email: String, proof: Proof) async throws -> EmailChange {
+        try await ClipActions.client(state).changeEmail(to: email, proof: proof)
+    }
+
+    static func sendEmailChangeAgain(_ state: AppState) async throws -> EmailChange {
+        try await ClipActions.client(state).sendEmailChangeAgain()
+    }
+
+    static func cancelEmailChange(_ state: AppState) async throws {
+        try await ClipActions.client(state).cancelEmailChange()
+    }
+
+    /// Adds a passkey, after the proof: Apple's sheet makes it, with PRF if
+    /// it can, so that it unlocks the clips by itself.
+    @MainActor
+    static func addPasskey(_ state: AppState, proof: Proof) async throws {
+        let client = try ClipActions.client(state)
+        let options = try await client.passkeyCreationOptions(proof: proof)
+        try await client.addPasskey(try await PasskeyRequest.create(options))
+    }
+
+    /// Removes a passkey, and what this device kept for it.
+    static func removePasskey(_ state: AppState, _ passkey: Passkey) async throws {
+        try await ClipActions.client(state).removePasskey(id: passkey.id)
+        _ = try? Store.update {
+            $0.passkeyDevices?[passkey.credentialId] = nil
+            if $0.passkeyDevices?.isEmpty == true {
+                $0.passkeyDevices = nil
+                $0.passkeyKey = nil
+            }
+        }
+    }
+
+    /// Deletes the account, after a fresh proof.
+    static func deleteAccount(_ state: AppState, proof: Proof) async throws -> AppState {
+        try await ClipActions.client(state).deleteAccount(proof)
         return forget(deleted: true)
     }
 

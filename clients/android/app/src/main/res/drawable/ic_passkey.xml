@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The key that Android's passkey window shows for a new passkey: grey, so
+     it shows on that window's light and dark backgrounds alike. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:pathData="M12 15a4 4 0 1 1-8 0a4 4 0 1 1 8 0z" android:strokeColor="#FF80868B" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2" />
+    <path android:pathData="M11 12l9-9M17 6l3 3" android:strokeColor="#FF80868B" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2" />
+</vector>

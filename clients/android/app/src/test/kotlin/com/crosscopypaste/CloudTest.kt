@@ -233,4 +233,71 @@ class CloudTest {
         assertEquals("android/0.3.0", e.devices[0].app)
         assertEquals(null, e.devices[1].lastSeen)
     }
+
+    @Test
+    fun aNewPasskey_asksForPrf_andNeverSendsItsOutput() {
+        val options = JSONObject("""{"rp":{"id":"crosscopypaste.com","name":"Cross Copy Paste"},"user":{"id":"YWNjdA","name":"ana@example.com","displayName":"ana@example.com"},"challenge":"abc","excludeCredentials":[]}""")
+        val request = JSONObject(NewPasskey.request(options))
+        assertEquals("Y2NvcHkgdjIgcGFzc2tleQ", request.getJSONObject("extensions").getJSONObject("prf").getJSONObject("eval").getString("first"))
+        assertEquals("abc", request.getString("challenge"))
+        assertFalse(options.has("extensions"))
+
+        // Android's RegistrationResponseJSON, with PRF output: it stays here.
+        val json = """{"id":"AQID","rawId":"AQID","type":"public-key","authenticatorAttachment":"platform",
+            "response":{"clientDataJSON":"Yw","attestationObject":"YQ","transports":["internal","hybrid"],"authenticatorData":"ZA","publicKey":"cGs","publicKeyAlgorithm":-7},
+            "clientExtensionResults":{"credProps":{"rk":true},"prf":{"enabled":true,"results":{"first":"${E2e.b64(prf)}"}}}}"""
+        val made = NewPasskey.parse(json)
+        assertArrayEquals(prf, made.prf)
+        assertTrue(made.prfEnabled)
+        assertEquals("AQID", made.rawId)
+        assertFalse(made.credential.toString().contains(E2e.b64(prf)))
+        // Empty, as the server wants it: it refuses PRF results.
+        assertEquals("{}", made.credential.getJSONObject("clientExtensionResults").toString())
+        val response = made.credential.getJSONObject("response")
+        assertEquals(setOf("clientDataJSON", "attestationObject", "transports"), response.keys().asSequence().toSet())
+        assertEquals("platform", made.credential.getString("authenticatorAttachment"))
+        assertEquals("public-key", made.credential.getString("type"))
+
+        // PRF on, but no output yet: ask the new passkey once more.
+        val later = NewPasskey.parse(json.replace(""","results":{"first":"${E2e.b64(prf)}"}""", ""))
+        assertEquals(null, later.prf)
+        assertTrue(later.prfEnabled)
+        val again = JSONObject(NewPasskey.prfRequest("crosscopypaste.com", later.rawId))
+        assertEquals("crosscopypaste.com", again.getString("rpId"))
+        assertEquals("AQID", again.getJSONArray("allowCredentials").getJSONObject(0).getString("id"))
+        assertEquals("required", again.getString("userVerification"))
+        assertEquals(32, E2e.unb64(again.getString("challenge")).size)
+        assertEquals("Y2NvcHkgdjIgcGFzc2tleQ", again.getJSONObject("extensions").getJSONObject("prf").getJSONObject("eval").getString("first"))
+
+        // No PRF at all: it signs in, and the password unlocks.
+        val none = NewPasskey.parse("""{"id":"AQID","type":"public-key","response":{"clientDataJSON":"Yw","attestationObject":"YQ"}}""")
+        assertEquals(listOf(null, false), listOf(none.prf, none.prfEnabled))
+        assertEquals("AQID", none.credential.getString("rawId"))
+        for (bad in listOf("", "{}", """{"id":"AQID","response":{"clientDataJSON":"Yw"}}""")) assertThrows(AppException::class.java) { NewPasskey.parse(bad) }
+    }
+
+    @Test
+    fun passwordRules_neverAskForASymbol() {
+        assertTrue(PasswordRules.check("Correcthorse7").ok)
+        // A symbol doesn't stand in for any of the four.
+        assertFalse(PasswordRules.check("Correct horse!").ok)
+        assertFalse(PasswordRules.check("correct-horse-7!").ok)
+        assertTrue(PasswordRules.check("Correct-horse-7!").ok)
+    }
+
+    @Test
+    fun whenAPasskeyWasUsed_inWords() {
+        val now = java.time.Instant.parse("2026-12-09T12:00:00Z").toEpochMilli()
+        val hour = 3_600_000L
+        val zone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+        try {
+            assertEquals("today", Format.usedOn(now - hour, now))
+            assertEquals("yesterday", Format.usedOn(now - 24 * hour, now))
+            assertEquals("3 days ago", Format.usedOn(now - 72 * hour, now))
+            assertTrue(Format.usedOn(now - 30 * 24 * hour, now).startsWith("on "))
+        } finally {
+            java.util.TimeZone.setDefault(zone)
+        }
+    }
 }

@@ -404,7 +404,7 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(suspended, .suspended("This account is suspended: write to help@example.com."))
         let tooLarge = await failure { try await client.send("hi") }
         XCTAssertEqual(tooLarge, .message("This clip is too long for your server, which takes clips of up to about 2,500 words."))
-        let wrong = await failure { try await client.deleteAccount(["challenge": "c", "signature": "s"]) }
+        let wrong = await failure { try await client.deleteAccount(.signature(challenge: "c", signature: Data([1]))) }
         XCTAssertEqual(wrong, .message("That isn’t your password."))
         let old = await failure { try await client.rememberPasskey(credentialId: "c", browser: "b", wrapped: Data()) }
         XCTAssertEqual(old, .message("The server doesn't know this request. Update this app and the server."))

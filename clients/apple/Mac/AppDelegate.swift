@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.showPanel = { [weak self] in self?.statusItem?.showPanel() }
         model.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        watchSettings()
         Notifier.shared.setUp()
 
         if model.isSetUp {
@@ -91,8 +92,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.shortcutProblem = hotKeys?.register(model.settings.shortcuts, paused: model.recordingShortcut)
     }
 
+    /// Settings: on the Cloud, General and Account tabs; with a server of
+    /// your own, one page, as before.
     private func showSettings() {
-        settingsWindow = present(settingsWindow, title: "Cross Copy Paste Settings", view: SettingsView())
+        let window: NSWindow
+        if let settingsWindow {
+            window = settingsWindow
+        } else {
+            window = NSWindow(contentViewController: settingsContent())
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.toolbarStyle = .preference
+            window.isReleasedWhenClosed = false
+            fitSettings(window)
+            window.center()
+            settingsWindow = window
+        }
+        statusItem?.closePanel()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func settingsContent() -> NSViewController {
+        if model.isCloud { return SettingsTabs(model: model) }
+        let page = NSHostingController(rootView: AnyView(SettingsView().environment(model)))
+        page.title = "Cross Copy Paste Settings"
+        return page
+    }
+
+    /// The window's title and size for what it shows.
+    private func fitSettings(_ window: NSWindow) {
+        if let tabs = window.contentViewController as? SettingsTabs {
+            window.title = tabs.selectedTitle
+            window.setContentSize(SettingsTabs.size)
+        } else {
+            window.toolbar = nil
+            window.title = "Cross Copy Paste Settings"
+            window.setContentSize(NSSize(width: 600, height: 760))
+        }
+    }
+
+    /// Signing in to the Cloud, or out of it, changes whether there's an
+    /// Account tab.
+    private func watchSettings() {
+        withObservationTracking {
+            _ = model.isCloud
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.refreshSettings()
+                self?.watchSettings()
+            }
+        }
+    }
+
+    private func refreshSettings() {
+        guard let window = settingsWindow, model.isCloud != (window.contentViewController is SettingsTabs) else { return }
+        // Not under a sheet that's still closing (Delete Account): a moment later.
+        guard window.attachedSheet == nil else {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                self?.refreshSettings()
+            }
+            return
+        }
+        let top = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        window.contentViewController = settingsContent()
+        fitSettings(window)
+        window.setFrameTopLeftPoint(top)
     }
 
     private func showSetup() {
@@ -151,6 +216,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
         ])
         return main
+    }
+}
+
+/// Settings on the Cloud: General and Account, in a preferences window's
+/// toolbar. The window's title is the tab's.
+final class SettingsTabs: NSTabViewController {
+    /// Both tabs' size: shorter than the single page, for the toolbar above.
+    static let size = NSSize(width: 600, height: 700)
+
+    init(model: MacModel) {
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .toolbar
+        addTabViewItem(Self.tab("General", symbol: "gearshape", view: SettingsView(height: Self.size.height), model: model))
+        addTabViewItem(Self.tab("Account", symbol: "person.crop.circle", view: AccountSettingsView(), model: model))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// The selected tab's name, for the window's title.
+    var selectedTitle: String {
+        tabViewItems.indices.contains(selectedTabViewItemIndex) ? tabViewItems[selectedTabViewItemIndex].label : "General"
+    }
+
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        if let tabViewItem { viewIfLoaded?.window?.title = tabViewItem.label }
+    }
+
+    private static func tab<V: View>(_ label: String, symbol: String, view: V, model: MacModel) -> NSTabViewItem {
+        let page = NSHostingController(rootView: AnyView(view.environment(model)))
+        page.title = label
+        page.preferredContentSize = size
+        let item = NSTabViewItem(viewController: page)
+        item.label = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        return item
     }
 }
 

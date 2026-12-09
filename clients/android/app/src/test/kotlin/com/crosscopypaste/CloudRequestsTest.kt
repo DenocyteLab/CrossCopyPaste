@@ -48,7 +48,7 @@ class CloudRequestsTest {
             api.passkeyRequest()
             api.startSignUp("ana@example.com")
             api.plans()
-            api.signedToDelete("ana@example.com", password)
+            api.proof("ana@example.com", password, "delete-account")
             PasskeySignIn.Unlock("ana@example.com", "tok", "AQID", "Pixel 9").signOut(api)
             assertEquals(
                 listOf("/api/login/start", "/api/login", "/api/passkey/login/start", "/api/signup", "/api/status", "/api/login/start", "/device"),

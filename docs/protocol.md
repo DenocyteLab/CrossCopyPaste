@@ -289,11 +289,11 @@ A signature is good for one thing. It's over the UTF-8 bytes of
 | Purpose | For |
 |---|---|
 | `login` | Signing in |
-| `change-password` | `POST /api/account/password` |
+| `change-password` | `POST /api/account/password`, `POST /device/account/password` |
 | `delete-account` | `DELETE /api/account`, `DELETE /device/account` |
-| `add-passkey` | `POST /api/passkeys/start` |
+| `add-passkey` | `POST /api/passkeys/start`, `POST /device/passkeys/start` |
 | `change-secret` | `POST /api/secret` (self-hosted) |
-| `change-email` | `POST /api/account/email` |
+| `change-email` | `POST /api/account/email`, `POST /device/account/email` |
 | `get-key` | `POST /api/key`, `POST /device/key`: the password's wrapped key, after a passkey |
 | `again` | A browser that stays signed in, signing in by itself (signed with its own key) |
 
@@ -301,7 +301,9 @@ Signed in to the web UI, a passkey can stand in for the signature when changing 
 password or the email address, deleting the account or adding a passkey. Ask `POST
 /api/passkey/confirm/start` with `{"purpose"}` → `{"publicKey": ...}` (the account's
 passkeys only), and send `{"passkey": <answer>}`. That answer, too, is good for that
-purpose alone.
+purpose alone. Apps ask `POST /device/passkey/confirm/start`, with their device token.
+A passkey that isn't the account's, or whose answer doesn't check out, gets `403`,
+like a wrong password (not `401`: the session or device is still signed in).
 
 ## Accounts (Cloud)
 
@@ -320,7 +322,11 @@ email comes until the day is over (the answer stays the same).
   1. `POST /api/signup` with `{"email", "attempt"?}` → `200 {"attempt"}`, always. The email has a
      code, or says the address already has an account, or that it can't be
      used for one (a [barred](#suspended-accounts-and-barred-addresses)
-     address).
+     address). The only exception is an address that can't receive email:
+     a reserved domain such as example.com or `.test`, or one whose DNS has no
+     mail server and no address. A server that sends its emails (rather than
+     writing them to its log) answers `400` for it, and sends nothing. The
+     same goes for the new address in `POST /api/account/email`.
   2. The client makes the salt and the content key, derives the keys, and sends
      `POST /api/signup/finish` with `{"email", "attempt", "code", "kdf",
      "publicKey", "wrappedKey", "device"?}`. The answer is the same as signing in.
@@ -373,6 +379,23 @@ email comes until the day is over (the answer stays the same).
 - **Delete the account** (signed in, even if it's suspended):
   `DELETE /api/account` with a fresh [proof](#proofs); a wrong password gets
   `403`, as above.
+- **From an app:** apps have no session, so they do all of the above with
+  their device token (see [Devices](#devices)) on these routes, with the same
+  bodies and answers. What takes a fresh proof still does.
+
+  | Web UI | App |
+  |---|---|
+  | `POST /api/account/password` | `POST /device/account/password` |
+  | `POST /api/account/email`, `…/again`, `DELETE` | `POST /device/account/email`, `…/again`, `DELETE` |
+  | `POST /api/passkey/confirm/start` | `POST /device/passkey/confirm/start` |
+  | `GET /api/passkeys` | `GET /device/passkeys` |
+  | `POST /api/passkeys/start`, `POST /api/passkeys` | `POST /device/passkeys/start`, `POST /device/passkeys` |
+  | `DELETE /api/passkeys/{id}` | `DELETE /device/passkeys/{id}` |
+  | `DELETE /api/account` | `DELETE /device/account` |
+  | `GET /api/status` (the account's part) | `GET /device` (below) |
+
+  Changing the password from an app ends every browser session; all devices
+  stay signed in.
 
 ### Suspended accounts and barred addresses
 
@@ -520,13 +543,18 @@ should also send `X-Ccopy-App: <app>/<version>` (`android`, `ios`, `windows`,
 `cli` or `macos`), which the web UI shows. `GET /device` returns
 `{"id", "name", "via", "plan", "limits"}`, so an app can show its name and pick
 up a rename; on the Cloud it adds the account's `"email"`, its
-`"deviceCount"` and what `"premium"` gives. `PATCH /device` (or `POST`) with `{"name"}` renames it and
+`"deviceCount"`, what `"premium"` gives and its `"price"`, whether
+`"passkeys"` are on, and for the app's Account page what `GET /api/status`
+tells the web UI: `"passwordChanged"`, a waiting `"emailChange"` and
+`"emailChangeAfter"`. `PATCH /device` (or `POST`) with `{"name"}` renames it and
 returns the same.
 
 `DELETE /device` removes the device itself: an app signing out of the Cloud,
 which frees its place on the plan. On the Cloud, `DELETE /device/account` with
-a fresh `{"challenge", "signature"}` (from `POST /api/login/start`) deletes the
-whole account from an app, which has no session; a wrong password gets `403`.
+a fresh `{"challenge", "signature"}` (from `POST /api/login/start`) or
+`{"passkey"}` deletes the whole account from an app, which has no session; a
+wrong password gets `403`. The rest of an app's Account page is in
+[Accounts](#accounts-cloud).
 
 `via` says how the device reaches the server: `"local"` when the address it
 used (the request's `Host`) is one in a self-hosted server's own certificate
@@ -679,7 +707,10 @@ without 0, O, 1, I and L. Any case works, with or without the dashes and the
   without any payment, if the code covers the whole price. One for less answers
   `402` until paying opens.
 
-Both need to be signed in on the web. `404`: the code isn't right, or was used
+Both need to be signed in on the web, or come from the Mac or Windows app
+with its device token: `POST /device/promo` and `POST /device/premium`, the
+same bodies and answers. The iPhone and Android apps don't take codes: their
+stores allow only their own. `404`: the code isn't right, or was used
 or has expired. `409`: the account has Premium already (the code isn't used up).
 `429`: too many tries.
 

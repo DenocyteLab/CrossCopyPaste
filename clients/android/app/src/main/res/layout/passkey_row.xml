@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of the account's passkeys: where it's kept, when it was added and
+     last used, whether it unlocks by itself, and Remove. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:baselineAligned="false"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingVertical="12dp">
+
+    <FrameLayout
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top"
+        android:background="@drawable/bg_icon_chip">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_key"
+            android:tint="@color/accent_text" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/passkey_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/passkey_meta"
+            style="@style/AccountRowDetail" />
+
+        <TextView
+            android:id="@+id/passkey_no_unlock"
+            style="@style/AccountRowDetail"
+            android:layout_marginTop="3dp"
+            android:text="@string/passkey_no_unlock"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/passkey_remove"
+        style="@style/TextButton"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="-8dp"
+        android:paddingHorizontal="8dp"
+        android:text="@string/remove"
+        android:textSize="14sp" />
+</LinearLayout>

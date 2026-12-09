@@ -88,7 +88,8 @@ impl Keys {
     }
 
     /// Signs a challenge from /api/login/start, for one purpose: "login",
-    /// "delete-account" or "get-key".
+    /// "get-key", or a fresh proof for the Account page ("change-password",
+    /// "change-email", "add-passkey", "delete-account").
     pub fn sign(&self, purpose: &str, challenge: &str) -> Vec<u8> {
         self.signing.sign(format!("ccopy v2 {purpose}:{challenge}").as_bytes()).as_ref().to_vec()
     }
@@ -114,6 +115,16 @@ fn hkdf32(unlock: &[u8], info: &str) -> [u8; 32] {
 /// The key a passkey's PRF output makes, which unwraps the content key.
 pub fn passkey_wrap_key(prf: &[u8]) -> [u8; 32] {
     hkdf32(prf, PASSKEY_INFO)
+}
+
+/// The authenticator's hmac-secret salt for a PRF input, as WebAuthn makes
+/// it: SHA-256("WebAuthn PRF" ‖ 0x00 ‖ input). Given to Windows as it is, a
+/// passkey gives the same output as in a browser.
+pub fn prf_salt(input: &[u8]) -> [u8; 32] {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(b"WebAuthn PRF\0");
+    ctx.update(input);
+    ctx.finish().as_ref().try_into().expect("32 bytes")
 }
 
 /// The content key that comes with this PC's token, opened with the setup
@@ -219,6 +230,25 @@ pub struct Account {
     pub limits: Limits,
     pub device_count: u32,
     pub premium: Option<Limits>,
+    // For the Account page.
+    /// When the password was last set (seconds since 1970).
+    pub password_changed: Option<i64>,
+    /// A new address waiting for its link to be opened.
+    pub email_change: Option<EmailChange>,
+    /// The address can't change again until then (once a month).
+    pub email_change_after: Option<i64>,
+    /// Premium's one-time price, like "$4.99".
+    pub price: String,
+    /// Whether the Cloud has passkeys turned on.
+    pub passkeys: bool,
+}
+
+/// A change of address, waiting for the link sent to `email`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EmailChange {
+    pub email: String,
+    /// When the link stops working (seconds since 1970).
+    pub expires: Option<i64>,
 }
 
 /// Whether a setup code leaves this PC where it is: on the same server of its
@@ -265,6 +295,40 @@ impl Account {
             (false, Some(d)) => format!("Free plan · {d}"),
             (false, None) => "Free plan".into(),
         }
+    }
+
+    /// The Account page's plan: "Free plan · 2 of 3 devices", or "Premium · 3 of 24 devices".
+    pub fn page_plan_line(&self) -> String {
+        match self.plan_line() {
+            line if self.plan == "premium" && line != "Premium" => format!("Premium · {line}"),
+            line => line,
+        }
+    }
+}
+
+/// A new password's keys, made as for a new account: a new salt, the sign-in
+/// key's public half, and the content key wrapped with the new wrap key. The
+/// content key stays the same, so devices and passkeys carry on.
+pub struct NewKeys {
+    pub kdf: Kdf,
+    pub public_key: Vec<u8>,
+    pub wrapped_key: Vec<u8>,
+}
+
+impl NewKeys {
+    pub fn new(password: &str, content: &[u8]) -> Result<NewKeys, String> {
+        let kdf = Kdf::new_random();
+        let keys = Keys::new(&unlock_key(password, &kdf)?);
+        Ok(NewKeys { public_key: keys.public_key(), wrapped_key: wrap(content, &keys.wrap_key, None), kdf })
+    }
+
+    /// `{"kdf", "publicKey", "wrappedKey"}`, as creating an account sends them.
+    pub fn json(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        m.insert("kdf".into(), serde_json::to_value(&self.kdf).expect("JSON"));
+        m.insert("publicKey".into(), proto::b64url(&self.public_key).into());
+        m.insert("wrappedKey".into(), proto::b64url(&self.wrapped_key).into());
+        m
     }
 }
 
@@ -435,15 +499,12 @@ impl CloudApi {
         let keys = Keys::new(&unlock_key(password, &kdf)?);
         let mut content = [0u8; KEY_BYTES];
         SystemRandom::new().fill(&mut content).expect("the system's random number generator");
-        let body = serde_json::json!({
-            "email": email,
-            "attempt": attempt,
-            "code": code,
-            "kdf": kdf,
-            "publicKey": proto::b64url(&keys.public_key()),
-            "wrappedKey": proto::b64url(&wrap(&content, &keys.wrap_key, None)),
-            "device": device.json(),
-        });
+        let new = NewKeys { kdf, public_key: keys.public_key(), wrapped_key: wrap(&content, &keys.wrap_key, None) };
+        let mut body = new.json();
+        body.insert("email".into(), email.into());
+        body.insert("attempt".into(), attempt.into());
+        body.insert("code".into(), code.into());
+        body.insert("device".into(), device.json());
         self.session(self.http.request("POST", "/api/signup/finish", Some(serde_json::to_vec(&body).expect("JSON")))?, &keys, true)
     }
 
@@ -470,13 +531,46 @@ impl CloudApi {
         Ok(Session { name: pending.name.clone(), token: pending.token.clone(), key: unwrap(&wrapped, &keys.wrap_key)? })
     }
 
-    /// A fresh signature from the password, for deleting the account.
-    pub fn signed_to_delete(&self, email: &str, password: &str) -> Result<serde_json::Value, CloudError> {
+    /// A fresh proof from the password, for one purpose ("delete-account",
+    /// "change-password"…): `{"challenge", "signature"}` (docs/protocol.md,
+    /// Proofs). A wrong password shows when it's used: the server answers 403.
+    pub fn signed(&self, email: &str, password: &str, purpose: &str) -> Result<serde_json::Value, CloudError> {
         let (challenge, keys) = self.start(email, password)?;
-        Ok(serde_json::json!({ "challenge": challenge, "signature": proto::b64url(&keys.sign("delete-account", &challenge)) }))
+        Ok(signature(&keys, purpose, &challenge))
+    }
+
+    /// A fresh proof from keys the password made earlier (`check_password`):
+    /// only a new challenge is asked for.
+    pub fn signed_with(&self, email: &str, keys: &Keys, purpose: &str) -> Result<serde_json::Value, CloudError> {
+        let (challenge, _) = self.challenge(email)?;
+        Ok(signature(keys, purpose, &challenge))
+    }
+
+    /// Checks the password at once, as `device` (the server
+    /// gives the password's wrapped key only for the right one: POST
+    /// /device/key), and keeps its keys for a proof a moment later: "Confirm
+    /// it's you" before changing the email address.
+    pub fn check_password(&self, device: &Client, email: &str, password: &str) -> Result<Keys, CloudError> {
+        let (challenge, keys) = self.start(email, password)?;
+        let (status, data) = device.request("POST", "/device/key", Some(serde_json::to_vec(&signature(&keys, "get-key", &challenge)).expect("JSON")))?;
+        match status {
+            200 => Ok(keys),
+            // A wrong password gets 401 here (as when signing in); the
+            // server's words tell this PC being signed out apart.
+            401 if String::from_utf8_lossy(&data).contains("this device") => Err(crate::account::signed_out().into()),
+            401 => Err("That isn’t your password.".to_string().into()),
+            _ => Err(failure(status, &data).into()),
+        }
     }
 
     fn start(&self, email: &str, password: &str) -> Result<(String, Keys), CloudError> {
+        let (challenge, kdf) = self.challenge(email)?;
+        Ok((challenge, Keys::new(&unlock_key(password, &kdf)?)))
+    }
+
+    /// A challenge to sign (it works once, for two minutes), and the
+    /// account's password hashing.
+    fn challenge(&self, email: &str) -> Result<(String, Kdf), CloudError> {
         #[derive(Deserialize)]
         struct Start {
             challenge: String,
@@ -488,7 +582,7 @@ impl CloudApi {
             return Err(failure(status, &data).into());
         }
         let s: Start = serde_json::from_slice(&data).map_err(|_| "The server's answer wasn't what this app expects.".to_string())?;
-        Ok((s.challenge, Keys::new(&unlock_key(password, &s.kdf)?)))
+        Ok((s.challenge, s.kdf))
     }
 
     fn session(&self, (status, data): (u16, Vec<u8>), keys: &Keys, sign_up: bool) -> Result<Session, CloudError> {
@@ -511,6 +605,11 @@ impl CloudApi {
         let wrapped = proto::unb64url(&s.wrapped_key).ok_or("The server's wrapped key isn't one.".to_string())?;
         Ok(Session { name: s.name, token: s.token, key: unwrap(&wrapped, &keys.wrap_key)? })
     }
+}
+
+/// `{"challenge", "signature"}`: `challenge` signed for `purpose`.
+fn signature(keys: &Keys, purpose: &str, challenge: &str) -> serde_json::Value {
+    serde_json::json!({ "challenge": challenge, "signature": proto::b64url(&keys.sign(purpose, challenge)) })
 }
 
 /// "https://host[:port]" of a server's address.
@@ -752,6 +851,24 @@ mod tests {
         assert!(unwrap(&wrapped, &[0; 32]).is_err());
     }
 
+    /// A new password keeps the content key: wrapped again, with the keys a
+    /// new salt makes from the new password.
+    #[test]
+    fn a_new_password_wraps_the_same_content_key() {
+        let content = proto::unb64url("39o4sOB1mM0Z42D3W8rhMJxHc5YI6ZLUw0_mg_OcgVA").unwrap();
+        let new = NewKeys::new("Correct horse 8", &content).unwrap();
+        assert_eq!((new.kdf.m, new.kdf.t, new.kdf.p), (65536, 3, 4));
+        let keys = Keys::new(&unlock_key("Correct horse 8", &new.kdf).unwrap());
+        assert_eq!(new.public_key, keys.public_key());
+        assert_eq!(unwrap(&new.wrapped_key, &keys.wrap_key).unwrap(), content);
+        assert!(unwrap(&new.wrapped_key, &Keys::new(&unlock_key("Correct horse 7", &new.kdf).unwrap()).wrap_key).is_err());
+        let j = serde_json::Value::Object(new.json());
+        assert_eq!(j["kdf"]["type"], "argon2id");
+        assert_eq!(j["publicKey"], proto::b64url(&keys.public_key()));
+        assert_eq!(proto::unb64url(j["wrappedKey"].as_str().unwrap()).unwrap().len(), 60);
+        assert_ne!(NewKeys::new("Correct horse 8", &content).unwrap().kdf.salt, new.kdf.salt, "a new salt each time");
+    }
+
     #[test]
     fn self_hosted_vector() {
         let keys = Keys::new(&unhex("000102030405060708090a0b0c0d0e"));
@@ -792,10 +909,18 @@ mod tests {
 
     #[test]
     fn wording() {
-        let a = Account { email: "a@b.c".into(), plan: "free".into(), limits: Limits { devices: 3, clip_bytes: 16384 }, device_count: 2, premium: None };
+        let a = Account { email: "a@b.c".into(), plan: "free".into(), limits: Limits { devices: 3, clip_bytes: 16384 }, device_count: 2, ..Account::default() };
         assert_eq!(a.plan_line(), "Free plan · 2 of 3 devices");
+        assert_eq!(a.page_plan_line(), "Free plan · 2 of 3 devices");
         let p = Account { plan: "premium".into(), limits: Limits { devices: 24, clip_bytes: 1 << 20 }, device_count: 5, ..a };
         assert_eq!(p.plan_line(), "5 of 24 devices");
+        assert_eq!(p.page_plan_line(), "Premium · 5 of 24 devices");
+        assert_eq!(Account { limits: Limits::default(), ..p }.page_plan_line(), "Premium");
+    }
+
+    #[test]
+    fn prf_salt_is_webauthns() {
+        assert_eq!(hex(&prf_salt(PASSKEY_PRF_INPUT)), "4c9407c2d03d57335f4b967b0b36de7c58518d6ec679bfd9441c331d8708eb3d");
     }
 
     /// The protocol's passkey vector: the PRF output's wrap key opens the content key.

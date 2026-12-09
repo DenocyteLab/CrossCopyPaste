@@ -104,12 +104,15 @@ final class AppModel {
         }
     }
 
-    /// Deletes the account, after the password.
-    func deleteAccount(password: String) async {
+    /// Deletes the account, after the password or a passkey.
+    func deleteAccount(_ how: CloudActions.Confirmation) async {
         do {
-            state = try await CloudActions.deleteAccount(state, password: password)
+            let proof = try await CloudActions.proof(state, how, for: .deleteAccount)
+            state = try await CloudActions.deleteAccount(state, proof: proof)
             status = .idle
             show(Banner(title: "Your account was deleted"))
+        } catch is PasskeyCancelled {
+            // Closed: nothing to say.
         } catch {
             show(Banner(title: "Your account wasn't deleted", detail: (error as? AppError)?.title ?? error.localizedDescription, ok: false))
         }

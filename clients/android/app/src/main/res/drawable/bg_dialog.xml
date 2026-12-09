@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A dialog over the Account page, in the menu's colour. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="24dp">
+    <shape>
+        <corners android:radius="28dp" />
+        <solid android:color="@color/menu_bg" />
+    </shape>
+</inset>

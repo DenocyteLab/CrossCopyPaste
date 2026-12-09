@@ -12,14 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings as SystemSettings
 import android.text.Editable
-import android.text.InputType
 import android.text.TextWatcher
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -628,26 +625,9 @@ class CloudActivity : Activity() {
 
     private class Rule(val text: Int, val mark: Int, val tick: Int, val met: Boolean)
 
-    private fun passwordToggle(fieldId: Int, buttonId: Int) {
-        val field = findViewById<EditText>(fieldId)
-        val button = findViewById<ImageButton>(buttonId)
-        button.setOnClickListener {
-            val shown = field.inputType and InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            val at = field.selectionEnd
-            field.inputType = InputType.TYPE_CLASS_TEXT or if (shown) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            field.setSelection(at.coerceIn(0, field.text.length))
-            button.setImageResource(if (shown) R.drawable.ic_eye else R.drawable.ic_eye_off)
-            button.contentDescription = getString(if (shown) R.string.show_password else R.string.hide_password)
-        }
-    }
+    private fun passwordToggle(fieldId: Int, buttonId: Int) = passwordToggle(findViewById<EditText>(fieldId), findViewById<ImageButton>(buttonId))
 
-    private fun onDone(fieldId: Int, action: () -> Unit) {
-        findViewById<EditText>(fieldId).setOnEditorActionListener { _, id, event ->
-            val enter = id == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
-            if (enter) action()
-            enter
-        }
-    }
+    private fun onDone(fieldId: Int, action: () -> Unit) = onDone(findViewById<EditText>(fieldId), action)
 
     private fun busy(button: Int, busyText: Int, idleText: Int) {
         findViewById<Button>(button).apply {
@@ -674,10 +654,6 @@ class CloudActivity : Activity() {
 
     private fun focus(id: Int) {
         findViewById<View>(id).requestFocus()
-    }
-
-    private fun hideKeyboard() {
-        currentFocus?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
     }
 
     private fun openWeb(path: String) = openCloudPage(this, path)

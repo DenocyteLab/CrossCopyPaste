@@ -79,13 +79,30 @@ object CloudKeys {
         return out
     }
 
+    /**
+     * A password's keys, as creating an account makes them: a new salt, the
+     * sign-in key, and the content key wrapped with the new wrap key. [json]
+     * is what the server keeps: {"kdf", "publicKey", "wrappedKey"}.
+     */
+    class NewKeys(val keys: Keys, val json: JSONObject)
+
+    fun newKeys(password: String, contentKey: ByteArray): NewKeys {
+        val kdf = Kdf.new()
+        val keys = Keys(unlockKey(password, kdf))
+        val json = JSONObject()
+            .put("kdf", kdf.toJson())
+            .put("publicKey", E2e.b64(keys.publicKey))
+            .put("wrappedKey", E2e.b64(wrap(keys.wrapKey, contentKey)))
+        return NewKeys(keys, json)
+    }
+
     /** The keys that come from the unlock key. */
     class Keys(unlock: ByteArray) {
         private val signIn = Ed25519PrivateKeyParameters(hkdf(unlock, "ccopy v2 login"), 0)
         val wrapKey: ByteArray = hkdf(unlock, "ccopy v2 wrap")
         val publicKey: ByteArray get() = signIn.generatePublicKey().encoded
 
-        /** Signs a challenge from /api/login/start, for one purpose: "login", "get-key" or "delete-account". */
+        /** Signs a challenge from /api/login/start, for one purpose ([Proof]): "login", "get-key", "delete-account"… */
         fun sign(purpose: String, challenge: String): ByteArray {
             val message = "ccopy v2 $purpose:$challenge".toByteArray(Charsets.UTF_8)
             return Ed25519Signer().run {
@@ -319,18 +336,13 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL)) {
      * becomes its first device.
      */
     fun finishSignUp(email: String, attempt: String, code: String, password: String, device: NewDevice): CloudSession {
-        val kdf = CloudKeys.Kdf.new()
-        val keys = CloudKeys.Keys(CloudKeys.unlockKey(password, kdf))
-        val content = CloudKeys.newContentKey()
-        val body = JSONObject()
+        val made = CloudKeys.newKeys(password, CloudKeys.newContentKey())
+        val body = JSONObject(made.json.toString())
             .put("email", email)
             .put("attempt", attempt)
             .put("code", code)
-            .put("kdf", kdf.toJson())
-            .put("publicKey", E2e.b64(keys.publicKey))
-            .put("wrappedKey", E2e.b64(CloudKeys.wrap(keys.wrapKey, content)))
             .put("device", device.json())
-        return session(http.request("POST", "/api/signup/finish", body.toString()), keys, signUp = true)
+        return session(http.request("POST", "/api/signup/finish", body.toString()), made.keys, signUp = true)
     }
 
     /** Removes the device that [token] is, freeing its place: a passkey sign-in left before the password unlocked it. */
@@ -338,8 +350,11 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL)) {
         http.request("DELETE", "/device", bearer = token).ok()
     }
 
-    /** A fresh signature from the password, for deleting the account. */
-    fun signedToDelete(email: String, password: String): JSONObject = signed(email, password, "delete-account").second
+    /**
+     * A fresh signature from [password] for [purpose]: "change-password",
+     * "change-email", "add-passkey" or "delete-account" ([CloudAccount]).
+     */
+    fun proof(email: String, password: String, purpose: String): Proof = Proof.signed(signed(email, password, purpose).second)
 
     /** The keys [password] makes, and a fresh challenge they signed for [purpose] ({"challenge", "signature"}). */
     private fun signed(email: String, password: String, purpose: String): Pair<CloudKeys.Keys, JSONObject> {

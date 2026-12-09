@@ -256,9 +256,113 @@ mod snapshots {
         app.set_premium(true);
         app.set_status_text("Ready ·".into());
 
-        // Deleting the account.
-        app.set_deleting(true);
-        app.set_delete_password("Correct horse 7".into());
-        render(&window, &app, &dir.join("delete-account.png"), 920, 860);
+        // The Account page (WinAccountPage): free, with a passkey that can't unlock.
+        app.set_premium(false);
+        app.set_premium_offer(true);
+        app.set_screen(Screen::Account);
+        app.set_page_plan("Free plan · 2 of 3 devices".into());
+        app.set_password_date("1 Dec 2026".into());
+        app.set_passkeys_on(true);
+        app.set_can_add_passkey(true);
+        let row = |name: &str, detail: &str, unlocks: bool| PasskeyRow { name: name.into(), detail: detail.into(), unlocks };
+        let rows = vec![row("iCloud Keychain", "Added 1 Dec 2026 · Used today", true), row("Bitwarden", "Added 9 Dec 2026 · Used today", false)];
+        app.set_passkey_rows(ModelRc::new(VecModel::from(rows.clone())));
+        render(&window, &app, &dir.join("account.png"), 920, 880);
+
+        // Waiting for the new address's link (WinChangeEmailWait).
+        app.set_email_waiting("ana.new@example.com".into());
+        render(&window, &app, &dir.join("account-email-wait.png"), 920, 960);
+        app.global::<Theme>().set_dark(false);
+        render(&window, &app, &dir.join("account-email-wait-light.png"), 920, 960);
+        app.global::<Theme>().set_dark(true);
+        app.set_email_waiting("".into());
+
+        // After the changes (WinAccountAfter): the once-a-month lock, the new
+        // password, a new passkey.
+        app.set_account_email("ana.new@example.com".into());
+        app.set_email_next("9 January 2027".into());
+        app.set_password_date("9 Dec 2026".into());
+        app.set_password_note(true);
+        let mut after = rows.clone();
+        after.push(row("Windows Hello", "Added 9 Dec 2026 · Not used yet", true));
+        app.set_passkey_rows(ModelRc::new(VecModel::from(after)));
+        app.set_passkey_note(true);
+        render(&window, &app, &dir.join("account-after.png"), 920, 1000);
+        app.set_account_email("ana@example.com".into());
+        app.set_email_next("".into());
+        app.set_password_date("1 Dec 2026".into());
+        app.set_password_note(false);
+        app.set_passkey_note(false);
+        app.set_passkey_rows(ModelRc::new(VecModel::from(rows)));
+
+        // On Premium; and in the narrowest window.
+        app.set_premium_offer(false);
+        app.set_premium(true);
+        app.set_page_plan("Premium · 3 of 24 devices".into());
+        render(&window, &app, &dir.join("account-premium.png"), 880, 880);
+        app.set_premium(false);
+        app.set_premium_offer(true);
+        app.set_page_plan("Free plan · 2 of 3 devices".into());
+
+        // The dialogs.
+        app.set_can_use_passkey(true);
+        app.set_dialog(Dialog::Confirm);
+        app.set_dialog_password("Correct horse 7".into());
+        render(&window, &app, &dir.join("dialog-confirm.png"), 920, 880);
+        // Before changing the email.
+        app.set_confirm_email(true);
+        render(&window, &app, &dir.join("dialog-confirm-email.png"), 920, 880);
+        app.set_confirm_email(false);
+        app.set_dialog(Dialog::Password);
+        app.set_new_password("Correct horse 8".into());
+        app.set_repeat_password("Correct horse 8".into());
+        app.set_rule_length(true);
+        app.set_rule_upper(true);
+        app.set_rule_lower(true);
+        app.set_rule_digit(true);
+        render(&window, &app, &dir.join("dialog-password.png"), 920, 880);
+        app.set_dialog(Dialog::Email);
+        app.set_new_email("ana.new@exmaple.com".into());
+        app.set_dialog_error("That address can’t receive email: check it for a typo.".into());
+        app.set_dialog_field_error(true);
+        render(&window, &app, &dir.join("dialog-email.png"), 920, 880);
+        app.set_dialog_error("".into());
+        app.set_dialog_field_error(false);
+        app.set_dialog(Dialog::Remove);
+        app.set_remove_name("Bitwarden".into());
+        render(&window, &app, &dir.join("dialog-remove-passkey.png"), 920, 880);
+        app.set_dialog(Dialog::Delete);
+        render(&window, &app, &dir.join("delete-account.png"), 920, 880);
+        app.set_dialog_passkey(true);
+        app.global::<Theme>().set_dark(false);
+        render(&window, &app, &dir.join("delete-account-passkey-light.png"), 920, 880);
+        app.global::<Theme>().set_dark(true);
+        app.set_dialog_passkey(false);
+
+        // Go Premium (WinGoPremium, WinGoPremiumCode, WinGoPremiumDone).
+        app.set_dialog(Dialog::Premium);
+        app.set_premium_price("$4.99".into());
+        app.set_premium_words("Clips up to about 150,000 words (a whole novel), instead of about 2,500".into());
+        app.set_premium_devices("Up to 24 devices, instead of 3".into());
+        app.set_premium_note("Paying opens soon.".into());
+        render(&window, &app, &dir.join("premium.png"), 920, 880);
+        app.set_promo_entering(true);
+        app.set_promo_code("CCOPY-7K4M-Q2XP-9DHX".into());
+        app.set_dialog_error("That code isn’t right, or it was used or has expired.".into());
+        app.set_dialog_field_error(true);
+        render(&window, &app, &dir.join("premium-code.png"), 920, 880);
+        // A code for part of the price.
+        app.set_dialog_error("".into());
+        app.set_dialog_field_error(false);
+        app.set_promo_price("$2.50".into());
+        app.set_premium_note("Paying opens soon. Keep this code: it will work then.".into());
+        render(&window, &app, &dir.join("premium-code-part.png"), 920, 880);
+        app.set_premium_done(true);
+        app.set_premium_words("Clips up to about 150,000 words (a whole novel)".into());
+        app.set_premium_devices("Up to 24 devices".into());
+        render(&window, &app, &dir.join("premium-done.png"), 920, 880);
+        // The narrowest, shortest window: the dialog scrolls.
+        app.set_premium_done(false);
+        render(&window, &app, &dir.join("premium-small.png"), 880, 480);
     }
 }

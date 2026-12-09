@@ -230,13 +230,6 @@ public struct Client: Sendable {
         _ = try await call("DELETE", "/device/unlock/\(unlock.id)", known: [404: PhoneUnlock.expired])
     }
 
-    /// Deletes the whole Cloud account, with a fresh signature from the
-    /// password (`CloudAPI.signedToDelete`).
-    /// A wrong password gets 403.
-    public func deleteAccount(_ signed: [String: String]) async throws {
-        _ = try await call("DELETE", "/device/account", body: try JSONEncoder().encode(signed), known: [403: .message("That isn’t your password.")])
-    }
-
     /// Encrypts `text` and sends it. A text of more than `limit` bytes (the
     /// plan's clip size as last heard; 0 if unknown) isn't, unless the plan
     /// has grown since: the server would refuse it.
@@ -284,10 +277,18 @@ public struct Client: Sendable {
         let deviceCount: Int?
         let premium: Limits?
         let reports: Bool?
+        // The Cloud's, for the Account page.
+        let price: String?
+        let passkeys: Bool?
+        let passwordChanged: String?
+        let emailChange: EmailChangeJSON?
+        let emailChangeAfter: String?
 
         var info: DeviceInfo {
             let account = email.map {
-                AccountInfo(email: $0, plan: plan ?? "", limits: limits ?? Limits(clipBytes: 0, devices: 0), deviceCount: deviceCount ?? 0, premium: premium)
+                AccountInfo(email: $0, plan: plan ?? "", limits: limits ?? Limits(clipBytes: 0, devices: 0), deviceCount: deviceCount ?? 0, premium: premium,
+                            price: price, passkeys: passkeys, passwordChanged: passwordChanged.flatMap(ServerTime.parse),
+                            emailChange: emailChange?.change, emailChangeAfter: emailChangeAfter.flatMap(ServerTime.parse))
             }
             return DeviceInfo(id: id, name: name, via: via, account: account, reports: reports ?? true, clipBytes: limits?.clipBytes ?? 0)
         }
@@ -366,8 +367,10 @@ public struct Client: Sendable {
 
     /// The response body (empty for 204), or the error the status means.
     /// `known`: what a status means here, beyond what it means everywhere
-    /// (a 404 for an unlock code that expired).
-    private func call(_ method: String, _ path: String, body: Data? = nil, known: [Int: AppError] = [:]) async throws -> Data {
+    /// (a 404 for an unlock code that expired). `ownWords`: statuses whose
+    /// error the server says best itself, if it says one (a 404 for a promo
+    /// code that isn't right).
+    func call(_ method: String, _ path: String, body: Data? = nil, known: [Int: AppError] = [:], ownWords: Set<Int> = []) async throws -> Data {
         guard let url = URL(string: server.absoluteString + path) else { throw AppError.message("The server address isn't valid.") }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
@@ -405,6 +408,10 @@ public struct Client: Sendable {
             }
             throw meaning
         }
+        if ownWords.contains(http.statusCode), let e = try? JSONDecoder().decode(ErrorJSON.self, from: data), !e.error.isEmpty {
+            if e.suspended == true { throw AppError.suspended(Self.sentence(e.error)) }
+            throw AppError.message(Self.sentence(e.error))
+        }
         if http.statusCode == 413, let limit = (try? JSONDecoder().decode(TooLargeJSON.self, from: data))?.limit, limit > 0 {
             throw Self.tooLarge(limit, cloud: isCloud)
         }
@@ -423,7 +430,7 @@ public struct Client: Sendable {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {

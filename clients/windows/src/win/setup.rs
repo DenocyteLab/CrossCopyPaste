@@ -154,6 +154,20 @@ pub fn keep_passkey(dir: &Path, credential_id: &str, kept: &KeptPasskey) -> Resu
     write_file(&dir.join(PASSKEYS_FILE), &bytes).map_err(|e| format!("Couldn't save {PASSKEYS_FILE}: {e}"))
 }
 
+/// A passkey was removed from the account: what this PC kept for it goes too.
+pub fn forget_passkey(dir: &Path, credential_id: &str) {
+    let mut all = passkeys(dir);
+    if all.remove(credential_id).is_some() {
+        let _ = write_file(&dir.join(PASSKEYS_FILE), &serde_json::to_vec_pretty(&all).expect("JSON"));
+    }
+}
+
+/// The password was changed: the server forgot the content key it kept
+/// wrapped for these passkeys, so what this PC kept opens nothing now.
+pub fn forget_passkeys(dir: &Path) {
+    let _ = fs::remove_file(dir.join(PASSKEYS_FILE));
+}
+
 /// What this PC claims setup codes with (`client::claim_value`): 32 random
 /// bytes made the first time, DPAPI-encrypted. Kept, so claiming again after a
 /// lost answer sends the same, even after a restart; it stays after signing

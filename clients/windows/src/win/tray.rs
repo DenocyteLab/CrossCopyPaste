@@ -8,16 +8,17 @@ use super::keys::{self, Target};
 use super::setup::{self, LastClip};
 use super::toast::Toasts;
 use super::util::{APP_NAME, DISPLAY_NAME, REPO_URL, copy_wide, edit_in_notepad, message_box, shell_open, wide};
-use super::window::{self, Command, View};
+use super::window::{self, Command, DialogFields, View};
 use super::{autostart, clipboard, pointer, theme, webauthn};
+use crate::account::{self, PasskeyList, Promo, Proof, Purpose};
 use crate::client::{self, Client, Device, Error, ErrorKind, Received};
-use crate::cloud::{self, Account, CLOUD_URL, CloudApi, CloudError, NewDevice, PasskeySignIn, PendingUnlock, Session};
+use crate::cloud::{self, Account, CLOUD_URL, CloudApi, CloudError, Keys, NewDevice, NewKeys, PasskeySignIn, PendingUnlock, Session};
 use crate::config::{self, RightClickMenu, Settings};
 use crate::hotkey;
 use crate::icon::{self, Badge};
 use crate::proto::{self, SetupCode};
 use crate::text;
-use crate::ui::Screen;
+use crate::ui::{Dialog as DialogKind, Screen};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -125,10 +126,6 @@ enum Job {
         password: String,
     },
     SignOut,
-    DeleteAccount {
-        email: String,
-        password: String,
-    },
     /// Windows' passkey window, owned by this window (an HWND).
     SignInPasskey {
         owner: isize,
@@ -138,6 +135,61 @@ enum Job {
         pending: Arc<PendingUnlock>,
         password: String,
     },
+    // The Account page (the Cloud): `email` is the account's.
+    /// What GET /device says, and the passkeys.
+    AccountLoad,
+    /// "Confirm it's you", before changing the email address.
+    ConfirmEmail {
+        email: String,
+        how: How,
+    },
+    AddPasskey {
+        email: String,
+        how: How,
+        owner: isize,
+    },
+    RemovePasskey {
+        id: String,
+        credential_id: String,
+    },
+    ChangePassword {
+        email: String,
+        how: How,
+        new: String,
+    },
+    ChangeEmail {
+        email: String,
+        confirmed: Confirmed,
+        new: String,
+        owner: isize,
+    },
+    EmailAgain,
+    EmailCancel,
+    DeleteAccount {
+        email: String,
+        how: How,
+    },
+    /// A promo code: Premium at once if it covers the whole price.
+    Promo {
+        code: String,
+    },
+}
+
+/// How a change is confirmed: the password, or a passkey in Windows'
+/// window, owned by this window (an HWND).
+enum How {
+    Password(String),
+    Passkey(isize),
+}
+
+/// "Confirm it's you" before changing the email address: the keys the
+/// password made (checked already), or a passkey's answer for that change.
+/// An answer works once: None after it was sent, and the passkey is asked
+/// again if the address is sent again (a typo, or the answer expired).
+#[derive(Clone)]
+enum Confirmed {
+    Password(Arc<Keys>),
+    Passkey(Option<serde_json::Value>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -152,12 +204,39 @@ enum JobKind {
     SendCode,
     CreateAccount,
     SignOut,
-    DeleteAccount,
     SignInPasskey,
     Unlock,
+    AccountLoad,
+    ConfirmEmail,
+    AddPasskey,
+    RemovePasskey,
+    ChangePassword,
+    ChangeEmail,
+    EmailAgain,
+    EmailCancel,
+    DeleteAccount,
+    Promo,
 }
 
 impl JobKind {
+    /// The Account page's: they run beside the others (one at a time), so
+    /// Send and Receive go on while Windows' passkey window is open.
+    fn is_account(self) -> bool {
+        matches!(
+            self,
+            JobKind::AccountLoad
+                | JobKind::ConfirmEmail
+                | JobKind::AddPasskey
+                | JobKind::RemovePasskey
+                | JobKind::ChangePassword
+                | JobKind::ChangeEmail
+                | JobKind::EmailAgain
+                | JobKind::EmailCancel
+                | JobKind::DeleteAccount
+                | JobKind::Promo
+        )
+    }
+
     /// Signing in or creating an account: the window's Cloud card shows how it went.
     fn is_cloud_setup(self) -> bool {
         matches!(self, JobKind::SignIn | JobKind::SendCode | JobKind::CreateAccount | JobKind::SignInPasskey | JobKind::Unlock)
@@ -195,6 +274,55 @@ enum Outcome {
     NeedsUnlock(PendingUnlock),
     /// Windows' passkey window was closed: nothing to say.
     PasskeyCancelled,
+    // The Account page; `device` is GET /device after the change (if it could be asked).
+    AccountLoaded {
+        device: Device,
+        passkeys: Option<PasskeyList>,
+    },
+    Confirmed(Confirmed),
+    PasskeyAdded(Option<PasskeyList>),
+    PasskeyRemoved(Option<PasskeyList>),
+    PasswordChanged(Option<Device>),
+    EmailChanged {
+        device: Option<Device>,
+        again: bool,
+    },
+    /// A code for part of the price: paying opens soon.
+    PromoPart(Promo),
+    PremiumNow(Option<Device>),
+}
+
+/// The Account page's dialogs.
+#[derive(Clone, PartialEq)]
+enum Dialog {
+    None,
+    /// "Confirm it's you", before changing the email or adding a passkey.
+    Confirm(Purpose),
+    Password,
+    Email,
+    Remove {
+        id: String,
+        name: String,
+        credential_id: String,
+    },
+    Delete,
+    Premium,
+}
+
+impl Dialog {
+    /// The job its button starts.
+    fn job(&self) -> Option<JobKind> {
+        match self {
+            Dialog::None => None,
+            Dialog::Confirm(Purpose::ChangeEmail) => Some(JobKind::ConfirmEmail),
+            Dialog::Confirm(_) => Some(JobKind::AddPasskey),
+            Dialog::Password => Some(JobKind::ChangePassword),
+            Dialog::Email => Some(JobKind::ChangeEmail),
+            Dialog::Remove { .. } => Some(JobKind::RemovePasskey),
+            Dialog::Delete => Some(JobKind::DeleteAccount),
+            Dialog::Premium => Some(JobKind::Promo),
+        }
+    }
 }
 
 /// Connected with a setup code, but not saved yet. A code can be somebody
@@ -355,7 +483,27 @@ struct App {
     code_sent: Option<Instant>,
     /// The Cloud account, as the server last said.
     account: Option<Account>,
-    delete_error: Option<String>,
+    /// The Account page is showing (the Cloud).
+    account_page: bool,
+    /// Its job, which runs beside the others (`JobKind::is_account`).
+    account_busy: Option<JobKind>,
+    passkey_list: Option<PasskeyList>,
+    dialog: Dialog,
+    dialog_error: Option<String>,
+    /// The error is about what was typed: its field turns red.
+    dialog_field_error: bool,
+    /// "Use a passkey instead" was chosen.
+    dialog_passkey: bool,
+    /// "Confirm it's you" is done: for the Change email dialog.
+    confirmed: Option<Confirmed>,
+    /// "Password changed.", "Passkey added. …", until the page is left.
+    password_note: bool,
+    passkey_note: bool,
+    /// Go Premium: "Have a promo code?" was chosen; a code for part of the
+    /// price; Premium now.
+    promo_entering: bool,
+    promo_part: Option<Promo>,
+    premium_done: bool,
     /// The window refreshes every second while the code's countdown runs.
     fast_refresh: bool,
     /// Signed in with a passkey that can't unlock: waiting for the password.
@@ -445,7 +593,19 @@ pub fn run() {
         plan_full: None,
         code_sent: None,
         account: None,
-        delete_error: None,
+        account_page: false,
+        account_busy: None,
+        passkey_list: None,
+        dialog: Dialog::None,
+        dialog_error: None,
+        dialog_field_error: false,
+        dialog_passkey: false,
+        confirmed: None,
+        password_note: false,
+        passkey_note: false,
+        promo_entering: false,
+        promo_part: None,
+        premium_done: false,
         fast_refresh: false,
         unlocking: None,
     };
@@ -558,6 +718,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Opens the window (outside any borrow of the app state: it may call back).
 fn open_window() {
     let Some(view) = with_app(|a| {
+        // Opened anew: it starts at home, without a dialog.
+        if !window::is_open() {
+            a.leave_account_page();
+        }
         if a.client.is_some() && !a.busy.is_some_and(|j| matches!(j, JobKind::Check { .. })) {
             a.start(Job::Check { quiet: true }); // freshen the status and the name
         }
@@ -580,11 +744,16 @@ fn on_command(cmd: Command) {
         }
         Command::OpenLink(url) if url.starts_with("https://") => shell_open(&url),
         Command::OpenLink(_) => {}
-        Command::ManageAccount => shell_open(&format!("{CLOUD_URL}/account")),
-        Command::GoPremium => message_box(
-            "Buying Premium in the app opens soon. It's a one-time payment, with no subscription, and one purchase covers all your devices.",
-            false,
-        ),
+        // Signed in to the Cloud: the Go Premium dialog (it takes promo
+        // codes). Not yet (a full plan, signing in): how it will be.
+        Command::GoPremium => {
+            if with_app(App::open_premium) != Some(true) {
+                message_box(
+                    "Buying Premium in the app opens soon. It's a one-time payment, with no subscription, and one purchase covers all your devices.",
+                    false,
+                );
+            }
+        }
         cmd => drop(with_app(|a| a.on_command(cmd))),
     }
 }
@@ -888,9 +1057,6 @@ impl App {
     }
 
     fn start(&mut self, job: Job) {
-        if self.busy.is_some() {
-            return;
-        }
         let kind = match &job {
             Job::Send { .. } => JobKind::Send,
             Job::Receive => JobKind::Receive,
@@ -902,15 +1068,28 @@ impl App {
             Job::SendCode { .. } => JobKind::SendCode,
             Job::CreateAccount { .. } => JobKind::CreateAccount,
             Job::SignOut => JobKind::SignOut,
-            Job::DeleteAccount { .. } => JobKind::DeleteAccount,
             Job::SignInPasskey { .. } => JobKind::SignInPasskey,
             Job::Unlock { .. } => JobKind::Unlock,
+            Job::AccountLoad => JobKind::AccountLoad,
+            Job::ConfirmEmail { .. } => JobKind::ConfirmEmail,
+            Job::AddPasskey { .. } => JobKind::AddPasskey,
+            Job::RemovePasskey { .. } => JobKind::RemovePasskey,
+            Job::ChangePassword { .. } => JobKind::ChangePassword,
+            Job::ChangeEmail { .. } => JobKind::ChangeEmail,
+            Job::EmailAgain => JobKind::EmailAgain,
+            Job::EmailCancel => JobKind::EmailCancel,
+            Job::DeleteAccount { .. } => JobKind::DeleteAccount,
+            Job::Promo { .. } => JobKind::Promo,
         };
+        let slot = if kind.is_account() { &mut self.account_busy } else { &mut self.busy };
+        if slot.is_some() {
+            return;
+        }
         let client = self.client.clone();
         if client.is_none() && kind.needs_client() {
             return;
         }
-        self.busy = Some(kind);
+        *slot = Some(kind);
         // A clip on its way: the tray icon says so until it's done.
         match kind {
             JobKind::Send | JobKind::Receive => {
@@ -951,6 +1130,7 @@ impl App {
                             }
                         }
                         Err(webauthn::Failure::Cancelled) => Ok(Outcome::PasskeyCancelled),
+                        Err(webauthn::Failure::NotFound) => Err(NO_PASSKEY.to_string().into()),
                         Err(webauthn::Failure::Failed(m)) => Err(m.into()),
                     }
                 }),
@@ -966,10 +1146,19 @@ impl App {
                     Err(e) if e.kind == ErrorKind::Removed => Ok(Outcome::SignedOut),
                     Err(e) => Err(e),
                 },
-                (Job::DeleteAccount { email, password }, Some(c)) => CloudApi::new(CLOUD_URL)
-                    .and_then(|api| api.signed_to_delete(&email, &password).map_err(|e| Error { kind: ErrorKind::Other, message: e.message() }))
-                    .and_then(|signed| c.delete_account(&signed))
-                    .map(|()| Outcome::AccountDeleted),
+                (
+                    job @ (Job::AccountLoad
+                    | Job::ConfirmEmail { .. }
+                    | Job::AddPasskey { .. }
+                    | Job::RemovePasskey { .. }
+                    | Job::ChangePassword { .. }
+                    | Job::ChangeEmail { .. }
+                    | Job::EmailAgain
+                    | Job::EmailCancel
+                    | Job::DeleteAccount { .. }
+                    | Job::Promo { .. }),
+                    Some(c),
+                ) => run_account(job, &c, &dir),
                 (Job::Send { text, clip_bytes }, Some(c)) => {
                     // Not asked yet (the PC just started): the server says this
                     // PC's name, which the clip says it's from, and how long a
@@ -999,7 +1188,11 @@ impl App {
 
     fn finish_jobs(&mut self) {
         while let Ok(done) = self.rx.try_recv() {
-            self.busy = None;
+            if done.job.is_account() {
+                self.account_busy = None;
+            } else {
+                self.busy = None;
+            }
             match done.result {
                 Ok(outcome) => self.succeeded(done.job, outcome),
                 Err(e) => self.fail(done.job, e),
@@ -1062,13 +1255,7 @@ impl App {
                 self.notify("Deleted", "The clip was removed from the server.", Kind::Info, true);
             }
             Outcome::Checked(device) => {
-                crate::reports::allowed(device.reports);
-                if let Some(account) = device.account() {
-                    self.account = Some(account);
-                }
-                self.clip_bytes = device.limits.clip_bytes;
-                self.device_name = device.name;
-                self.via = device.via;
+                self.apply_device(device);
                 if job == (JobKind::Check { quiet: false }) {
                     self.flash(Badge::Ok);
                     self.notify("Connection works", &format!("Connected to the server as {}.", self.device_name), Kind::Info, true);
@@ -1174,6 +1361,180 @@ impl App {
                 window::clear_secrets();
             }
             Outcome::PasskeyCancelled => {}
+            Outcome::AccountLoaded { device, passkeys } => {
+                self.apply_device(device);
+                self.passkey_list = passkeys;
+            }
+            Outcome::Confirmed(confirmed) => {
+                if self.dialog == Dialog::Confirm(Purpose::ChangeEmail) {
+                    self.open_dialog(Dialog::Email);
+                    self.confirmed = Some(confirmed);
+                }
+            }
+            Outcome::PasskeyAdded(passkeys) => {
+                self.close_dialog_of(job);
+                self.passkey_note = true;
+                self.passkey_list = passkeys.or(self.passkey_list.take());
+            }
+            Outcome::PasskeyRemoved(passkeys) => {
+                self.close_dialog_of(job);
+                self.passkey_note = false;
+                self.passkey_list = passkeys.or(self.passkey_list.take());
+            }
+            Outcome::PasswordChanged(device) => {
+                self.close_dialog_of(job);
+                self.password_note = true;
+                if let Some(d) = device {
+                    self.apply_device(d);
+                }
+            }
+            Outcome::EmailChanged { device, again } => {
+                self.close_dialog_of(job);
+                if let Some(d) = device {
+                    self.apply_device(d);
+                }
+                if again {
+                    self.notify("Sent again", "Check that inbox for the new link.", Kind::Info, true);
+                }
+            }
+            Outcome::PromoPart(promo) => {
+                if self.dialog == Dialog::Premium {
+                    self.dialog_error = None;
+                    self.dialog_field_error = false;
+                    self.promo_part = Some(promo);
+                }
+            }
+            Outcome::PremiumNow(device) => {
+                match device {
+                    Some(d) => self.apply_device(d),
+                    None => {
+                        if let Some(a) = self.account.as_mut() {
+                            a.plan = "premium".into();
+                            a.limits = a.premium.unwrap_or(a.limits);
+                        }
+                    }
+                }
+                if self.dialog == Dialog::Premium {
+                    self.premium_done = true;
+                    self.dialog_error = None;
+                }
+            }
+        }
+    }
+
+    /// What GET /device says: this PC's name, how it reaches the server, its
+    /// plan's limits, and on the Cloud the account.
+    fn apply_device(&mut self, device: Device) {
+        crate::reports::allowed(device.reports);
+        if let Some(account) = device.account() {
+            self.account = Some(account);
+        }
+        self.clip_bytes = device.limits.clip_bytes;
+        self.device_name = device.name;
+        self.via = device.via;
+    }
+
+    /// Signed in to the Cloud, and set up as it is (not setting up again).
+    fn on_cloud(&self) -> bool {
+        self.is_cloud() && !self.setting_up_again && self.joining.is_none() && self.account.is_some()
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog) {
+        self.dialog = dialog;
+        self.dialog_error = None;
+        self.dialog_field_error = false;
+        self.dialog_passkey = false;
+        self.confirmed = None;
+        self.promo_entering = false;
+        self.promo_part = None;
+        self.premium_done = false;
+        window::clear_dialog();
+    }
+
+    /// A job is done: its dialog closes (if it's still the one open).
+    fn close_dialog_of(&mut self, job: JobKind) {
+        if self.dialog.job() == Some(job) {
+            self.open_dialog(Dialog::None);
+        }
+    }
+
+    /// Go Premium: the dialog, if this PC is signed in to the Cloud.
+    fn open_premium(&mut self) -> bool {
+        if !self.on_cloud() || self.client.is_none() {
+            return false;
+        }
+        self.open_dialog(Dialog::Premium);
+        self.refresh_window();
+        true
+    }
+
+    /// Back home: the page's notes and any dialog go.
+    fn leave_account_page(&mut self) {
+        self.account_page = false;
+        self.password_note = false;
+        self.passkey_note = false;
+        self.open_dialog(Dialog::None);
+    }
+
+    /// The account has passkeys, and this Windows can use them: "Use a passkey instead".
+    fn can_use_passkey(&self) -> bool {
+        webauthn::available() && self.passkey_list.as_ref().is_some_and(|l| !l.passkeys.is_empty())
+    }
+
+    /// The account's address, for a fresh proof from the password.
+    fn account_email(&self) -> String {
+        self.account.as_ref().map(|a| a.email.clone()).unwrap_or_default()
+    }
+
+    /// How the open dialog is confirmed: a passkey, or the password typed.
+    fn how(&self, password: String) -> Result<How, &'static str> {
+        if self.dialog_passkey {
+            Ok(How::Passkey(window::owner()))
+        } else if password.is_empty() {
+            Err("Enter your password.")
+        } else {
+            Ok(How::Password(password))
+        }
+    }
+
+    /// The open dialog's button.
+    fn submit_dialog(&mut self, f: DialogFields) {
+        self.dialog_error = None;
+        self.dialog_field_error = false;
+        let email = self.account_email();
+        let job = match self.dialog.clone() {
+            Dialog::None => return,
+            _ if email.is_empty() => Err("This PC doesn't know the account's address yet. Try again in a moment."),
+            Dialog::Confirm(Purpose::ChangeEmail) => self.how(f.password).map(|how| Job::ConfirmEmail { email, how }),
+            Dialog::Confirm(_) => self.how(f.password).map(|how| Job::AddPasskey { email, how, owner: window::owner() }),
+            Dialog::Password => match account::new_password_problem(&f.new_password, &f.repeat) {
+                _ if !self.dialog_passkey && f.password.is_empty() => Err("Enter your current password."),
+                Some(problem) => Err(problem),
+                None => self.how(f.password).map(|how| Job::ChangePassword { email, how, new: f.new_password }),
+            },
+            Dialog::Email => match self.confirmed.clone() {
+                _ if !f.email.contains('@') => Err("Enter the new address."),
+                _ if f.email.eq_ignore_ascii_case(&email) => Err("That’s the address your account already uses."),
+                Some(confirmed) => {
+                    if let Confirmed::Passkey(answer) = self.confirmed.as_mut().expect("confirmed") {
+                        *answer = None; // sent now: it works once
+                    }
+                    Ok(Job::ChangeEmail { email, confirmed, new: f.email, owner: window::owner() })
+                }
+                None => {
+                    // Confirmed so long ago it was forgotten: again.
+                    self.open_dialog(Dialog::Confirm(Purpose::ChangeEmail));
+                    return;
+                }
+            },
+            Dialog::Remove { id, credential_id, .. } => Ok(Job::RemovePasskey { id, credential_id }),
+            Dialog::Delete => self.how(f.password).map(|how| Job::DeleteAccount { email, how }),
+            Dialog::Premium if f.code.is_empty() => Err("Enter your promo code."),
+            Dialog::Premium => Ok(Job::Promo { code: f.code }),
+        };
+        match job {
+            Ok(job) => self.start(job),
+            Err(problem) => self.dialog_error = Some(problem.into()),
         }
     }
 
@@ -1217,13 +1578,14 @@ impl App {
             self.notify("Couldn't forget this PC's setup", &e, Kind::Error, true);
         }
         self.account = None;
+        self.passkey_list = None;
+        self.leave_account_page();
         self.device_name.clear();
         self.via.clear();
         self.status = Status::Unknown;
         self.own_server = false;
         self.setting_up_again = false;
         self.cloud_step = 0;
-        self.delete_error = None;
         self.reload(Reason::OwnChange);
         window::clear_secrets();
     }
@@ -1248,10 +1610,6 @@ impl App {
         }
         if job.is_cloud_setup() {
             self.cloud_error = Some(e.message);
-            return;
-        }
-        if job == JobKind::DeleteAccount {
-            self.delete_error = Some(e.message);
             return;
         }
         match e.kind {
@@ -1285,10 +1643,37 @@ impl App {
             }
             ErrorKind::Suspended => self.suspended = true,
             ErrorKind::TooOld => self.status = Status::TooOld(e.message.clone()),
-            ErrorKind::Decrypt | ErrorKind::Other => {}
+            ErrorKind::Decrypt | ErrorKind::Invalid | ErrorKind::Other => {}
         }
         if job == (JobKind::Check { quiet: true }) {
             return; // the window shows it
+        }
+        if job.is_account() {
+            // This PC can't go on (signed out elsewhere, too old): home says why.
+            if matches!(self.status, Status::Problem(..) | Status::TooOld(_)) {
+                self.leave_account_page();
+                return;
+            }
+            // In its dialog, if it's open; the page's own buttons, as a notification.
+            if self.dialog.job() == Some(job) {
+                self.dialog_field_error = e.kind == ErrorKind::Invalid;
+                if matches!(job, JobKind::ConfirmEmail | JobKind::AddPasskey | JobKind::DeleteAccount | JobKind::ChangePassword) && !self.dialog_passkey {
+                    window::clear_dialog_password();
+                }
+                self.dialog_error = Some(e.message);
+                return;
+            }
+            if job == JobKind::AccountLoad && e.kind == ErrorKind::Unreachable {
+                return; // the status says so
+            }
+            let title = match job {
+                JobKind::AccountLoad => "Couldn't load your account",
+                JobKind::EmailAgain => "Couldn't send the link again",
+                JobKind::EmailCancel => "Couldn't cancel the change",
+                _ => "Couldn't change your account",
+            };
+            self.notify(title, &e.message, Kind::Error, true);
+            return;
         }
         self.flash(Badge::Error);
         let title = match job {
@@ -1297,14 +1682,7 @@ impl App {
             JobKind::Clear => "Couldn't delete the clip",
             JobKind::Rename => "Couldn't rename this PC",
             JobKind::SignOut => "Couldn't sign out",
-            JobKind::Check { .. }
-            | JobKind::Setup
-            | JobKind::SignIn
-            | JobKind::SendCode
-            | JobKind::CreateAccount
-            | JobKind::DeleteAccount
-            | JobKind::SignInPasskey
-            | JobKind::Unlock => "Connection failed",
+            _ => "Connection failed",
         };
         self.notify(title, &e.message, Kind::Error, true);
     }
@@ -1450,15 +1828,45 @@ impl App {
                 self.plan_full = None;
             }
             Command::SignOut => self.start(Job::SignOut),
-            Command::DeleteAccount(password) => match self.account.as_ref().map(|a| a.email.clone()) {
-                _ if password.is_empty() => self.delete_error = Some("Enter your password.".into()),
-                Some(email) if !email.is_empty() => {
-                    self.delete_error = None;
-                    self.start(Job::DeleteAccount { email, password });
+            // The Account page: only on the Cloud (a server of your own has none).
+            Command::OpenAccount if self.on_cloud() => {
+                self.leave_account_page();
+                self.account_page = true;
+                self.start(Job::AccountLoad);
+            }
+            Command::OpenAccount => {}
+            Command::CloseAccount => self.leave_account_page(),
+            Command::ChangeEmail => self.open_dialog(Dialog::Confirm(Purpose::ChangeEmail)),
+            Command::AddPasskey => {
+                self.passkey_note = false;
+                self.open_dialog(Dialog::Confirm(Purpose::AddPasskey));
+            }
+            Command::ChangePassword => {
+                self.password_note = false;
+                self.open_dialog(Dialog::Password);
+            }
+            Command::RemovePasskey(i) => {
+                if let Some(p) = self.passkey_list.as_ref().and_then(|l| l.passkeys.get(i)) {
+                    let dialog = Dialog::Remove { id: p.id.clone(), name: p.name.clone(), credential_id: p.credential_id.clone() };
+                    self.open_dialog(dialog);
                 }
-                _ => self.delete_error = Some("This PC doesn't know the account's address yet. Try again in a moment.".into()),
-            },
-            Command::ManageAccount | Command::GoPremium => {}
+            }
+            Command::DeleteAccount => self.open_dialog(Dialog::Delete),
+            Command::EmailAgain => self.start(Job::EmailAgain),
+            Command::EmailCancel => self.start(Job::EmailCancel),
+            // A job under way finishes; what it was for is dropped.
+            Command::DialogCancel => self.open_dialog(Dialog::None),
+            Command::DialogUsePasskey(on) => {
+                self.dialog_passkey = on && self.can_use_passkey();
+                self.dialog_error = None;
+            }
+            Command::DialogSubmit(fields) => {
+                if self.account_busy.is_none() {
+                    self.submit_dialog(fields);
+                }
+            }
+            Command::PromoLink => self.promo_entering = true,
+            Command::GoPremium => {}
             Command::Setting(key, value) => {
                 let value = if key == "right_click_menu" && value == "on" {
                     // Keep Alt+right-click if that's what config.ini says.
@@ -1521,9 +1929,16 @@ impl App {
             Screen::Join
         } else if self.client.is_none() || self.setting_up_again {
             Screen::Setup
+        } else if self.account_page && self.on_cloud() && !matches!(self.status, Status::Problem(..) | Status::TooOld(_)) {
+            Screen::Account
         } else {
             Screen::Home
         };
+        let account = self.account.as_ref();
+        let dialog_busy = self.account_busy.is_some() && self.account_busy == self.dialog.job();
+        let (premium_words, premium_devices) =
+            account.and_then(|a| Some(account::premium_lines(a.premium?, (!self.premium_done && a.plan != "premium").then_some(a.limits)))).unwrap_or_default();
+        let list = self.passkey_list.as_ref();
         let cloud = self.is_cloud();
         let host = self.host();
         let (setup_hint, setup_hint_is_error) = self.setup_hint.clone().unwrap_or_default();
@@ -1608,8 +2023,47 @@ impl App {
             account_plan: self.account.as_ref().filter(|a| !a.plan.is_empty()).map(Account::plan_line).unwrap_or_default(),
             premium_offer: self.account.as_ref().is_some_and(|a| a.plan == "free"),
             premium: self.account.as_ref().is_some_and(|a| a.plan == "premium"),
-            delete_error: self.delete_error.clone().unwrap_or_default(),
-            delete_busy: self.busy == Some(JobKind::DeleteAccount),
+            page_plan: account.map(Account::page_plan_line).unwrap_or_default(),
+            password_date: account.and_then(|a| a.password_changed).map(account::day).unwrap_or_default(),
+            password_note: self.password_note,
+            email_waiting: account.and_then(|a| a.email_change.as_ref()).map(|c| c.email.clone()).unwrap_or_default(),
+            // Kept together on one line: "9 January 2027".
+            email_next: account
+                .and_then(|a| a.email_change_after)
+                .filter(|&t| t > account::now())
+                .map(|t| account::long_day(t).replace(' ', "\u{a0}"))
+                .unwrap_or_default(),
+            email_busy: matches!(self.account_busy, Some(JobKind::EmailAgain | JobKind::EmailCancel)),
+            passkeys_on: account.is_some_and(|a| a.passkeys),
+            passkey_rows: list.map(|l| l.passkeys.iter().map(|p| (p.name.clone(), account::passkey_line(p, l.now), p.unlocks)).collect()).unwrap_or_default(),
+            can_add_passkey: list.is_some() && webauthn::available(),
+            passkey_note: self.passkey_note,
+            dialog: match self.dialog {
+                Dialog::None => DialogKind::None,
+                Dialog::Confirm(_) => DialogKind::Confirm,
+                Dialog::Password => DialogKind::Password,
+                Dialog::Email => DialogKind::Email,
+                Dialog::Remove { .. } => DialogKind::Remove,
+                Dialog::Delete => DialogKind::Delete,
+                Dialog::Premium => DialogKind::Premium,
+            },
+            dialog_error: self.dialog_error.clone().unwrap_or_default(),
+            dialog_field_error: self.dialog_field_error,
+            dialog_busy,
+            dialog_passkey: self.dialog_passkey,
+            can_use_passkey: self.can_use_passkey(),
+            confirm_email: self.dialog == Dialog::Confirm(Purpose::ChangeEmail),
+            remove_name: match &self.dialog {
+                Dialog::Remove { name, .. } => name.clone(),
+                _ => String::new(),
+            },
+            premium_price: account.map(|a| a.price.clone()).unwrap_or_default(),
+            promo_price: self.promo_part.as_ref().map(|p| p.price.clone()).unwrap_or_default(),
+            premium_words,
+            premium_devices,
+            promo_entering: self.promo_entering,
+            premium_done: self.premium_done,
+            premium_note: if self.promo_part.is_some() { "Paying opens soon. Keep this code: it will work then." } else { "Paying opens soon." }.into(),
             passkeys: webauthn::available(),
             passkey_busy: self.busy == Some(JobKind::SignInPasskey),
             unlock_email: self.unlocking.as_ref().map(|p| p.email.clone()).unwrap_or_default(),
@@ -1995,14 +2449,158 @@ fn cloud_job(f: impl FnOnce(&CloudApi) -> Result<Outcome, CloudError>) -> Result
     }
 }
 
+/// Signing in with a passkey this PC (or what was chosen) doesn't have.
+const NO_PASSKEY: &str = "There’s no passkey for Cross Copy Paste on this PC, or on what you chose. Sign in with your password, then add one in Account.";
+
 /// So that the passkey is enough on this PC from now on. Best effort: without
 /// it, the password is asked again.
 fn remember_passkey(dir: &Path, credential_id: &str, session: &Session) {
+    if let Ok(c) = Client::new(CLOUD_URL, &session.token, &session.key, None) {
+        keep_for_passkey(dir, &c, credential_id);
+    }
+}
+
+/// For a passkey that can't unlock by itself: the server keeps the content key
+/// wrapped with a key this PC keeps (`cloud::KeptPasskey`), so signing in with
+/// it here needs no password. Best effort.
+fn keep_for_passkey(dir: &Path, c: &Client, credential_id: &str) {
     let kept = cloud::KeptPasskey::new_random();
-    let stored = Client::new(CLOUD_URL, &session.token, &session.key, None).and_then(|c| c.remember_passkey(credential_id, &kept.pc, &kept.wrap(&session.key)));
-    if stored.is_ok() {
+    if c.remember_passkey(credential_id, &kept.pc, &kept.wrap(c.content_key())).is_ok() {
         let _ = setup::keep_passkey(dir, credential_id, &kept);
     }
+}
+
+/// On a worker thread: the Account page's jobs, as this PC (`c`).
+fn run_account(job: Job, c: &Client, dir: &Path) -> Result<Outcome, Error> {
+    match job {
+        Job::AccountLoad => {
+            let device = c.device()?;
+            let passkeys = if device.passkeys { Some(c.account_passkeys()?) } else { None };
+            Ok(Outcome::AccountLoaded { device, passkeys })
+        }
+        Job::ConfirmEmail { email, how } => match how {
+            // The password is checked at once, and its keys kept for the
+            // change's own proof, made when the new address is sent.
+            How::Password(password) => {
+                let keys = CloudApi::new(CLOUD_URL)?.check_password(c, &email, &password).map_err(cloud_error)?;
+                Ok(Outcome::Confirmed(Confirmed::Password(Arc::new(keys))))
+            }
+            How::Passkey(owner) => Ok(match passkey_proof(c, owner, Purpose::ChangeEmail)? {
+                Some(answer) => Outcome::Confirmed(Confirmed::Passkey(Some(answer))),
+                None => Outcome::PasskeyCancelled,
+            }),
+        },
+        Job::AddPasskey { email, how, owner } => {
+            let Some(proof) = proof(c, &email, how, Purpose::AddPasskey)? else { return Ok(Outcome::PasskeyCancelled) };
+            let creation = c.add_passkey_start(&proof)?;
+            let made = match webauthn::create(owner as HWND, &creation, CLOUD_URL) {
+                Ok(made) => made,
+                Err(webauthn::Failure::Cancelled) => return Ok(Outcome::PasskeyCancelled),
+                Err(webauthn::Failure::NotFound) => return Err(other("Windows couldn’t make the passkey. Try again.")),
+                Err(webauthn::Failure::Failed(m)) => return Err(other(m)),
+            };
+            // Some passkeys give PRF only when signing: asked once more (its
+            // own challenge, which the server never sees). If not, the
+            // passkey signs in and the password unlocks.
+            let prf = match &made.prf {
+                Some(prf) => Some(prf.clone()),
+                None if made.prf_enabled => webauthn::prf_of(owner as HWND, &creation.rp_id, &made.credential_id, CLOUD_URL).ok().flatten(),
+                None => None,
+            };
+            let wrapped = prf.map(|prf| cloud::wrap(c.content_key(), &cloud::passkey_wrap_key(&prf), None));
+            let added = c.add_passkey(&made, wrapped.as_deref())?;
+            if !added.unlocks {
+                keep_for_passkey(dir, c, &added.credential_id);
+            }
+            Ok(Outcome::PasskeyAdded(c.account_passkeys().ok()))
+        }
+        Job::RemovePasskey { id, credential_id } => {
+            c.remove_passkey(&id)?;
+            setup::forget_passkey(dir, &credential_id);
+            Ok(Outcome::PasskeyRemoved(c.account_passkeys().ok()))
+        }
+        Job::ChangePassword { email, how, new } => {
+            let keys = NewKeys::new(&new, c.content_key()).map_err(other)?;
+            let Some(proof) = proof(c, &email, how, Purpose::ChangePassword)? else { return Ok(Outcome::PasskeyCancelled) };
+            c.change_password(&proof, &keys)?;
+            // The server forgot the keys this PC kept for passkeys that can't
+            // unlock (as for every browser): so does this PC. Its token and
+            // the content key stay as they are.
+            setup::forget_passkeys(dir);
+            Ok(Outcome::PasswordChanged(c.device().ok()))
+        }
+        Job::ChangeEmail { email, confirmed, new, owner } => {
+            let proof = match confirmed {
+                Confirmed::Password(keys) => {
+                    Proof::Signed(CloudApi::new(CLOUD_URL)?.signed_with(&email, &keys, Purpose::ChangeEmail.word()).map_err(cloud_error)?)
+                }
+                Confirmed::Passkey(Some(answer)) => Proof::Passkey(answer),
+                Confirmed::Passkey(None) => match passkey_proof(c, owner, Purpose::ChangeEmail)? {
+                    Some(answer) => Proof::Passkey(answer),
+                    None => return Ok(Outcome::PasskeyCancelled),
+                },
+            };
+            c.change_email(&proof, &new)?;
+            Ok(Outcome::EmailChanged { device: c.device().ok(), again: false })
+        }
+        Job::EmailAgain => {
+            c.email_again()?;
+            Ok(Outcome::EmailChanged { device: c.device().ok(), again: true })
+        }
+        Job::EmailCancel => {
+            c.cancel_email_change()?;
+            Ok(Outcome::EmailChanged { device: c.device().ok(), again: false })
+        }
+        Job::DeleteAccount { email, how } => {
+            let Some(proof) = proof(c, &email, how, Purpose::DeleteAccount)? else { return Ok(Outcome::PasskeyCancelled) };
+            c.delete_account(&proof)?;
+            Ok(Outcome::AccountDeleted)
+        }
+        Job::Promo { code } => {
+            let promo = c.check_promo(&code)?;
+            if !promo.free() {
+                return Ok(Outcome::PromoPart(promo));
+            }
+            c.premium_with(&promo.code)?;
+            Ok(Outcome::PremiumNow(c.device().ok()))
+        }
+        _ => Err(other("Something went wrong. Try again.")),
+    }
+}
+
+/// A fresh proof for `purpose`: a signature from the password, or a
+/// passkey's answer. None: Windows' passkey window was closed.
+fn proof(c: &Client, email: &str, how: How, purpose: Purpose) -> Result<Option<Proof>, Error> {
+    match how {
+        How::Password(password) => {
+            let signed = CloudApi::new(CLOUD_URL)?.signed(email, &password, purpose.word()).map_err(cloud_error)?;
+            Ok(Some(Proof::Signed(signed)))
+        }
+        How::Passkey(owner) => Ok(passkey_proof(c, owner, purpose)?.map(Proof::Passkey)),
+    }
+}
+
+/// One of the account's passkeys, in Windows' window, confirming `purpose`:
+/// its answer, or None if the window was closed.
+fn passkey_proof(c: &Client, owner: isize, purpose: Purpose) -> Result<Option<serde_json::Value>, Error> {
+    let req = c.passkey_to_confirm(purpose)?;
+    match webauthn::get(owner as HWND, &req, CLOUD_URL) {
+        Ok(answer) => Ok(Some(answer.to_json())),
+        Err(webauthn::Failure::Cancelled) => Ok(None),
+        Err(webauthn::Failure::NotFound) => Err(other("None of your passkeys is on this PC, or on what you chose. Use your password instead.")),
+        Err(webauthn::Failure::Failed(m)) => Err(other(m)),
+    }
+}
+
+fn cloud_error(e: CloudError) -> Error {
+    match e {
+        CloudError::Other(e) => e,
+        e => other(e.message()),
+    }
+}
+
+fn other(message: impl Into<String>) -> Error {
+    Error { kind: ErrorKind::Other, message: message.into() }
 }
 
 /// Signed in: and what the account is (best effort; checking later asks again).

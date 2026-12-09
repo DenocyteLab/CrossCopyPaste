@@ -839,7 +839,7 @@ private struct Steps: View {
 }
 
 /// A row of a form: its label, then the field.
-private struct FormRow<Field: View>: View {
+struct FormRow<Field: View>: View {
     let label: String
     @ViewBuilder let field: Field
 
@@ -854,7 +854,7 @@ private struct FormRow<Field: View>: View {
 }
 
 /// A password, hidden unless the eye is tapped.
-private struct PasswordField: View {
+struct PasswordField: View {
     @Binding var text: String
     let content: UITextContentType
     @State private var shown = false
@@ -928,18 +928,21 @@ private struct CodeBoxes: View {
     }
 }
 
-/// The password's rules, ticking off as they're met.
-private struct RulesView: View {
+/// The password's rules, ticking off as they're met; `bar` adds how many are.
+struct RulesView: View {
     let rules: PasswordRules
+    var bar = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(0 ..< 4, id: \.self) { i in
-                    Capsule().fill(i < rules.met ? Color.brandAccent : Color(light: 0xF0E0BE, dark: 0x3A3020)).frame(height: 6)
+            if bar {
+                HStack(spacing: 6) {
+                    ForEach(0 ..< 4, id: \.self) { i in
+                        Capsule().fill(i < rules.met ? Color.brandAccent : Color(light: 0xF0E0BE, dark: 0x3A3020)).frame(height: 6)
+                    }
                 }
+                .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
             LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 8) {
                 ForEach(rules.list, id: \.label) { rule in
                     HStack(spacing: 8) {
@@ -956,7 +959,7 @@ private struct RulesView: View {
     }
 }
 
-private struct ErrorText: View {
+struct ErrorText: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -971,7 +974,7 @@ private struct ErrorText: View {
 }
 
 /// "Forgot Password? ↗": the icon after the text.
-private struct TrailingIconLabel: LabelStyle {
+struct TrailingIconLabel: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 5) {
             configuration.title
@@ -980,6 +983,6 @@ private struct TrailingIconLabel: LabelStyle {
     }
 }
 
-private func describe(_ error: Error) -> String {
+func describe(_ error: Error) -> String {
     (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
 }

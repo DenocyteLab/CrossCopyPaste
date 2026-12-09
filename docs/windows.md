@@ -40,8 +40,25 @@ The first time Cross Copy Paste starts, its window opens on signing in:
 
 Your password never leaves the PC: it makes the key that opens your clips, right
 there. The PC keeps only its own token and that key, encrypted for your Windows
-account. The **⋯** menu next to your account has **Manage account**, **Sign out**
-and **Delete account…**.
+account.
+
+Click your initial at the top right for **Account** and **Sign out** (which frees
+this PC's place on your plan). **Account** opens your account in the window:
+
+- **Change email**: a link goes to the new address, and your email changes when
+  you open it. You can change it once a month.
+- **Change password**: your devices stay signed in; browsers are signed out.
+- **Passkeys**: add one (Windows Hello, a phone or a security key) or remove one.
+  A passkey that can't unlock your clips by itself asks for your password once
+  on each device.
+- **Go Premium**, and **Delete account…**, which deletes it at once, with its
+  devices and passkeys.
+
+Changing your email or password, adding a passkey and deleting your account ask
+for your password, or one of your passkeys. Go Premium takes a promo code until
+paying opens.
+
+<p align="center"><img src="../clients/windows/ui/screenshots/account.png" width="520" alt="The Account page"></p>
 
 ## Or set up with your own server
 

@@ -42,6 +42,13 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize|stateVisible" />
 
+        <!-- Cross Copy Paste Cloud's Account page, from the profile icon's menu. -->
+        <activity
+            android:name=".AccountActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
         <!-- Adds this phone with a setup code, after scanning the device QR code with
              the camera. The Cloud's link opens this app itself; for your own server,
              its join page links here with an intent: link for ccopy://setup#<code>

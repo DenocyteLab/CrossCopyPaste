@@ -30,6 +30,10 @@
     <color name="ok_soft">#E3F5EA</color>
     <color name="divider">#1F7A5A1A</color>
     <color name="bad">#D93A2B</color>
+    <!-- The border of the card that deletes the account. -->
+    <color name="bad_border">#59D93A2B</color>
+    <!-- A soft button's fill, as Send again's. -->
+    <color name="accent_soft">#2EFEA001</color>
     <color name="warn">#E58A00</color>
     <!-- The local / web badge on this phone's icon; via_ring is the card's colour. -->
     <color name="via_web_bg">#DCE9FB</color>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Deleting the account asks for the password: it signs a fresh challenge. -->
+<!-- Deleting the account asks for the password, which signs a fresh
+     challenge, or one of the account's passkeys. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -9,8 +10,8 @@
     android:paddingBottom="4dp">
 
     <ImageView
-        android:layout_width="26dp"
-        android:layout_height="26dp"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
         android:layout_gravity="center_horizontal"
         android:importantForAccessibility="no"
         android:src="@drawable/ic_trash"
@@ -41,14 +42,39 @@
         android:labelFor="@id/delete_password"
         android:text="@string/password" />
 
-    <EditText
-        android:id="@+id/delete_password"
-        style="@style/Field"
-        android:layout_marginTop="8dp"
-        android:autofillHints="password"
-        android:imeOptions="actionDone"
-        android:importantForAutofill="yes"
-        android:inputType="textPassword" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp">
+
+        <EditText
+            android:id="@+id/delete_password"
+            style="@style/Field"
+            android:autofillHints="password"
+            android:imeOptions="actionDone"
+            android:importantForAutofill="yes"
+            android:inputType="textPassword"
+            android:paddingEnd="52dp" />
+
+        <ImageButton
+            android:id="@+id/delete_password_show"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_round_ripple"
+            android:contentDescription="@string/show_password"
+            android:padding="13dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_eye"
+            android:tint="@color/text_secondary" />
+    </FrameLayout>
+
+    <Button
+        android:id="@+id/delete_passkey"
+        style="@style/PasskeyLink"
+        android:layout_marginTop="4dp"
+        android:text="@string/use_passkey" />
 
     <TextView
         android:id="@+id/delete_error"

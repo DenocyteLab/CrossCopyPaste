@@ -23,6 +23,23 @@ object Format {
         }
     }
 
+    /** A day, as dates read in this phone's language: "1 Dec 2026" (or "Dec 1, 2026"). */
+    fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(t))
+
+    /** The same with the month written out: "9 January 2027". */
+    fun longDay(t: Long): String = DateFormat.getDateInstance(DateFormat.LONG).format(Date(t))
+
+    /** When something was last used, after "Used": "today", "yesterday", "3 days ago" or "on 1 Dec 2026". */
+    fun usedOn(then: Long, now: Long = System.currentTimeMillis()): String {
+        val days = daysBetween(then, now)
+        return when {
+            days <= 0 -> "today"
+            days == 1 -> "yesterday"
+            days < 7 -> "$days days ago"
+            else -> "on ${day(then)}"
+        }
+    }
+
     /** Time left: "45 s", "8 min", "1 h 20 min". */
     fun left(ms: Long): String {
         val s = ((ms + 999) / 1000).coerceAtLeast(0)

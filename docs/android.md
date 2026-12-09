@@ -33,10 +33,22 @@ The free plan has room for a few devices. Signing in on a full plan shows which
 devices fill it: remove one at crosscopypaste.com, or go Premium (a one-time
 payment, no subscription).
 
-The profile icon, top right, opens your account: your plan, **Manage account**
-(crosscopypaste.com, for your password, passkeys and devices), **Sign out**
-(removes the phone from your devices, which frees its place) and **Delete
-account…** (after your password).
+The profile icon, top right, shows your plan, **Account** and **Sign out**
+(removes the phone from your devices, which frees its place).
+
+**Account** manages the account in the app:
+
+- **Change email**: type the new address and confirm it's you. A link goes
+  there, and your email changes when you open it. Once a month at most.
+- **Change password**: your current password (or a passkey), then the new one.
+  Your devices stay signed in; other browsers are signed out.
+- **Passkeys**: add one (Android 14 and later, after confirming it's you), or
+  remove one. A passkey that can't unlock your clips by itself asks for your
+  password once on each device.
+- **Delete account…**: your password, or a passkey. The account goes at once,
+  with its devices and passkeys.
+
+<p align="center"><img src="../clients/android/app/src/test/screenshots/account_page_dark.png" width="260" alt="The Account page"> <img src="../clients/android/app/src/test/screenshots/account_change_password_dark.png" width="260" alt="Changing the password"> <img src="../clients/android/app/src/test/screenshots/account_confirm_dark.png" width="260" alt="Confirm it's you, before adding a passkey"></p>
 
 <p align="center"><img src="../clients/android/app/src/test/screenshots/cloud_welcome_dark.png" width="260" alt="The welcome"> <img src="../clients/android/app/src/test/screenshots/cloud_sign_in_dark.png" width="260" alt="Signing in"> <img src="../clients/android/app/src/test/screenshots/cloud_sign_up_password_dark.png" width="260" alt="Creating an account: the password"></p>
 

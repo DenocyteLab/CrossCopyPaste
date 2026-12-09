@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A field whose value the server turned down. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="14dp" />
+    <solid android:color="@color/field_bg" />
+    <stroke android:width="2dp" android:color="@color/bad" />
+</shape>

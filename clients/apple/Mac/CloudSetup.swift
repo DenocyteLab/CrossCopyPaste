@@ -469,18 +469,21 @@ struct PlanFullMac: Equatable {
     let devices: [AccountDevice]
 }
 
-/// The password's rules, ticking off as they're met.
-private struct RulesGrid: View {
+/// The password's rules, ticking off as they're met; `bar` adds how many are.
+struct RulesGrid: View {
     let rules: PasswordRules
+    var bar = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                ForEach(0 ..< 4, id: \.self) { i in
-                    Capsule().fill(i < rules.met ? Color.brandAccent : Color.macFieldBorder).frame(height: 5)
+            if bar {
+                HStack(spacing: 5) {
+                    ForEach(0 ..< 4, id: \.self) { i in
+                        Capsule().fill(i < rules.met ? Color.brandAccent : Color.macFieldBorder).frame(height: 5)
+                    }
                 }
+                .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
                     rule(rules.list[0])

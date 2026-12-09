@@ -241,6 +241,21 @@ pub fn clip_words(bytes: u64) -> String {
     format!("about {} words", thousands(round_down(bytes as f64 / 6.0)))
 }
 
+/// A clip's limit with what it's like: "about 150,000 words (a whole
+/// novel)", as the web app's Go Premium says it.
+pub fn clip_size(bytes: u64) -> String {
+    let words = round_down(bytes as f64 / 6.0);
+    let pages = round_down(words as f64 / 500.0);
+    let like = match pages {
+        600.. => "several novels".to_string(),
+        250.. => "a whole novel".to_string(),
+        1 => "around 1 page".to_string(),
+        2.. => format!("around {} pages", thousands(pages)),
+        0 => "a few paragraphs".to_string(),
+    };
+    format!("about {} words ({like})", thousands(words))
+}
+
 /// The largest round figure (1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5 or 8 times a
 /// power of ten) that isn't more than `n`.
 fn round_down(n: f64) -> u64 {
@@ -476,6 +491,12 @@ mod tests {
         assert_eq!(clip_words(1 << 20), "about 150,000 words");
         assert_eq!(clip_words(16 << 20), "about 2,500,000 words");
         assert_eq!(clip_words(100), "about 15 words");
+        // With what it's like, as the web app's Go Premium says it.
+        assert_eq!(clip_size(1 << 20), "about 150,000 words (a whole novel)");
+        assert_eq!(clip_size(16 << 10), "about 2,500 words (around 5 pages)");
+        assert_eq!(clip_size(16 << 20), "about 2,500,000 words (several novels)");
+        assert_eq!(clip_size(3500), "about 500 words (around 1 page)");
+        assert_eq!(clip_size(600), "about 100 words (a few paragraphs)");
         assert_eq!(app_label("android/0.3.0"), "Android app");
         assert_eq!(app_label(""), "web UI");
         assert_eq!(ago(Duration::from_secs(20)), "Just now");

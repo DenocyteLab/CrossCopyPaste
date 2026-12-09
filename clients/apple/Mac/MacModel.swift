@@ -197,16 +197,13 @@ final class MacModel {
         }
     }
 
-    /// Deletes the account, after the password; what went wrong, or nil.
-    func deleteAccount(password: String) async -> String? {
-        do {
-            state = try await CloudActions.deleteAccount(state, password: password)
-            status = .idle
-            notify("Your account was deleted", "")
-            return nil
-        } catch {
-            return message(error)
-        }
+    /// Deletes the account, after the password or a passkey. Throws what
+    /// went wrong (`PasskeyCancelled` if the passkey's sheet was closed).
+    func deleteAccount(_ how: CloudActions.Confirmation) async throws {
+        let proof = try await CloudActions.proof(state, how, for: .deleteAccount)
+        state = try await CloudActions.deleteAccount(state, proof: proof)
+        status = .idle
+        notify("Your account was deleted", "")
     }
 
     private func forget() {

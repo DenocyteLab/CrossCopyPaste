@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Confirm it's you, before changing the address or adding a passkey: the
+     password, or one of the account's passkeys. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="24dp"
+    android:paddingTop="24dp"
+    android:paddingBottom="4dp">
+
+    <ImageView
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="center_horizontal"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_key"
+        android:tint="@color/accent_text" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:accessibilityHeading="true"
+        android:gravity="center"
+        android:text="@string/confirm_title"
+        android:textColor="@color/text_primary"
+        android:textSize="24sp" />
+
+    <TextView
+        android:id="@+id/confirm_intro"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:lineSpacingExtra="3dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="15sp" />
+
+    <TextView
+        style="@style/FieldLabel"
+        android:layout_marginTop="18dp"
+        android:labelFor="@id/confirm_password"
+        android:text="@string/password" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp">
+
+        <EditText
+            android:id="@+id/confirm_password"
+            style="@style/Field"
+            android:autofillHints="password"
+            android:imeOptions="actionDone"
+            android:importantForAutofill="yes"
+            android:inputType="textPassword"
+            android:paddingEnd="52dp" />
+
+        <ImageButton
+            android:id="@+id/confirm_password_show"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_round_ripple"
+            android:contentDescription="@string/show_password"
+            android:padding="13dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_eye"
+            android:tint="@color/text_secondary" />
+    </FrameLayout>
+
+    <Button
+        android:id="@+id/confirm_passkey"
+        style="@style/PasskeyLink"
+        android:layout_marginTop="4dp"
+        android:text="@string/use_passkey" />
+
+    <TextView
+        android:id="@+id/confirm_error"
+        style="@style/FormError" />
+</LinearLayout>

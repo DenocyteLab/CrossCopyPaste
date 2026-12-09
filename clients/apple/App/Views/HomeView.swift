@@ -6,6 +6,8 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var premiumSoon = false
+    /// The Account page, from the account menu.
+    @State private var showingAccount = false
 
     var body: some View {
         NavigationStack {
@@ -56,6 +58,7 @@ struct HomeView: View {
             .navigationTitle("Cross Copy Paste")
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.check() }
+            .navigationDestination(isPresented: $showingAccount) { AccountView() }
         }
         .modifier(PremiumSoon(shown: $premiumSoon))
     }
@@ -70,7 +73,7 @@ struct HomeView: View {
                     .accessibilityAddTraits(.isHeader)
                 if model.isCloud, let account = model.state.setup?.account {
                     Spacer(minLength: 0)
-                    AccountButton(account: account)
+                    AccountButton(account: account) { showingAccount = true }
                 }
             }
             StatusLine()
@@ -459,17 +462,16 @@ private struct TrailingIconLabelStyle: LabelStyle {
     }
 }
 
-/// The profile icon, and its menu: who's signed in, the plan, the account's
-/// page, signing out, deleting.
+/// The profile icon, and its menu: who's signed in, the plan, the Account
+/// page and signing out.
 private struct AccountButton: View {
     let account: AccountInfo
+    /// Opens the Account page.
+    let openAccount: () -> Void
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @State private var open = false
-    /// What was chosen, done once the menu is gone: an alert can't show over it.
+    /// What was chosen, done once the menu is gone: nothing can show over it.
     @State private var chosen: (() -> Void)?
-    @State private var deleting = false
-    @State private var password = ""
 
     var body: some View {
         Button {
@@ -499,17 +501,6 @@ private struct AccountButton: View {
                     chosen = nil
                 }
         }
-        .alert("Delete Account?", isPresented: $deleting) {
-            SecureField("Password", text: $password)
-            Button("Delete", role: .destructive) {
-                let typed = password
-                password = ""
-                Task { await model.deleteAccount(password: typed) }
-            }
-            Button("Cancel", role: .cancel) { password = "" }
-        } message: {
-            Text("Your account goes at once, with its devices. It can't be undone. Enter your password to confirm.")
-        }
     }
 
     private var menu: some View {
@@ -529,13 +520,8 @@ private struct AccountButton: View {
             .padding(.vertical, 12)
             .accessibilityElement(children: .combine)
             RowDivider(inset: 18).padding(.trailing, 18)
-            row("Manage Account", icon: "arrow.up.right.square") { openURL(CloudActions.page("/account")) }
+            row("Account", icon: "person", action: openAccount)
             row("Sign Out", icon: "rectangle.portrait.and.arrow.right") { Task { await model.signOut() } }
-            RowDivider(inset: 18).padding(.trailing, 18)
-            row("Delete Account…", icon: "trash", tint: .brandBad) {
-                password = ""
-                deleting = true
-            }
         }
         .padding(.vertical, 6)
         .frame(width: 270)

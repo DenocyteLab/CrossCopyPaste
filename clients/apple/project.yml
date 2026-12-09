@@ -14,10 +14,10 @@ configFiles:
   Release: Config/Project.xcconfig
 settings:
   base:
-    MARKETING_VERSION: 0.5.3
+    MARKETING_VERSION: 0.5.4
     # Like Android's versionCode (scripts/bump-version.sh); a TestFlight or Mac
     # download build adds its own number (scripts/app-store-build.sh, mac-build.sh).
-    CURRENT_PROJECT_VERSION: 5030000
+    CURRENT_PROJECT_VERSION: 5040000
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     DEVELOPMENT_TEAM: $(CCOPY_TEAM_ID)

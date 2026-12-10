@@ -199,6 +199,8 @@ final class AppModel {
             }
             state = s
             status = .ready
+        } catch is CancellationError {
+            // Stopped waiting (the app went away): nothing to show.
         } catch let error as AppError {
             status = .problem(error)
         } catch {
@@ -276,6 +278,8 @@ final class AppModel {
             reload()
             status = .ready
             show(Banner(title: outcome.title, detail: outcome.detail))
+        } catch is CancellationError {
+            // Stopped waiting: nothing to show.
         } catch {
             showError(error)
         }

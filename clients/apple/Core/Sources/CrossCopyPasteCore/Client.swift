@@ -131,6 +131,8 @@ public struct Client: Sendable {
     /// Nil: the system decides, as for a public certificate.
     public let ca: Data?
     let session: URLSession
+    /// For sending and receiving a clip, which may take longer (`clipTimeout`).
+    let clipSession: URLSession
     /// Hears whether each request reached the server, if set: the apps'.
     let reports: ProblemReports?
 
@@ -142,7 +144,8 @@ public struct Client: Sendable {
         self.app = app
         self.name = name
         self.ca = ca
-        self.session = session ?? ca.map(Self.trustingSession) ?? Self.systemSession
+        self.session = session ?? ca.map { Self.trustingSession($0) } ?? Self.systemSession
+        self.clipSession = session ?? ca.map { Self.trustingSession($0, clips: true) } ?? Self.systemClipSession
         self.reports = reports
     }
 
@@ -339,8 +342,34 @@ public struct Client: Sendable {
     /// server can't fill this device's memory.
     static let maxAnswer = 24 << 20
 
-    /// `session.data(for:)`, but no more than `limit` bytes of it.
+    /// How long a request may take: `quietTimeout` without a byte from the
+    /// server (which covers connecting), `wholeTimeout` in all, or
+    /// `clipTimeout` to send or receive a clip. No request waits on the
+    /// server on purpose, so a longer wait means it can't be reached.
+    static let quietTimeout: TimeInterval = 8
+    static let wholeTimeout: TimeInterval = 15
+    static let clipTimeout: TimeInterval = 30
+
+    /// A session configuration with those limits.
+    static func limited(_ configuration: URLSessionConfiguration, clips: Bool = false) -> URLSessionConfiguration {
+        configuration.timeoutIntervalForRequest = quietTimeout
+        configuration.timeoutIntervalForResource = clips ? clipTimeout : wholeTimeout
+        return configuration
+    }
+
+    /// `session.data(for:)`, but no more than `limit` bytes of it. A request
+    /// that's safe to repeat (GET) is tried once more at once if the
+    /// connection was dropped: iOS closes an app's connections while it's in
+    /// the background, and the first request after reuses one.
     static func fetch(_ request: URLRequest, with session: URLSession, limit: Int = maxAnswer) async throws -> (Data, URLResponse) {
+        do {
+            return try await fetchOnce(request, with: session, limit: limit)
+        } catch let error as URLError where error.code == .networkConnectionLost && (request.httpMethod ?? "GET") == "GET" {
+            return try await fetchOnce(request, with: session, limit: limit)
+        }
+    }
+
+    private static func fetchOnce(_ request: URLRequest, with session: URLSession, limit: Int) async throws -> (Data, URLResponse) {
         let tooLong = AppError.message("The server's answer wasn't what this app expects.")
         #if canImport(FoundationNetworking)
         let (data, response) = try await session.data(for: request)
@@ -372,7 +401,7 @@ public struct Client: Sendable {
     /// code that isn't right).
     func call(_ method: String, _ path: String, body: Data? = nil, known: [Int: AppError] = [:], ownWords: Set<Int> = []) async throws -> Data {
         guard let url = URL(string: server.absoluteString + path) else { throw AppError.message("The server address isn't valid.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.quietTimeout)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(app, forHTTPHeaderField: "X-Ccopy-App")
@@ -389,8 +418,11 @@ public struct Client: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.fetch(request, with: session)
+            (data, response) = try await Self.fetch(request, with: path.hasPrefix("/clip") ? clipSession : session)
         } catch let error as URLError {
+            // Cancelled (the app or a screen stopped waiting): not a server
+            // that can't be reached, and nothing to show.
+            if error.code == .cancelled { throw CancellationError() }
             let described = describe(error)
             if case .unreachable = described { _ = reports?.reached(false) }
             throw described
@@ -510,7 +542,7 @@ public struct Client: Sendable {
     /// connection: its fingerprint has to be checked before trusting it.
     static func fetchCA(server: URL) async throws -> Data {
         guard let url = URL(string: server.absoluteString + "/ca.crt") else { throw AppError.message("The server address isn't valid.") }
-        let session = URLSession(configuration: .ephemeral, delegate: ServerTrust(.unchecked), delegateQueue: nil)
+        let session = URLSession(configuration: limited(.ephemeral), delegate: ServerTrust(.unchecked), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let data: Data
         let response: URLResponse
@@ -535,21 +567,25 @@ public struct Client: Sendable {
     }
 
     private static let sessions = SessionCache()
+    private static let clipSessions = SessionCache()
 
     /// The system's trust, as for a public certificate (Cross Copy Paste
-    /// Cloud's).
-    static let systemSession = URLSession(configuration: .default, delegate: ServerTrust(.system), delegateQueue: nil)
+    /// Cloud's); and the same for clips.
+    static let systemSession = URLSession(configuration: limited(.default), delegate: ServerTrust(.system), delegateQueue: nil)
+    static let systemClipSession = URLSession(configuration: limited(.default, clips: true), delegate: ServerTrust(.system), delegateQueue: nil)
 
-    /// One session per trusted CA, which accepts the server only if its
-    /// certificate was issued by that CA (for the server's address).
-    private static func trustingSession(_ ca: Data) -> URLSession {
-        sessions.session(for: ca) {
-            URLSession(configuration: .default, delegate: ServerTrust(ServerTrust.Mode(trusting: ca)), delegateQueue: nil)
+    /// One session per trusted CA (and one for clips), which accepts the
+    /// server only if its certificate was issued by that CA (for the
+    /// server's address).
+    private static func trustingSession(_ ca: Data, clips: Bool = false) -> URLSession {
+        (clips ? clipSessions : sessions).session(for: ca) {
+            URLSession(configuration: limited(.default, clips: clips), delegate: ServerTrust(ServerTrust.Mode(trusting: ca)), delegateQueue: nil)
         }
     }
     #else
     static var systemSession: URLSession { .shared }
-    private static func trustingSession(_ ca: Data) -> URLSession { .shared }
+    static var systemClipSession: URLSession { .shared }
+    private static func trustingSession(_ ca: Data, clips: Bool = false) -> URLSession { .shared }
     #endif
 }
 

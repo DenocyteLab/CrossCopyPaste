@@ -131,7 +131,7 @@ class ServerClient(
     private val onReach: ((Boolean) -> Unit)? = null,
     /** The plan's clip size as last heard ([DeviceInfo.clipBytes]); 0 if not known. */
     private val clipBytes: Long = 0,
-    /** The longest a request may take, start to end, in ms ([DEADLINE]); clips get four times as long. */
+    /** The longest a request may take, start to end, in ms ([DEADLINE]); sending or receiving a clip, twice that. */
     private val deadline: Long = DEADLINE,
 ) {
     private val base: String = normalizeUrl(serverUrl) ?: throw AppException("The server address should look like https://clips.example.com")
@@ -259,17 +259,36 @@ class ServerClient(
      * others ([Clips] does one thing at a time).
      */
     fun request(method: String, path: String, json: String? = null, bearer: String = token): Response {
+        try {
+            val response = try {
+                attempt(method, path, json, bearer)
+            } catch (e: IOException) {
+                // A dropped connection (one reused after it went stale): a
+                // request that's safe to repeat goes once more, at once.
+                if (method == "GET" && dropped(e)) attempt(method, path, json, bearer) else throw e
+            }
+            onReach?.invoke(true)
+            return response
+        } catch (e: IOException) {
+            val err = describe(e)
+            if (err.kind == AppException.Kind.UNREACHABLE) onReach?.invoke(false)
+            throw err
+        }
+    }
+
+    /** One try of [request]: [CONNECT_TIMEOUT] to connect, [QUIET_TIMEOUT] without a byte, the [deadline] in all (twice that for a clip). */
+    private fun attempt(method: String, path: String, json: String?, bearer: String): Response {
         val conn = URI(base + path).toURL().openConnection(Proxy.NO_PROXY) as HttpsURLConnection
         val clip = path == "/clip"
         val timedOut = AtomicBoolean(false)
         val timer = DEADLINES.schedule({
             timedOut.set(true)
             conn.disconnect() // the read or write under way fails at once
-        }, if (clip) deadline * 4 else deadline, TimeUnit.MILLISECONDS)
+        }, if (clip) deadline * 2 else deadline, TimeUnit.MILLISECONDS)
         try {
             sockets?.let { conn.sslSocketFactory = it }
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 20_000
+            conn.connectTimeout = CONNECT_TIMEOUT
+            conn.readTimeout = QUIET_TIMEOUT
             conn.instanceFollowRedirects = false
             conn.useCaches = false
             conn.requestMethod = method
@@ -285,18 +304,27 @@ class ServerClient(
                 conn.outputStream.use { it.write(bytes) }
             }
             val code = conn.responseCode
-            onReach?.invoke(true)
             val stream: InputStream? = if (code >= 400) conn.errorStream else if (code == 204) null else conn.inputStream
             val body = stream?.use { readLimited(it, answerLimit(code, method, clip)) } ?: ByteArray(0)
             return Response(code, body)
         } catch (e: IOException) {
-            val err = describe(if (timedOut.get()) SocketTimeoutException("no answer within the deadline") else e)
-            if (err.kind == AppException.Kind.UNREACHABLE) onReach?.invoke(false)
-            throw err
+            throw if (timedOut.get()) SocketTimeoutException("no answer within the deadline") else e
         } finally {
             timer.cancel(false)
             conn.disconnect()
         }
+    }
+
+    /**
+     * Whether a request failed because its connection dropped (reset, closed
+     * or cut short), as one reused after it went stale does: then one more try
+     * at once can work. Not a timeout, a refused connection or no route.
+     */
+    private fun dropped(e: IOException): Boolean {
+        if (e is SocketTimeoutException || e is ConnectException || e is NoRouteToHostException) return false
+        val text = (e.message ?: "").lowercase()
+        return e is java.io.EOFException || e is java.net.SocketException ||
+            "unexpected end of stream" in text || "connection reset" in text || "broken pipe" in text
     }
 
     /**
@@ -415,8 +443,12 @@ class ServerClient(
          */
         val APP: String = "android/" + BuildConfig.VERSION_NAME
 
-        /** The longest a request may take, start to end ([request]): signing in and the rest are small. */
-        const val DEADLINE = 30_000L
+        /** The longest a request may take, start to end ([request]): every request is small and answered at once. A clip gets twice as long (30 s). */
+        const val DEADLINE = 15_000L
+
+        /** How long connecting may take, and how long the server may go without sending a byte. */
+        const val CONNECT_TIMEOUT = 8_000
+        const val QUIET_TIMEOUT = 8_000
 
         /** Ends requests that run past their deadline. One thread, which only ever closes connections. */
         private val DEADLINES = Executors.newSingleThreadScheduledExecutor { Thread(it, "request deadlines").apply { isDaemon = true } }

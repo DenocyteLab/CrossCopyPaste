@@ -7,13 +7,20 @@ import java.util.concurrent.Executors
 /**
  * Problem reports: when something goes wrong here, the server hears what kind
  * of problem it was (never what was copied), unless the account turned them
- * off on its Account page. At most one of each kind every 10 minutes. A spell
- * without the server is reported once it can be reached again.
+ * off on its Account page. At most one of each kind every 10 minutes. An
+ * outage (two or more requests in a row that couldn't reach the server) is
+ * reported once it can be reached again; a single failed request isn't.
  */
 object Reports {
     private const val PREFS = "reports"
     private const val KEY_ON = "on"
-    private const val KEY_OFFLINE = "offline"
+    private const val KEY_OFFLINE = "offline" // before outages counted: removed when one ends
+    private const val KEY_FIRST = "offline_first"
+    private const val KEY_LAST = "offline_last"
+    private const val KEY_COUNT = "offline_count"
+
+    /** How many requests in a row must have failed to report it: one alone is a blip. */
+    const val OUTAGE_TRIES = 2
     private const val GAP = 10 * 60_000L
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -41,13 +48,21 @@ object Reports {
         }
     }
 
-    /** A request reached the server ([ok]), or couldn't. */
-    fun reached(context: Context, ok: Boolean) {
+    /** A request reached the server ([ok]), or couldn't. When a spell without it that was an outage ([OUTAGE_TRIES]) ends, it's reported. */
+    @Synchronized
+    fun reached(context: Context, ok: Boolean, now: Long = System.currentTimeMillis()) {
         val p = prefs(context)
-        val wasOffline = p.getBoolean(KEY_OFFLINE, false)
-        if (ok == !wasOffline) return
-        p.edit().putBoolean(KEY_OFFLINE, !ok).apply()
-        if (ok) problem(context, "offline")
+        val first = p.getLong(KEY_FIRST, 0)
+        if (!ok) {
+            val edit = p.edit().putLong(KEY_LAST, now)
+            if (first == 0L) edit.putLong(KEY_FIRST, now).putInt(KEY_COUNT, 1) else edit.putInt(KEY_COUNT, p.getInt(KEY_COUNT, 0) + 1)
+            edit.apply()
+            return
+        }
+        if (first == 0L) return
+        val outage = p.getInt(KEY_COUNT, 0) >= OUTAGE_TRIES
+        p.edit().remove(KEY_FIRST).remove(KEY_LAST).remove(KEY_COUNT).remove(KEY_OFFLINE).apply()
+        if (outage) problem(context, "offline")
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

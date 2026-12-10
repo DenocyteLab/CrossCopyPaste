@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -107,11 +108,15 @@ func newClient(base, token string, key, caPEM []byte) (*client, error) {
 		token: token,
 		key:   key,
 		http: &http.Client{
-			Timeout: 30 * time.Second,
+			// Every request is small and answered at once: 8 seconds to
+			// connect, 15 in all (30 to send or receive a clip: call), then
+			// the server counts as out of reach.
+			Timeout: clipTimeout,
 			Transport: &http.Transport{
 				Proxy:               http.ProxyFromEnvironment,
+				DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 				TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-				TLSHandshakeTimeout: 10 * time.Second,
+				TLSHandshakeTimeout: 8 * time.Second,
 			},
 			// Never follow a redirect anywhere with the token.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -134,7 +139,13 @@ func (c *client) do(method, path string, body any) (*http.Response, []byte, erro
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.base+path, rd)
+	limit := requestTimeout
+	if strings.HasPrefix(path, "/clip") {
+		limit = clipTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,20 +193,65 @@ func unreachable(err error) bool {
 	return errors.As(err, &dns) || errors.As(err, &op) || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
-// markOffline notes that the server couldn't be reached.
-func (c *client) markOffline() {
-	if c.offlineMark != "" && c.token != "" {
-		os.WriteFile(c.offlineMark, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
-	}
+// How long a request may take in all, and one that sends or receives a
+// clip: then the server counts as out of reach.
+const (
+	requestTimeout = 15 * time.Second
+	clipTimeout    = 30 * time.Second
+)
+
+// outageTries is how many requests in a row must have failed to report
+// it: one alone is a blip.
+const outageTries = 2
+
+// offlineSpell is what the offline mark holds: the first and last request
+// that couldn't reach the server, and how many couldn't.
+type offlineSpell struct {
+	First, Last time.Time
+	Count       int
 }
 
-// backOnline reports that the server couldn't be reached before, if it
-// couldn't, now that it can.
-func (c *client) backOnline() {
-	if c.offlineMark == "" || os.Remove(c.offlineMark) != nil {
+// readSpell reads the offline mark; ok is false if there's none. A mark that
+// can't be read (an older one, or damaged) is a spell with nothing known.
+func readSpell(path string) (s offlineSpell, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return offlineSpell{}, false
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return offlineSpell{}, true
+	}
+	return s, true
+}
+
+// markOffline notes that the server couldn't be reached.
+func (c *client) markOffline() {
+	if c.offlineMark == "" || c.token == "" {
 		return
 	}
-	c.report("offline")
+	now := time.Now().UTC()
+	s, _ := readSpell(c.offlineMark)
+	if s.Count == 0 {
+		s = offlineSpell{First: now}
+	}
+	s.Last, s.Count = now, s.Count+1
+	b, _ := json.Marshal(s)
+	os.WriteFile(c.offlineMark, append(b, '\n'), 0o600)
+}
+
+// backOnline ends a spell without the server now that it can be reached,
+// and reports it if it was an outage.
+func (c *client) backOnline() {
+	if c.offlineMark == "" {
+		return
+	}
+	s, ok := readSpell(c.offlineMark)
+	if !ok || os.Remove(c.offlineMark) != nil {
+		return
+	}
+	if s.Count >= outageTries {
+		c.report("offline")
+	}
 }
 
 // report tells the server what kind of problem happened here (never what
@@ -411,6 +467,7 @@ func fetchCA(base string) ([]byte, error) {
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyFromEnvironment,
+			DialContext:     (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // checked by its fingerprint
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

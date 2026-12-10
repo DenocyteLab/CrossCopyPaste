@@ -661,7 +661,7 @@ problem it was. It never sends anything that was copied.
 | `kind` | When |
 |---|---|
 | `decrypt-failed` | A clip couldn't be decrypted. (Not one that's only too old.) |
-| `offline` | The server couldn't be reached. Sent once it can be again. |
+| `offline` | Two or more requests in a row couldn't reach the server (a single failed one isn't sent). Sent once it can be reached again. |
 | `clipboard-failed` | The clipboard couldn't be written. |
 
 - **`os`:** the system, like `Android 17` or `Windows`, at most 60

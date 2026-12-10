@@ -38,15 +38,34 @@ public final class ProblemReports: @unchecked Sendable {
         return true
     }
 
+    /// How many requests in a row must have failed to report it: one alone
+    /// is a blip (and a dropped connection is tried again at once anyway).
+    public static let outageTries = 2
+
     /// A request reached the server, or couldn't. True when a spell without
-    /// it just ended: then report `.offline`.
-    public func reached(_ ok: Bool) -> Bool {
+    /// it just ended that was an outage (`outageTries` failed requests or
+    /// more): then report `.offline`.
+    public func reached(_ ok: Bool, now: Date = Date()) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let wasOffline = defaults.bool(forKey: "reports.offline")
-        if ok != wasOffline { return false }
-        defaults.set(!ok, forKey: "reports.offline")
-        return ok
+        let first = defaults.double(forKey: "reports.offline.first")
+        let at = now.timeIntervalSince1970
+        if !ok {
+            if first == 0 {
+                defaults.set(at, forKey: "reports.offline.first")
+                defaults.set(1, forKey: "reports.offline.count")
+            } else {
+                defaults.set(defaults.integer(forKey: "reports.offline.count") + 1, forKey: "reports.offline.count")
+            }
+            defaults.set(at, forKey: "reports.offline.last")
+            return false
+        }
+        guard first > 0 else { return false }
+        let count = defaults.integer(forKey: "reports.offline.count")
+        for key in ["reports.offline.first", "reports.offline.last", "reports.offline.count", "reports.offline"] {
+            defaults.removeObject(forKey: key)
+        }
+        return count >= Self.outageTries
     }
 
     /// Sends a report with `client`, if one is due. Never fails.

@@ -163,6 +163,8 @@ pub type Fake = std::sync::Arc<dyn Fn(&str, &str, &str, &[u8]) -> (u16, Vec<u8>)
 #[derive(Clone)]
 pub struct Client {
     agent: ureq::Agent,
+    /// For sending and receiving a clip, which may take longer: 30 seconds.
+    clip_agent: ureq::Agent,
     base: String,
     host: String,
     token: String,
@@ -202,20 +204,29 @@ impl Client {
                 .map_err(|_| Error::new(ErrorKind::Other, "The server's certificate file is damaged. Set this PC up again."))?]),
             None => RootCerts::PlatformVerifier,
         };
-        let config = ureq::Agent::config_builder()
-            .tls_config(TlsConfig::builder().root_certs(roots).build())
-            .https_only(true)
-            .http_status_as_error(false)
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(8)))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .user_agent(concat!("CrossCopyPaste-Windows/", env!("CARGO_PKG_VERSION")))
-            .build();
+        // Every request is small and answered at once: 8 seconds to connect,
+        // 15 in all (30 to send or receive a clip), then the server counts
+        // as out of reach.
+        let tls = TlsConfig::builder().root_certs(roots).build();
+        let agent = |whole: u64| {
+            ureq::Agent::new_with_config(
+                ureq::Agent::config_builder()
+                    .tls_config(tls.clone())
+                    .https_only(true)
+                    .http_status_as_error(false)
+                    .proxy(None)
+                    .max_redirects(0)
+                    .timeout_connect(Some(Duration::from_secs(8)))
+                    .timeout_global(Some(Duration::from_secs(whole)))
+                    .user_agent(concat!("CrossCopyPaste-Windows/", env!("CARGO_PKG_VERSION")))
+                    .build(),
+            )
+        };
         let base = server_url.trim_end_matches('/').to_string();
         let host = base.strip_prefix("https://").unwrap_or(&base).to_string();
         Ok(Client {
-            agent: ureq::Agent::new_with_config(config),
+            agent: agent(15),
+            clip_agent: agent(30),
             base,
             host,
             token: token.into(),
@@ -375,27 +386,34 @@ impl Client {
         let url = format!("{}{path}", self.base);
         let auth = format!("Bearer {}", self.token);
         let authed = !self.token.is_empty();
-        let result = match (method, body) {
+        let agent = if path.starts_with("/clip") { &self.clip_agent } else { &self.agent };
+        let send = |body: Option<Vec<u8>>| match (method, body) {
             ("GET", _) => {
-                let req = self.agent.get(&url).header("X-Ccopy-App", APP);
+                let req = agent.get(&url).header("X-Ccopy-App", APP);
                 if authed { req.header("Authorization", &auth).call() } else { req.call() }
             }
             ("DELETE", None) => {
-                let req = self.agent.delete(&url).header("X-Ccopy-App", APP);
+                let req = agent.delete(&url).header("X-Ccopy-App", APP);
                 if authed { req.header("Authorization", &auth).call() } else { req.call() }
             }
             (m, body) => {
                 let req = match m {
-                    "POST" => self.agent.post(&url),
-                    "PUT" => self.agent.put(&url),
-                    "DELETE" => self.agent.delete(&url).force_send_body(),
-                    _ => self.agent.patch(&url),
+                    "POST" => agent.post(&url),
+                    "PUT" => agent.put(&url),
+                    "DELETE" => agent.delete(&url).force_send_body(),
+                    _ => agent.patch(&url),
                 };
                 let req = req.header("X-Ccopy-App", APP).header("Content-Type", "application/json");
                 let req = if authed { req.header("Authorization", &auth) } else { req };
                 req.send(body.unwrap_or_default())
             }
         };
+        let mut result = send(body);
+        // A dropped connection (one reused after it went stale): a GET is
+        // safe to repeat, so it goes once more, at once.
+        if method == "GET" && matches!(&result, Err(e) if dropped(e)) {
+            result = send(None);
+        }
         let mut resp = match result {
             Ok(resp) => resp,
             Err(e) => {
@@ -488,6 +506,14 @@ impl Client {
             _ => unreachable(format!("Couldn't talk to {host}: {msg}")),
         }
     }
+}
+
+/// Whether a request failed because its connection dropped (reset, closed or
+/// cut short), as one reused after it went stale does: then one more try at
+/// once can work. Not a timeout or a refused connection.
+fn dropped(e: &ureq::Error) -> bool {
+    use std::io::ErrorKind as K;
+    matches!(e, ureq::Error::Io(io) if matches!(io.kind(), K::ConnectionReset | K::ConnectionAborted | K::UnexpectedEof | K::BrokenPipe))
 }
 
 fn yes() -> bool {

@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Problem reports: the server out of reach is reported once it's back, and
-// nothing is sent when the account has reports off.
+// Problem reports: an outage (two or more tries in a row that couldn't
+// reach the server) is reported once it's back, a single failed try isn't,
+// and nothing is sent when the account has reports off.
 func TestReportsProblems(t *testing.T) {
 	var mu sync.Mutex
 	var got []map[string]string
@@ -46,6 +47,21 @@ func TestReportsProblems(t *testing.T) {
 	}
 
 	up := &client{base: srv.URL, host: strings.TrimPrefix(srv.URL, "https://"), token: "t", http: srv.Client(), offlineMark: mark}
+
+	// One try that failed: a blip, not reported.
+	if _, err := up.call(http.MethodGet, "/clip", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a blip was reported: %v", got)
+	}
+
+	// Two tries in a row: an outage.
+	down.call(http.MethodGet, "/clip", nil)
+	down.call(http.MethodGet, "/clip", nil)
+	if s, _ := readSpell(mark); s.Count != 2 {
+		t.Fatalf("spell: %+v", s)
+	}
 	if _, err := up.call(http.MethodGet, "/clip", nil); err != nil {
 		t.Fatal(err)
 	}

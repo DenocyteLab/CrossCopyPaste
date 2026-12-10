@@ -654,7 +654,7 @@ public struct CloudAPI: Sendable {
     /// `token`: a device's own, for what it asks as one (`unlock`).
     private func request(_ method: String, _ path: String, json: [String: Any]? = nil, token: String? = nil) async throws -> (Int, Data) {
         guard let url = URL(string: server.absoluteString + path) else { throw AppError.message("The server address isn't valid.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Client.quietTimeout)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.setValue(app, forHTTPHeaderField: "X-Ccopy-App")
@@ -668,6 +668,10 @@ public struct CloudAPI: Sendable {
             return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
         } catch let error as AppError {
             throw error
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw AppError.unreachable(host: Client.host(of: server))
         }

@@ -37,13 +37,26 @@ class ReportsTest {
 
     @Test
     fun offlineIsReportedOnceItsBack() {
-        Reports.reached(app, false)
-        Reports.reached(app, false)
+        val t0 = 1_800_000_000_000L
+        Reports.reached(app, false, t0)
+        Reports.reached(app, false, t0 + 31_000)
         assertEquals("not while it's away", 0L, last("offline"))
-        Reports.reached(app, true)
+        Reports.reached(app, true, t0 + 35_000)
         assertNotEquals(0L, last("offline"))
         val first = last("offline")
-        Reports.reached(app, true)
+        Reports.reached(app, true, t0 + 36_000)
         assertEquals("only once", first, last("offline"))
+    }
+
+    @Test
+    fun aBlipIsNotAnOutage() {
+        val t0 = 1_800_000_000_000L
+        Reports.reached(app, false, t0)
+        Reports.reached(app, true, t0 + 300_000)
+        assertEquals("one try, however long", 0L, last("offline"))
+        Reports.reached(app, false, t0 + 400_000)
+        Reports.reached(app, false, t0 + 402_000)
+        Reports.reached(app, true, t0 + 403_000)
+        assertNotEquals("two tries in a row", 0L, last("offline"))
     }
 }

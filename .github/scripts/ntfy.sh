@@ -15,8 +15,9 @@ if [ -z "${NTFY_URL:-}" ] || [ -z "${NTFY_TOPIC:-}" ]; then
 fi
 args=(-H "Title: $title" -H "Priority: $priority" -H "Tags: $tags")
 [ -n "${NTFY_TOKEN:-}" ] && args+=(-H "Authorization: Bearer $NTFY_TOKEN")
-# Tapping the message, or its one button, opens the page that acts on it.
-[ -n "$url" ] && args+=(-H "Click: $url" -H "Actions: view, $button, $url")
+# Tapping the message opens it in the ntfy app, in full; its one button
+# opens the page that acts on it. (No "Click": that would skip ntfy.)
+[ -n "$url" ] && args+=(-H "Actions: view, $button, $url")
 answer=$(mktemp)
 # No curl messages, nor what answered: they can name the server.
 if status=$(curl -s -m 10 -o "$answer" -w '%{http_code}' -X POST "${NTFY_URL%/}/$NTFY_TOPIC" "${args[@]}" \

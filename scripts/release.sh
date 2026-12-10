@@ -4,21 +4,28 @@
 # token from ~/.config/ccopy/release-token, or asked for; signed with the
 # release key on this computer), and builds the next Google Play file.
 #
-#   scripts/release.sh 0.4.1            release 0.4.1
-#   scripts/release.sh 0.4.1 --dry-run  says what it would do, and does nothing
+#   scripts/release.sh                  the next version (0.5.5 -> 0.5.6), after you confirm it
+#   scripts/release.sh 0.6.0            that version (v0.6.0 works too)
+#   scripts/release.sh --dry-run        says what it would do, and does nothing
 #
 # The Cloud isn't updated here: it moves to a public release only when its
 # own release picks that release up.
 set -euo pipefail
 
-v=${1:-}
-dry=
-[ "${2:-}" = --dry-run ] && dry=yes
-if [[ ! $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-	echo "usage: $0 X.Y.Z [--dry-run]" >&2
-	exit 2
-fi
-tag=v$v
+v='' dry=''
+for arg in "$@"; do
+	case $arg in
+	--dry-run) dry=yes ;;
+	*)
+		if [[ ${arg#v} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ -z "$v" ]; then
+			v=${arg#v}
+		else
+			echo "usage: $0 [X.Y.Z] [--dry-run]" >&2
+			exit 2
+		fi
+		;;
+	esac
+done
 repo=DenocyteLab/CrossCopyPaste
 cd "$(dirname "$0")/.."
 
@@ -34,8 +41,29 @@ step() {
 [ -z "$(git status --porcelain)" ] || { echo "Commit or put away your changes first." >&2; exit 1; }
 git fetch --quiet origin master --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || { echo "master isn't the same as GitHub's: pull or push first." >&2; exit 1; }
+
+# The version: the one given, or the newest release's next patch. It must be
+# newer than every release, since a pushed tag can't be taken back (the
+# repository's tag rules).
+last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
+[ -n "$last" ] || last=v$(cat VERSION)
+picked=
+if [ -z "$v" ]; then
+	IFS=. read -r major minor patch <<<"${last#v}"
+	v=$major.$minor.$((patch + 1))
+	picked=yes
+fi
+tag=v$v
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "$tag already exists." >&2; exit 1; fi
-echo "Releasing $tag from $(git rev-parse --short HEAD) ($(git log -1 --format=%s))."
+if [ "$(printf '%s\n%s\n' "${last#v}" "$v" | sort -V | tail -1)" != "$v" ] || [ "v$v" = "$last" ]; then
+	echo "$tag isn't newer than the last release, $last." >&2
+	exit 1
+fi
+echo "Releasing $tag from $(git rev-parse --short HEAD) ($(git log -1 --format=%s)). The last release is $last."
+if [ -n "$picked" ] && [ -z "$dry" ]; then
+	read -rp "Release $tag? Type y to go on, or give the version: scripts/release.sh X.Y.Z. [y/N] " ok
+	[ "$ok" = y ] || [ "$ok" = Y ] || { echo "Nothing done."; exit 1; }
+fi
 CCOPY_PUBLIC_CHECK_REQUIRED=yes scripts/check-public.sh
 
 step "Set the version to $v" scripts/bump-version.sh "$v"

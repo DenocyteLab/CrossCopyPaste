@@ -1,6 +1,6 @@
 [package]
 name = "crosscopypaste"
-version = "0.5.5"
+version = "0.5.6"
 edition = "2024"
 description = "CrossCopyPaste tray app for Windows"
 license = "MIT" # this source; the program built from it is GPL-3.0, because of Slint (LICENSING.txt)

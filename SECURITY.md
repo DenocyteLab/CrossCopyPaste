@@ -31,13 +31,14 @@ Every release file, and the server's image, says which commit of this repository
 GitHub built it from. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify CrossCopyPaste-Setup.exe --repo DenocyteLab/CrossCopyPaste \
-  --signer-workflow DenocyteLab/CrossCopyPaste/.github/workflows/release.yml --source-ref refs/tags/v0.5.1
-gh attestation verify oci://ghcr.io/denocytelab/crosscopypaste:0.5.1 --repo DenocyteLab/CrossCopyPaste \
+gh attestation verify CrossCopyPaste-Setup-v0.5.6.exe --repo DenocyteLab/CrossCopyPaste \
+  --signer-workflow DenocyteLab/CrossCopyPaste/.github/workflows/release.yml --source-ref refs/tags/v0.5.6
+gh attestation verify oci://ghcr.io/denocytelab/crosscopypaste:0.5.6 --repo DenocyteLab/CrossCopyPaste \
   --signer-workflow DenocyteLab/CrossCopyPaste/.github/workflows/release.yml --source-ref refs/tags/v0.5.1
 ```
 
-Use the version you downloaded in place of 0.5.1. Without `--signer-workflow` and
+Use the version you downloaded in place of 0.5.6 (the installer, APK and Mac app
+have it in their names). Without `--signer-workflow` and
 `--source-ref`, any build of this repository would pass, not only a release.
 
 `SHA256SUMS.txt.sig` is signed with a key that isn't on GitHub. `ccopy update` checks

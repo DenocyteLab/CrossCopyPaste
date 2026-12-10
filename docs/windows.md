@@ -10,7 +10,8 @@ this PC before they're sent, and decrypted on it when they arrive.
 
 ## Install
 
-Download **`CrossCopyPaste-Setup.exe`** from the
+Download the installer, **`CrossCopyPaste-Setup-v<version>.exe`** (like
+`CrossCopyPaste-Setup-v0.5.6.exe`), from the
 [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest) and run it.
 The installer isn't code-signed yet, so SmartScreen may warn: click **More info → Run anyway**.
 

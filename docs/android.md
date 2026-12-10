@@ -10,7 +10,8 @@ password hashing (Argon2id) and signing that Android doesn't have built in.
 
 ## Install
 
-1. Download the APK from the [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest)
+1. Download the APK, **`CrossCopyPaste-v<version>.apk`** (like `CrossCopyPaste-v0.5.6.apk`),
+   from the [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest)
    on your phone and open it. Allow your browser or file manager to install
    apps when asked.
 2. Open **Cross Copy Paste**: **Create account** or **Sign in** to Cross Copy

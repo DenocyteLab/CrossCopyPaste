@@ -62,10 +62,10 @@ echo "Checking the files…"
 # (release.yml), and so does the Mac app while Apple's secrets aren't set. Only
 # part of one means something went wrong.
 declare -A part_files=(
-	[Windows]="CrossCopyPaste-Setup.exe crosscopypaste.exe licenses.txt"
-	[Android]="CrossCopyPaste.apk"
+	[Windows]="CrossCopyPaste-Setup-$tag.exe crosscopypaste.exe licenses.txt"
+	[Android]="CrossCopyPaste-$tag.apk"
 	[ccopy]="ccopy-linux-amd64 ccopy-linux-arm64 ccopy-macos-amd64 ccopy-macos-arm64"
-	[Mac]="CrossCopyPaste.dmg"
+	[Mac]="CrossCopyPaste-$tag.dmg"
 )
 want="SHA256SUMS.txt" left_out=""
 for p in Windows Android ccopy Mac; do
@@ -120,13 +120,15 @@ base64 -w 0 "$dir/sig" >"$dir/SHA256SUMS.txt.sig"
 
 echo
 echo "Built from ${commit:0:7}: $(git log -1 --format=%s "$commit")"
-# The website links to each download as the latest release's file, and ccopy
-# updates from it: what's left out isn't there until a release has it again.
+# The website links to the release the Cloud is pinned to (its own
+# scripts/release.sh --pin, which won't pin one that lacks a download it links).
+# ccopy updates from the latest release, and the install commands download
+# from it: what's left out isn't there until a release has it again.
 for p in $left_out; do
 	case $p in
-	Windows) echo "Left out: the website's Windows download finds nothing until a release has it again." ;;
-	Android) echo "Left out: the website's Android download (the APK) finds nothing until a release has it again." ;;
-	ccopy) echo "Left out: the website's ccopy downloads, and ccopy update, find nothing until a release has them again." ;;
+	Windows) echo "Left out: the Windows app. The website keeps offering the version the Cloud is pinned to; the Cloud's --pin won't move to $tag." ;;
+	Android) echo "Left out: the APK. The website keeps offering the version the Cloud is pinned to; the Cloud's --pin won't move to $tag." ;;
+	ccopy) echo "Left out: ccopy. ccopy update, and the install commands in the guides, find nothing until a release has it again." ;;
 	Mac) echo "Left out: the Mac app (the website doesn't link it yet)." ;;
 	image) echo "Left out: the server image. Self-hosted servers keep the one they have (:latest doesn't move)." ;;
 	esac

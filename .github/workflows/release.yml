@@ -543,9 +543,15 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts && cd artifacts
           shopt -s nullglob
-          # Names that stay the same, for the website's links.
-          for f in CrossCopyPaste-Setup-*.exe; do mv "$f" CrossCopyPaste-Setup.exe; done
-          if [ -e "CrossCopyPaste-${GITHUB_REF_NAME}.apk" ]; then mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk; fi
+          # The installer, the APK and the Mac app say their version:
+          # CrossCopyPaste-Setup-v0.5.5.exe, CrossCopyPaste-v0.5.5.apk,
+          # CrossCopyPaste-v0.5.5.dmg. The portable crosscopypaste.exe and the
+          # ccopy files keep one name, which ccopy update and the install
+          # commands (releases/latest/download/…) rely on.
+          for f in CrossCopyPaste-Setup-*.exe; do
+            [ "$f" = "CrossCopyPaste-Setup-${GITHUB_REF_NAME}.exe" ] || mv "$f" "CrossCopyPaste-Setup-${GITHUB_REF_NAME}.exe"
+          done
+          if [ -e CrossCopyPaste.dmg ]; then mv CrossCopyPaste.dmg "CrossCopyPaste-${GITHUB_REF_NAME}.dmg"; fi
           files=(*)
           if [ ${#files[@]} -gt 0 ]; then
             sha256sum -- "${files[@]}" > SHA256SUMS.txt

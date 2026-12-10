@@ -161,7 +161,7 @@ final class AppModel {
 
     /// Reads a setup code from the clipboard; false if there isn't one.
     func pasteSetupCode() -> Bool {
-        guard let code = SetupCode.parse(UIPasteboard.general.string) else { return false }
+        guard let code = SetupCode.parse(Clipboard.text()) else { return false }
         joining = code
         return true
     }
@@ -207,7 +207,7 @@ final class AppModel {
     }
 
     func send() async {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+        guard let text = Clipboard.text(), !text.isEmpty else {
             show(Banner(title: "Nothing to send", detail: "The clipboard doesn't contain any text.", ok: false))
             return
         }

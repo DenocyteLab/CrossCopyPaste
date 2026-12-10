@@ -8,6 +8,9 @@ struct QuickAccessView: View {
     }
 
     var scrollTo: Topic?
+    /// Settings lists Paste from Other Apps only once iOS has asked, so the
+    /// guide to it waits for the first send (Clipboard).
+    @AppStorage(Clipboard.readMark) private var readClipboard = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -18,8 +21,10 @@ struct QuickAccessView: View {
                         .foregroundStyle(Color.brandSecondary)
                         .padding(.horizontal, 4)
 
-                    PasteGuide()
-                        .id(Topic.paste)
+                    if readClipboard {
+                        PasteGuide()
+                            .id(Topic.paste)
+                    }
 
                     GuideCard(title: "Control Center", icon: "switch.2", tint: .brandAccent) {
                         Text("Open Control Center, tap **+**, then **Add a Control**. Search for Cross Copy Paste and add both:")
@@ -116,8 +121,6 @@ private struct PasteGuide: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
             .buttonStyle(CapsuleButtonStyle())
-            Text("Don’t see it there? Send a clip once, then look again.")
-                .font(.footnote)
         }
     }
 

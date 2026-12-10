@@ -158,12 +158,14 @@ shortcut's iCloud link: set `CCOPY_SHORTCUT_LINK` in `Config/Signing.xcconfig`
 (see the example file). A shared shortcut names the app by its bundle ID, so
 the link only works with the ID it was made with.
 
-Sending reads the clipboard, so your iPhone asks first each time. To stop that:
+Sending reads the clipboard, so your iPhone asks first each time. Once you've
+sent a clip, you can stop that (your iPhone only offers the setting after it
+has asked once):
 
 1. Open **Stop the paste question** under **Quick access** in the app, and tap
-   **Open Settings**. (Or go to **Settings › Apps › Cross Copy Paste**.)
-2. Tap **Paste from Other Apps**, and choose **Allow**. It's only there once you
-   have sent a clip.
+   **Open Settings**. (Or go to **Settings › Apps › Cross Copy Paste**.) It
+   appears in the app after your first send.
+2. Tap **Paste from Other Apps**, and choose **Allow**.
 
 **Keep clips on this iPhone** (on by default) marks received clips as local
 only, so they don't sync to your other Apple devices through Universal

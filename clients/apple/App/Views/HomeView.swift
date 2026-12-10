@@ -561,10 +561,15 @@ private struct AccountButton: View {
 }
 
 private struct QuickAccessSection: View {
+    /// The paste guide waits for the first send: see Clipboard.
+    @AppStorage(Clipboard.readMark) private var readClipboard = false
+
     var body: some View {
         CardSection(title: "Quick access") {
-            link("Stop the paste question", icon: "doc.on.clipboard", tint: .brandAccent, foreground: .brandOnAccent, to: .paste)
-            RowDivider()
+            if readClipboard {
+                link("Stop the paste question", icon: "doc.on.clipboard", tint: .brandAccent, foreground: .brandOnAccent, to: .paste)
+                RowDivider()
+            }
             link("Control Center & Action button", icon: "switch.2", tint: .brandAccent, foreground: .brandOnAccent, to: .controls)
             RowDivider()
             link("Back Tap", icon: "hand.tap", tint: Color(light: 0xFDD24A, dark: 0xFDD24A), foreground: .brandOnAccent, to: .backTap)

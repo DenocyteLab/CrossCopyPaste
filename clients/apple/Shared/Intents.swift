@@ -72,7 +72,7 @@ struct SendClipboardIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+        guard let text = Clipboard.text(), !text.isEmpty else {
             let error = AppError.message("The clipboard doesn't contain any text.")
             ClipEvents.post(.failure(error))
             throw ClipIntentError(error)

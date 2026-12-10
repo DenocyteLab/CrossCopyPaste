@@ -49,6 +49,11 @@ jobs:
           openssl pkeyutl -verify -rawin -pubin -inkey release-key.pem -in signed -sigfile sig > /dev/null ||
             { echo "::error::$TAG isn't signed with the release key"; exit 1; }
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crosscopypaste"
+          # A release made with IMAGE_RELEASE off has no image: :latest stays.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body | grep -qx -- '- The server image'; then
+            echo "::notice::$TAG has no server image (IMAGE_RELEASE was off): :latest stays where it is"
+            exit 0
+          fi
           digest=$(docker buildx imagetools inspect "$image:$v" --format '{{.Manifest.Digest}}')
           gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG"

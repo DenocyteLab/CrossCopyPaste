@@ -58,13 +58,31 @@ gh release download "$tag" --repo "$repo" --dir "$dir"
 rm -f "$dir/SHA256SUMS.txt.sig"
 
 echo "Checking the files…"
-want="CrossCopyPaste-Setup.exe CrossCopyPaste.apk CrossCopyPaste.dmg SHA256SUMS.txt ccopy-linux-amd64 ccopy-linux-arm64 ccopy-macos-amd64 ccopy-macos-arm64 crosscopypaste.exe licenses.txt"
-# Until the release environment has Apple's secrets, a release has no Mac app
-# (release.yml, mac-ready).
-if [ ! -e "$dir/CrossCopyPaste.dmg" ]; then
-	want=${want/CrossCopyPaste.dmg /}
-	echo "  (no Mac app in this release: its signing secrets aren't set yet)"
-fi
+# Each part comes whole or not at all: its *_RELEASE variable off leaves it out
+# (release.yml), and so does the Mac app while Apple's secrets aren't set. Only
+# part of one means something went wrong.
+declare -A part_files=(
+	[Windows]="CrossCopyPaste-Setup.exe crosscopypaste.exe licenses.txt"
+	[Android]="CrossCopyPaste.apk"
+	[ccopy]="ccopy-linux-amd64 ccopy-linux-arm64 ccopy-macos-amd64 ccopy-macos-arm64"
+	[Mac]="CrossCopyPaste.dmg"
+)
+want="SHA256SUMS.txt" left_out=""
+for p in Windows Android ccopy Mac; do
+	have=0 all=0
+	for f in ${part_files[$p]}; do
+		all=$((all + 1))
+		if [ -e "$dir/$f" ]; then have=$((have + 1)); fi
+	done
+	if [ "$have" = "$all" ]; then
+		want="$want ${part_files[$p]}"
+	elif [ "$have" = 0 ]; then
+		left_out="$left_out $p"
+		echo "  (no $p in this release)"
+	else
+		fail "The draft has only some of the $p files."
+	fi
+done
 got=$(cd "$dir" && for f in *; do echo "$f"; done | LC_ALL=C sort | paste -sd' ')
 [ "$got" = "$(tr ' ' '\n' <<<"$want" | LC_ALL=C sort | paste -sd' ')" ] || fail "The draft has: $got
 instead of: $want"
@@ -84,8 +102,14 @@ for f in "$dir"/*; do
 	built_here "$f" || fail "$name wasn't built from $tag."
 	echo "  $name"
 done
-built_here "oci://ghcr.io/denocytelab/crosscopypaste:${tag#v}" || fail "The server image wasn't built from $tag."
-echo "  the server image"
+# IMAGE_RELEASE off: no image, and the draft's notes say so (release.yml).
+if gh release view "$tag" --repo "$repo" --json body --jq .body | grep -qx -- '- The server image'; then
+	left_out="$left_out image"
+	echo "  (no server image in this release)"
+else
+	built_here "oci://ghcr.io/denocytelab/crosscopypaste:${tag#v}" || fail "The server image wasn't built from $tag."
+	echo "  the server image"
+fi
 
 # What's signed says which release it is: an old list can't pass for a new one.
 { printf 'Cross Copy Paste release %s\n' "$tag" && cat "$dir/SHA256SUMS.txt"; } >"$dir/signed"
@@ -96,6 +120,17 @@ base64 -w 0 "$dir/sig" >"$dir/SHA256SUMS.txt.sig"
 
 echo
 echo "Built from ${commit:0:7}: $(git log -1 --format=%s "$commit")"
+# The website links to each download as the latest release's file, and ccopy
+# updates from it: what's left out isn't there until a release has it again.
+for p in $left_out; do
+	case $p in
+	Windows) echo "Left out: the website's Windows download finds nothing until a release has it again." ;;
+	Android) echo "Left out: the website's Android download (the APK) finds nothing until a release has it again." ;;
+	ccopy) echo "Left out: the website's ccopy downloads, and ccopy update, find nothing until a release has them again." ;;
+	Mac) echo "Left out: the Mac app (the website doesn't link it yet)." ;;
+	image) echo "Left out: the server image. Self-hosted servers keep the one they have (:latest doesn't move)." ;;
+	esac
+done
 read -r -p "Publish $tag? [y/N] " answer
 [[ $answer = [yY] ]] || fail "All right."
 gh release upload "$tag" --repo "$repo" --clobber "$dir/SHA256SUMS.txt.sig"

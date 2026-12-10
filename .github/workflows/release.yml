@@ -16,6 +16,15 @@
 # profile, base64), and an App Store Connect API key: APPLE_API_KEY (the .p8,
 # base64), APPLE_API_KEY_ID, APPLE_API_ISSUER_ID. mac-build builds without
 # them; sign-mac signs with Apple's own tools only, like sign-android.
+#
+# Leaving a part out: the repository variables (Settings › Secrets and
+# variables › Actions › Variables) WINDOWS_RELEASE, ANDROID_RELEASE,
+# CLI_RELEASE, MAC_RELEASE and IMAGE_RELEASE, set to "off", leave out the
+# Windows app (with licenses.txt), the Android APK, ccopy, the Mac app or the
+# server image. Unset or anything else: in. A release can't take files once
+# published, so a part left out comes with the next one; meanwhile the
+# website's "latest" download links for it find nothing
+# (scripts/publish-release.sh says so before publishing).
 name: Release
 
 on:
@@ -29,7 +38,43 @@ jobs:
   check-version:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Which parts this release has ("yes" or "no"), from the *_RELEASE
+    # variables: the jobs below skip what's "no".
+    outputs:
+      windows: ${{ steps.parts.outputs.windows }}
+      cli: ${{ steps.parts.outputs.cli }}
+      android: ${{ steps.parts.outputs.android }}
+      mac: ${{ steps.parts.outputs.mac }}
+      image: ${{ steps.parts.outputs.image }}
     steps:
+      - id: parts
+        name: Which parts this release has
+        env:
+          WINDOWS_RELEASE: ${{ vars.WINDOWS_RELEASE }}
+          CLI_RELEASE: ${{ vars.CLI_RELEASE }}
+          ANDROID_RELEASE: ${{ vars.ANDROID_RELEASE }}
+          MAC_RELEASE: ${{ vars.MAC_RELEASE }}
+          IMAGE_RELEASE: ${{ vars.IMAGE_RELEASE }}
+        run: |
+          set -euo pipefail
+          on=0
+          for part in windows cli android mac image; do
+            name=${part^^}_RELEASE
+            value=${!name}
+            value=${value//[[:space:]]/}
+            case "${value,,}" in
+              "" | on | true)
+                echo "$part=yes" >> "$GITHUB_OUTPUT"
+                on=$((on + 1)) ;;
+              off | false)
+                echo "$part=no" >> "$GITHUB_OUTPUT"
+                echo "::warning::This release leaves out $part: the variable $name is $value" ;;
+              *)
+                echo "::error::The variable $name is '$value': set it to on, off, true or false, or delete it"
+                exit 1 ;;
+            esac
+          done
+          [ "$on" -gt 0 ] || { echo "::error::Every *_RELEASE variable is off: there's nothing to release"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -71,6 +116,7 @@ jobs:
 
   windows:
     needs: check-version
+    if: needs.check-version.outputs.windows == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -89,6 +135,7 @@ jobs:
 
   cli:
     needs: check-version
+    if: needs.check-version.outputs.cli == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -104,6 +151,7 @@ jobs:
 
   android:
     needs: check-version
+    if: needs.check-version.outputs.android == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -187,8 +235,16 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          # MAC_RELEASE off (check-version) leaves the Mac app out, secrets
+          # or not: say while Apple's notary service is slow.
+          MAC_PART: ${{ needs.check-version.outputs.mac }}
         run: |
           set -euo pipefail
+          if [ "$MAC_PART" = no ]; then
+            echo "::warning::No Mac app in this release: the MAC_RELEASE variable is off"
+            echo ready=no >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           have=0 missing=""
           for name in APPLE_DEVELOPER_ID_P12 APPLE_DEVELOPER_ID_PASSWORD APPLE_MAC_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
             if [ -n "${!name}" ]; then have=$((have + 1)); else missing="$missing $name"; fi
@@ -388,16 +444,28 @@ jobs:
           path: dist/CrossCopyPaste.dmg
           if-no-files-found: error
 
-  # Only once everything else is built: a failed release leaves no image. Each
-  # result is named, since a job after a failed one is "skipped", not
-  # "failure". sign-mac alone may be skipped, and only while the Apple secrets
-  # aren't set (mac-ready).
-  image:
-    needs: [test, windows, cli, sign-android, mac-ready, sign-mac]
+  # Everything this release has is built and signed. Each result is named,
+  # since a job after a failed one is "skipped", not "failure": a part may be
+  # skipped only when it's off (check-version), and sign-mac also while the
+  # Apple secrets aren't set (mac-ready).
+  built:
+    needs: [check-version, test, windows, cli, sign-android, mac-ready, sign-mac]
     if: >-
-      ${{ !cancelled() && needs.test.result == 'success' && needs.windows.result == 'success'
-      && needs.cli.result == 'success' && needs.sign-android.result == 'success' && needs.mac-ready.result == 'success'
+      ${{ !cancelled() && needs.test.result == 'success'
+      && (needs.windows.result == 'success' || needs.check-version.outputs.windows == 'no')
+      && (needs.cli.result == 'success' || needs.check-version.outputs.cli == 'no')
+      && (needs.sign-android.result == 'success' || needs.check-version.outputs.android == 'no')
+      && needs.mac-ready.result == 'success'
       && (needs.sign-mac.result == 'success' || needs.mac-ready.outputs.ready == 'no') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Everything this release has is built."
+
+  # Only once everything else is built: a failed release leaves no image.
+  image:
+    needs: [check-version, built]
+    if: ${{ !cancelled() && needs.built.result == 'success' && needs.check-version.outputs.image == 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -444,10 +512,12 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
 
   release:
-    needs: image
-    # Not success(): that also wants every job before image, and the Mac ones
-    # are skipped until Apple's secrets are set.
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [check-version, mac-ready, built, image]
+    # Not success(): that also wants every job before, and a part that's off
+    # is skipped.
+    if: >-
+      ${{ !cancelled() && needs.built.result == 'success'
+      && (needs.image.result == 'success' || needs.check-version.outputs.image == 'no') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -459,37 +529,70 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # Not when every app is off (an image-only release): nothing to fetch.
+        if: >-
+          ${{ needs.check-version.outputs.windows == 'yes' || needs.check-version.outputs.cli == 'yes'
+          || needs.check-version.outputs.android == 'yes' || needs.check-version.outputs.mac == 'yes' }}
         with:
           path: artifacts
           pattern: "{windows,ccopy,android,mac}"
           merge-multiple: true
-      - name: Name and sum the files
+      - id: sum
+        name: Name and sum the files
         run: |
-          cd artifacts
+          set -euo pipefail
+          mkdir -p artifacts && cd artifacts
+          shopt -s nullglob
           # Names that stay the same, for the website's links.
-          mv CrossCopyPaste-Setup-*.exe CrossCopyPaste-Setup.exe
-          mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk
-          sha256sum -- * > SHA256SUMS.txt
+          for f in CrossCopyPaste-Setup-*.exe; do mv "$f" CrossCopyPaste-Setup.exe; done
+          if [ -e "CrossCopyPaste-${GITHUB_REF_NAME}.apk" ]; then mv "CrossCopyPaste-${GITHUB_REF_NAME}.apk" CrossCopyPaste.apk; fi
+          files=(*)
+          if [ ${#files[@]} -gt 0 ]; then
+            sha256sum -- "${files[@]}" > SHA256SUMS.txt
+            echo any=yes >> "$GITHUB_OUTPUT"
+          else
+            : > SHA256SUMS.txt # still signed, which latest.yml checks for the image
+            echo any=no >> "$GITHUB_OUTPUT"
+          fi
       - name: Say where they were built
+        if: steps.sum.outputs.any == 'yes'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: artifacts/SHA256SUMS.txt
       - name: Make the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS: ${{ needs.check-version.outputs.windows }}
+          ANDROID: ${{ needs.check-version.outputs.android }}
+          CLI: ${{ needs.check-version.outputs.cli }}
+          MAC: ${{ needs.mac-ready.outputs.ready }}
+          IMAGE: ${{ needs.check-version.outputs.image }}
         run: |
+          set -euo pipefail
           cd artifacts
           # Notes from .github/release-notes/<tag>.md when there are some.
           notes="$GITHUB_WORKSPACE/.github/release-notes/$GITHUB_REF_NAME.md"
-          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          out="$RUNNER_TEMP/notes.md"
+          if [ -f "$notes" ]; then cp "$notes" "$out"; set --; else : > "$out"; set -- --generate-notes; fi
+          # What it leaves out, one line each. scripts/publish-release.sh
+          # reads "- The server image" to know there's none to check.
+          left=""
+          if [ "$WINDOWS" = no ]; then left="$left- The Windows app"$'\n'; fi
+          if [ "$ANDROID" = no ]; then left="$left- The Android app (the APK)"$'\n'; fi
+          if [ "$CLI" = no ]; then left="$left- ccopy"$'\n'; fi
+          if [ "$MAC" = no ]; then left="$left- The Mac app"$'\n'; fi
+          if [ "$IMAGE" = no ]; then left="$left- The server image"$'\n'; fi
+          if [ -n "$left" ]; then
+            printf '\n**Not in this release** (it comes with a later one):\n\n%s' "$left" >> "$out"
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --draft --verify-tag "$@" ./*
+            --draft --verify-tag --notes-file "$out" "$@" ./*
           echo "A draft. Next, on your computer: scripts/publish-release.sh $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
 
   # Tells your phone: the draft is ready to publish on your computer, or
   # something failed (the repository's NTFY_* secrets; without them, nothing).
   notify:
-    needs: [check-version, test, windows, cli, android, sign-android, mac-ready, mac-build, sign-mac, image, release]
+    needs: [check-version, test, windows, cli, android, sign-android, mac-ready, mac-build, sign-mac, built, image, release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 30

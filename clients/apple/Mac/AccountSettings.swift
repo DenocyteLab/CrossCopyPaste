@@ -423,6 +423,7 @@ private struct ChangePasswordSheet: View {
                 }
                 .buttonStyle(.link)
                 .padding(.top, -6)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             LabeledField(label: "New password") {
                 SecureField("", text: $password).textContentType(.newPassword)
@@ -903,7 +904,7 @@ private struct LabeledField<Content: View>: View {
     }
 }
 
-/// "Use a Passkey Instead", with a key.
+/// "Use a Passkey Instead", with a key, on the right under the password.
 private struct UsePasskeyLink: View {
     let action: () -> Void
 
@@ -913,6 +914,7 @@ private struct UsePasskeyLink: View {
         }
         .buttonStyle(.link)
         .padding(.top, -6)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 

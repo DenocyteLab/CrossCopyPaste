@@ -51,12 +51,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // In Applications, with the disk image it came on still open.
         if !DiskImage.finishMove() { DiskImage.offerToEject() }
 
-        if model.isSetUp {
-            Task { await model.check() }
-        } else {
+        if !model.isSetUp {
             showSetup()
+        } else if Launch.byUser(notification) {
+            // Opened from Applications (or Spotlight, Launchpad…): the panel
+            // shows for a moment, to say it's running. Not at login.
+            statusItem?.showPanelBriefly()
+        } else {
+            Task { await model.check() }
         }
         model.startChecking()
+    }
+
+    /// Opened again while it's running (from Applications, or its icon in the
+    /// Dock's Applications folder): nothing else would show, so the panel does.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if model.isSetUp { statusItem?.showPanelBriefly() } else { showSetup() }
+        return false
+    }
+
+    /// Quit Cross Copy Paste (⌘Q), also with a dialog open.
+    @objc func quit(_ sender: Any?) {
+        Quit.now()
     }
 
     /// One Cross Copy Paste at a time: a copy that starts (from Xcode, or the
@@ -206,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.keyEquivalentModifierMask = modifiers
             return item
         }
-        submenu("Cross Copy Paste", [item("Quit Cross Copy Paste", #selector(NSApplication.terminate(_:)), "q")])
+        submenu("Cross Copy Paste", [item("Quit Cross Copy Paste", #selector(AppDelegate.quit(_:)), "q")])
         submenu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
             item("Redo", Selector(("redo:")), "z", [.command, .shift]),
@@ -221,6 +237,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
         ])
         return main
+    }
+}
+
+/// Quitting. macOS doesn't quit an app while one of its windows shows a sheet
+/// (a dialog attached to it, like Confirm It's You): ⌘Q and Quit did nothing
+/// then. So the sheets close first, then it quits.
+@MainActor
+enum Quit {
+    static func now() {
+        let withSheets = NSApp.windows.filter { $0.attachedSheet != nil }
+        guard !withSheets.isEmpty else { return NSApp.terminate(nil) }
+        withSheets.forEach(endSheets)
+        // A sheet takes a moment to go.
+        Task { @MainActor in
+            let deadline = Date().addingTimeInterval(1)
+            while NSApp.windows.contains(where: { $0.attachedSheet != nil }), Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// A window's sheet, and any sheet on that, innermost first.
+    private static func endSheets(_ window: NSWindow) {
+        guard let sheet = window.attachedSheet else { return }
+        endSheets(sheet)
+        window.endSheet(sheet)
+    }
+}
+
+/// Who opened the app: the user (from Applications, Spotlight, Launchpad…),
+/// or macOS at login. Only the user's opening shows the panel.
+@MainActor
+enum Launch {
+    /// A start this soon after signing in to the Mac is part of the login: its
+    /// login items, and apps reopened from before.
+    static let loginTime: TimeInterval = 60
+
+    static func byUser(_ notification: Notification) -> Bool {
+        // Started to open a link (a setup code's), or to restore something:
+        // that shows by itself.
+        if notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == false { return false }
+        // macOS's open-application event ('oapp') says so when it starts a
+        // login item: its 'prop' is keyAELaunchedAsLogInItem ('lgit').
+        if let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == code("oapp"),
+           event.paramDescriptor(forKeyword: code("prop"))?.enumCodeValue == code("lgit") {
+            return false
+        }
+        // In case it doesn't: the login records.
+        if let since = signedIn(), Date().timeIntervalSince(since) < loginTime { return false }
+        return true
+    }
+
+    /// When this user last signed in to the Mac (the console's login record,
+    /// as `who` shows it).
+    private static func signedIn() -> Date? {
+        let me = NSUserName()
+        var latest: Date?
+        setutxent()
+        defer { endutxent() }
+        while let record = getutxent() {
+            var entry = record.pointee
+            guard Int32(entry.ut_type) == USER_PROCESS, text(&entry.ut_line) == "console", text(&entry.ut_user) == me else { continue }
+            let at = Date(timeIntervalSince1970: TimeInterval(entry.ut_tv.tv_sec))
+            if latest.map({ at > $0 }) ?? true { latest = at }
+        }
+        return latest
+    }
+
+    /// A C string in a fixed-size field.
+    private static func text<T>(_ field: inout T) -> String {
+        withUnsafeBytes(of: &field) { bytes in String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    /// An Apple event's four-letter code.
+    private static func code(_ letters: String) -> UInt32 {
+        letters.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
     }
 }
 
@@ -300,6 +393,7 @@ final class StatusItemController: NSObject {
 
     func showPanel() {
         guard !popover.isShown, let button = item.button else { return }
+        shown += 1
         if let view = popover.contentViewController?.view {
             popover.contentSize = view.fittingSize
         }
@@ -307,6 +401,27 @@ final class StatusItemController: NSObject {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         Task { await model.check() }
+    }
+
+    /// Each time the panel opens: a brief showing closes only its own.
+    private var shown = 0
+
+    /// The panel for 3 seconds, to say the app is running (it was just
+    /// opened). It stays while the pointer is on it, and like any time, it
+    /// closes on a click elsewhere.
+    func showPanelBriefly() {
+        Task { @MainActor [weak self] in
+            // Just started: the icon takes a moment to get its place.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !self.popover.isShown else { return }
+            self.showPanel()
+            let this = self.shown
+            try? await Task.sleep(for: .seconds(3))
+            guard self.shown == this, self.popover.isShown,
+                  let window = self.popover.contentViewController?.view.window,
+                  !window.frame.contains(NSEvent.mouseLocation) else { return }
+            self.closePanel()
+        }
     }
 
     func closePanel() {

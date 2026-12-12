@@ -15,7 +15,8 @@ Download the disk image, **`CrossCopyPaste-v<version>.dmg`** (like
 [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest).
 Open it: its window shows the way, dragging **Cross Copy Paste** onto
 **Applications**. Then open it from Applications: its icon appears in the menu
-bar. The first time, macOS asks whether to open an app from the internet, and
+bar, and its panel opens under it for a moment (not when it opens by itself at
+login). The first time, macOS asks whether to open an app from the internet, and
 says Apple checked it: it's signed and notarized.
 
 The app tidies up after itself, if you like. Opened straight from the disk

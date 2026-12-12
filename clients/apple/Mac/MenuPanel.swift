@@ -26,7 +26,7 @@ struct MenuPanel: View {
             VStack(spacing: 0) {
                 MenuRow(title: "Settings…", keys: "⌘S") { model.openSettings() }
                     .keyboardShortcut("s", modifiers: .command)
-                MenuRow(title: "Quit Cross Copy Paste", keys: "⌘Q") { NSApp.terminate(nil) }
+                MenuRow(title: "Quit Cross Copy Paste", keys: "⌘Q") { Quit.now() }
                     .keyboardShortcut("q", modifiers: .command)
             }
             .padding(.horizontal, -6)

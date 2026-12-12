@@ -12,9 +12,15 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.method.LinkMovementMethod
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -39,6 +45,9 @@ enum class Tone(val color: Int) {
     BUSY(R.color.accent),
     SETUP(R.color.warn),
     PROBLEM(R.color.bad),
+
+    /** News, not a problem: the update card. */
+    INFO(R.color.info),
 }
 
 /**
@@ -398,6 +407,7 @@ class MainActivity : Activity() {
             if (outcome.ok) {
                 status.show(readyText(), Tone.READY)
                 render()
+                checkForUpdate()
             } else {
                 showProblem(outcome)
             }
@@ -427,6 +437,74 @@ class MainActivity : Activity() {
         badge.imageTintList = getColorStateList(if (local) R.color.via_local_fg else R.color.via_web_fg)
         badge.contentDescription = getString(if (local) R.string.via_local else R.string.via_web, settings.host)
     }
+
+    // ---- Updates (the copy from the website) ----
+
+    /**
+     * Asks the server which version of this app is the newest (GET
+     * /api/status), for the update card: after the connection check, so a
+     * server that can't be reached isn't asked, and at most every 6 hours,
+     * answered or not. The answer is kept, so the card shows at once next
+     * time. A failed try says nothing, and keeps the last answer. Google
+     * Play's copy never asks: it shows no card.
+     */
+    private fun checkForUpdate() {
+        if (BuildConfig.PLAY || !checkConnection) return
+        val server = settings.serverUrl
+        val asked = System.currentTimeMillis()
+        if (!Updates.due(settings.newestAsked, asked)) return
+        // Asked now, before the answer: coming back to the app meanwhile doesn't ask again.
+        settings.keepNewest(server, settings.newestApp, asked)
+        Clips.run({ if (!isDestroyed) showUpdate() }) {
+            runCatching { settings.statusClient().newestApp() }.onSuccess { newest ->
+                // Set up with another server meanwhile: this answer isn't its.
+                if (settings.serverUrl == server) settings.keepNewest(server, newest, asked)
+            }
+            ""
+        }
+    }
+
+    /**
+     * The update card, while a newer version is out ([Updates.offer]): which,
+     * and a button that gets its file in the browser, which Android installs
+     * over this one. It stays until the app is updated. Not while the status
+     * card shows a problem, which comes first: one too old for the server has
+     * its own "Download update" there.
+     */
+    private fun showUpdate() {
+        val card = findViewById<View>(R.id.update_card)
+        val newer = Updates.offer(settings.newestApp, BuildConfig.VERSION_NAME, BuildConfig.PLAY)?.takeUnless { status.problem }
+        card.visibility = if (newer != null) View.VISIBLE else View.GONE
+        if (newer == null) return
+        findViewById<View>(R.id.update_dot).backgroundTintList = ColorStateList.valueOf(getColor(Tone.INFO.color))
+        val title = SpannableStringBuilder(getString(R.string.update_title, newer)).append(' ')
+        val start = title.length
+        // Held together, so on a narrow screen it goes to the next line whole.
+        title.append(getString(R.string.update_have, BuildConfig.VERSION_NAME).replace(' ', '\u00A0'))
+        for (span in listOf(RelativeSizeSpan(14f / 16f), ForegroundColorSpan(getColor(R.color.text_secondary)), TypefaceSpan("sans-serif"))) {
+            title.setSpan(span, start, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        // Only when it changes: it's read out each time it does, and this runs with every status.
+        val shown = findViewById<TextView>(R.id.update_title)
+        if (shown.text.toString() != title.toString()) shown.text = title
+        findViewById<View>(R.id.update_go).setOnClickListener {
+            val url = Updates.downloadUrl(newer)
+            if (!view(url)) Clips.toast(this, "No browser to open $url")
+        }
+    }
+
+    /**
+     * "Download update" when the server needs a newer version: the website's
+     * download page, or in Google Play's copy its Play listing (in the Play
+     * Store app, or the browser on a phone without it).
+     */
+    private fun openUpdatePage() {
+        if (!BuildConfig.PLAY) return openCloudPage(this, "/download")
+        if (!view(Updates.PLAY_APP) && !view(Updates.PLAY_WEB)) Clips.toast(this, "No browser to open ${Updates.PLAY_WEB}")
+    }
+
+    /** Opens [url] in the app for it, or the browser; false if there's none. */
+    private fun view(url: String): Boolean = runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
 
     private fun send() {
         val text = Clips.read(this)
@@ -518,9 +596,7 @@ class MainActivity : Activity() {
             AppException.Kind.DECRYPT ->
                 status.show(getString(R.string.status_decrypt), Tone.SETUP, detail)
             AppException.Kind.TOO_OLD ->
-                status.show(getString(R.string.status_too_old), Tone.PROBLEM, outcome.message, R.string.action_update) {
-                    openCloudPage(this, "/download")
-                }
+                status.show(getString(R.string.status_too_old), Tone.PROBLEM, outcome.message, R.string.action_update, ::openUpdatePage)
             else -> status.show(outcome.message, Tone.PROBLEM)
         }
     }
@@ -680,6 +756,14 @@ class MainActivity : Activity() {
         var shown = false
             private set
 
+        /**
+         * It shows a problem, or something to do first (the local network,
+         * say), so the update card waits. Busy doesn't change it: what's
+         * under way ends in Ready or in a problem.
+         */
+        var problem = false
+            private set
+
         /** Forgets what it said: the next render shows "Ready" afresh. */
         fun reset() {
             shown = false
@@ -687,6 +771,8 @@ class MainActivity : Activity() {
 
         fun show(text: CharSequence, tone: Tone, detailText: String? = null, action: Int? = null, onAction: (() -> Unit)? = null) {
             shown = true
+            if (tone != Tone.BUSY) problem = tone == Tone.PROBLEM || tone == Tone.SETUP
+            showUpdate()
             title.text = text
             title.setTypeface(null, if (detailText.isNullOrEmpty()) Typeface.NORMAL else Typeface.BOLD)
             detail.text = detailText

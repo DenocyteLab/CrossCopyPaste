@@ -1,4 +1,5 @@
-//! Locating, creating, loading and saving config.ini (and state.ini, the last clip).
+//! Locating, creating, loading and saving config.ini (and state.ini, the last
+//! clip and the last update notice).
 
 use super::{dpapi, util};
 use crate::client::Client;
@@ -250,12 +251,36 @@ pub fn load_last(dir: &Path) -> Option<LastClip> {
 pub fn save_last(dir: &Path, last: &LastClip) {
     let at = last.at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let clean = |s: &str| s.replace(['\r', '\n'], " ");
-    let text = format!(
-        "; Cross Copy Paste: the last clip, for the window (never its text).\r\nlast_sent = {}\r\nlast_from = {}\r\nlast_app = {}\r\nlast_chars = {}\r\nlast_at = {at}\r\n",
-        last.sent,
-        clean(&last.from),
-        clean(&last.app),
-        last.chars
+    save_state(
+        dir,
+        &[
+            ("last_sent", last.sent.to_string()),
+            ("last_from", clean(&last.from)),
+            ("last_app", clean(&last.app)),
+            ("last_chars", last.chars.to_string()),
+            ("last_at", at.to_string()),
+        ],
     );
-    let _ = write_file(&dir.join(STATE_FILE), text.as_bytes());
+}
+
+/// The last version an update notice was shown for, so it's shown once per
+/// version, even across restarts ("" if none yet).
+pub fn update_notified(dir: &Path) -> String {
+    let text = fs::read_to_string(dir.join(STATE_FILE)).unwrap_or_default();
+    config::values(&text).remove("update_notified").unwrap_or_default()
+}
+
+pub fn save_update_notified(dir: &Path, version: &str) {
+    save_state(dir, &[("update_notified", version.replace(['\r', '\n'], ""))]);
+}
+
+/// Changes values in state.ini, keeping the others.
+fn save_state(dir: &Path, values: &[(&str, String)]) {
+    let path = dir.join(STATE_FILE);
+    let mut text = fs::read_to_string(&path)
+        .unwrap_or_else(|_| "; Cross Copy Paste: the last clip, for the window (never its text), and the last update it told you about.\r\n".into());
+    for (key, value) in values {
+        text = config::set_value(&text, key, value);
+    }
+    let _ = write_file(&path, text.as_bytes());
 }

@@ -10,6 +10,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.crosscopypaste.AccountInfo
 import com.crosscopypaste.AppException
+import com.crosscopypaste.BuildConfig
 import com.crosscopypaste.Clips
 import com.crosscopypaste.CloudApi
 import com.crosscopypaste.DeviceInfo
@@ -72,6 +73,28 @@ class MainScreenshotTest {
     fun home_dark() {
         setUp()
         capture("main_home_dark")
+    }
+
+    /** A newer version is out (the copy from the website): a card under the status. */
+    @Test
+    @Config(qualifiers = "+night")
+    fun update_dark() {
+        setUp()
+        newerVersion()
+        capture("main_update_dark")
+    }
+
+    @Test
+    fun update_light() {
+        setUp()
+        newerVersion()
+        capture("main_update_light")
+    }
+
+    /** The server names the version after this one, as it would the day it's released. */
+    private fun newerVersion() {
+        val (x, y, z) = BuildConfig.VERSION_NAME.split('.')
+        Settings(app).keepNewest("https://clips.example.com", "$x.$y.${z.toInt() + 1}", System.currentTimeMillis())
     }
 
     /** Sending: a spinner on the Send tile; the status line stays as it is. */

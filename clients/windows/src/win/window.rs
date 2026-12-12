@@ -4,7 +4,7 @@
 
 use super::{keys, theme};
 use crate::config::HIDE_AFTER_CHOICES;
-use crate::ui::{self, AppWindow, Dialog, PasskeyRow, Screen, Theme};
+use crate::ui::{self, AppWindow, Dialog, PasskeyRow, Screen, Theme, UpdateState};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -80,6 +80,9 @@ pub enum Command {
     Unlock(String),
     /// Giving up on unlocking: sign this PC out again.
     UnlockSignOut,
+    /// The version line's update: update (or try again), or download the
+    /// portable file.
+    Update,
 }
 
 /// What a dialog's fields hold when its button is clicked.
@@ -190,6 +193,11 @@ pub struct View {
     pub passkey_busy: bool,
     /// After a passkey that can't unlock: the address it signed in to.
     pub unlock_email: String,
+    /// The version line's update: what it says, for which version, and how
+    /// far its download is (in percent).
+    pub update: UpdateState,
+    pub update_version: String,
+    pub update_percent: i32,
 }
 
 thread_local! {
@@ -356,6 +364,7 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
         }
     });
     w.on_unlock_sign_out(move || on_command(Command::UnlockSignOut));
+    w.on_update_clicked(move || on_command(Command::Update));
     w.window().on_close_requested(|| {
         // Drop the window once Slint is done with it: its memory goes too.
         slint::Timer::single_shot(std::time::Duration::ZERO, || WINDOW.with(|cell| drop(cell.borrow_mut().take())));
@@ -452,6 +461,9 @@ pub fn refresh(view: &View) {
         w.set_passkeys(view.passkeys);
         w.set_passkey_busy(view.passkey_busy);
         w.set_unlock_email(view.unlock_email.as_str().into());
+        w.set_update_state(view.update);
+        w.set_update_version(view.update_version.as_str().into());
+        w.set_update_percent(view.update_percent);
     });
 }
 

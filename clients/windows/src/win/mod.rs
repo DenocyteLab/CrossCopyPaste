@@ -10,6 +10,7 @@ mod setup;
 mod theme;
 mod toast;
 mod tray;
+mod update;
 mod util;
 mod webauthn;
 mod window;

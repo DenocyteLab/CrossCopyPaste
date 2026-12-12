@@ -25,8 +25,14 @@ while the disk image is still open, it offers to eject it and to move the
 downloaded `.dmg` to the Trash (macOS then asks once whether it may use your
 Downloads folder).
 
-- **Updating:** download the newer disk image and drag the app onto
-  Applications again, replacing the old one. Your settings stay.
+- **Updating:** when a new version is out, a notification says so (once per
+  version), and the panel and Settings offer **Update**. It downloads the new
+  disk image from the release, checks it against the release's signed
+  checksums and Apple's signature, puts the new app in the old one's place
+  (the old one goes to the Trash) and restarts it. Your settings stay. If it
+  can't, nothing changes, and **Download Instead** gets the disk image to
+  install by hand: drag the app onto Applications again, replacing the old
+  one. (A copy from the Mac App Store is updated by the App Store.)
 - **Switching from a copy you built with Xcode:** macOS ties the permission
   for the copy-and-paste shortcuts to who signed the app, so the switch for
   your own build stays on but doesn't count for the download. In **System

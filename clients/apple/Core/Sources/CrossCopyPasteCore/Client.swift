@@ -394,6 +394,16 @@ public struct Client: Sendable {
         #endif
     }
 
+    /// The newest version of each app the server knows of, by kind ("macos"):
+    /// GET /api/status's "apps" (docs/protocol.md, Update notices). Empty when
+    /// it says none, or can't be asked.
+    public func newestApps() async -> [String: String] {
+        struct Status: Decodable { var apps: [String: String]? }
+        guard let data = try? await call("GET", "/api/status"),
+              let status = try? JSONDecoder().decode(Status.self, from: data) else { return [:] }
+        return status.apps ?? [:]
+    }
+
     /// The response body (empty for 204), or the error the status means.
     /// `known`: what a status means here, beyond what it means everywhere
     /// (a 404 for an unlock code that expired). `ownWords`: statuses whose

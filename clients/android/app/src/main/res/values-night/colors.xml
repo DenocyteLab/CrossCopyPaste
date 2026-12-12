@@ -23,6 +23,8 @@
     <color name="bad">#FF6B5E</color>
     <color name="bad_border">#59FF8A7F</color>
     <color name="warn">#FFB020</color>
+    <color name="info">#7DB4FF</color>
+    <color name="info_border">#667DB4FF</color>
     <color name="via_web_bg">#16304F</color>
     <color name="via_web_fg">#7DB4FF</color>
     <color name="via_local_bg">#173B26</color>

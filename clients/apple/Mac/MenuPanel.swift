@@ -12,7 +12,8 @@ struct MenuPanel: View {
             if !model.isSetUp {
                 notSetUp
             } else if let problem = model.blockingProblem {
-                ProblemCard(error: problem, cloud: model.isCloud) { model.setUpAgain() }
+                ProblemCard(error: problem, cloud: model.isCloud,
+                            update: model.updater.version == nil ? nil : { model.updater.install() }) { model.setUpAgain() }
             } else {
                 tiles
             }
@@ -21,6 +22,9 @@ struct MenuPanel: View {
                 RowGroup { LastClipRow(last: model.state.lastClip) }
                 SectionLabel(text: "This Mac")
                 RowGroup { ThisMacRow(name: model.name, host: model.host, via: model.via, chipSize: 32) }
+            }
+            if model.isSetUp, model.updater.state != .upToDate {
+                UpdateLine(updater: model.updater)
             }
             Divider().padding(.horizontal, -14)
             VStack(spacing: 0) {
@@ -168,6 +172,8 @@ private struct Tile<Fill: ShapeStyle>: View {
 struct ProblemCard: View {
     let error: AppError
     var cloud = false
+    /// Too old, with a newer version on offer: Update installs it.
+    var update: (() -> Void)? = nil
     let setUpAgain: () -> Void
     @Environment(\.openURL) private var openURL
 
@@ -184,7 +190,11 @@ struct ProblemCard: View {
                     Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if case .tooOld = error {
-                    Button("Download Update") { openURL(AppError.downloadPage) }.buttonStyle(PillButtonStyle()).padding(.top, 8)
+                    if let update {
+                        Button("Update", action: update).buttonStyle(PillButtonStyle()).padding(.top, 8)
+                    } else {
+                        Button("Download Update") { openURL(AppError.downloadPage) }.buttonStyle(PillButtonStyle()).padding(.top, 8)
+                    }
                 } else {
                     Button(cloud && error == .revoked ? "Sign In Again" : "Set Up Again", action: setUpAgain).buttonStyle(PillButtonStyle()).padding(.top, 8)
                 }
@@ -195,6 +205,74 @@ struct ProblemCard: View {
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.brandBadSoft))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.brandBad.opacity(0.35)))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A newer version, from the website (Updater): Update, then how it's going,
+/// or that it didn't work, with nothing changed.
+private struct UpdateLine: View {
+    let updater: Updater
+
+    private var failed: Bool {
+        if case .failed = updater.state { return true }
+        return false
+    }
+
+    var body: some View {
+        HStack(alignment: failed ? .top : .center, spacing: 11) {
+            chip
+            VStack(alignment: .leading, spacing: 2) { lines }
+            Spacer(minLength: 8)
+            if case .available = updater.state {
+                Button("Update") { updater.install() }.buttonStyle(PillButtonStyle())
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(failed ? Color.brandBadSoft : Color.brandWebSoft))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder((failed ? Color.brandBad : Color.brandWeb).opacity(0.35)))
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var chip: some View {
+        switch updater.state {
+        case .installing:
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.brandWeb.opacity(0.18)))
+        case .failed:
+            Chip(symbol: "exclamationmark", fill: Color.brandBad.opacity(0.18), tint: Color.brandBad, size: 32)
+        default:
+            Chip(symbol: "arrow.down", fill: Color.brandWeb.opacity(0.18), tint: Color.brandWeb, size: 32)
+        }
+    }
+
+    @ViewBuilder private var lines: some View {
+        switch updater.state {
+        case .upToDate:
+            EmptyView()
+        case .available(let version):
+            Text("Version \(version) is available").font(.system(size: 13, weight: .semibold))
+            Text("You have \(Updater.current)").font(.system(size: 12)).foregroundStyle(.secondary)
+        case .downloading(let version, let done):
+            Text("Downloading \(version)… \(Int(done * 100))%").font(.system(size: 13, weight: .semibold))
+            ProgressView(value: done)
+                .progressViewStyle(.linear)
+                .tint(Color.brandWeb)
+                .padding(.top, 4)
+        case .installing:
+            Text("Installing…").font(.system(size: 13, weight: .semibold))
+            Text("Cross Copy Paste restarts in a moment").font(.system(size: 12)).foregroundStyle(.secondary)
+        case .failed:
+            Text("The update couldn’t be installed.").font(.system(size: 13, weight: .semibold))
+            Text("Nothing was changed.").font(.system(size: 12)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Try Again") { updater.install() }.buttonStyle(PillButtonStyle())
+                Button("Download Instead") { updater.downloadInstead() }.buttonStyle(OutlinePillButtonStyle())
+            }
+            .padding(.top, 6)
+        }
     }
 }
 
@@ -378,6 +456,19 @@ struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(Color(light: 0x2A2117, dark: 0x2A2117))
             .background(Capsule().fill(LinearGradient(colors: [Color(light: 0xFEA001, dark: 0xFEA001), Color(light: 0xFFC53D, dark: 0xFFC53D)], startPoint: .leading, endPoint: .trailing)))
             .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
+            .contentShape(Capsule())
+    }
+}
+
+/// A capsule outline: the second choice beside an orange one.
+struct OutlinePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .overlay(Capsule().strokeBorder(Color.macFieldBorder))
+            .opacity(configuration.isPressed ? 0.7 : 1)
             .contentShape(Capsule())
     }
 }

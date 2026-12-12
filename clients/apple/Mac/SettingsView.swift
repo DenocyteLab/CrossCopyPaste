@@ -89,6 +89,13 @@ struct SettingsView: View {
                     .padding(.top, -8)
                 HStack(spacing: 4) {
                     Text("\(model.isCloud ? "Cloud" : "Self-hosted") · v\(Self.version) ·")
+                    if case .available(let newer) = model.updater.state {
+                        Button("Update to \(newer)") { model.updater.install() }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.brandAccentText)
+                            .accessibilityAddTraits(.isLink)
+                        Text("·").accessibilityHidden(true)
+                    }
                     Button("Credits") { openURL(CloudActions.page("/credits")) }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(.isLink)

@@ -35,7 +35,7 @@ echo "Building $version as Google Play build $n (version code $code) into $out."
 
 (
 	cd clients/android
-	CCOPY_BUILD=$n CCOPY_KEYSTORE=$keystore CCOPY_KEY_ALIAS=upload \
+	CCOPY_BUILD=$n CCOPY_PLAY=1 CCOPY_KEYSTORE=$keystore CCOPY_KEY_ALIAS=upload \
 		CCOPY_KEYSTORE_PASSWORD="$(cat "$password")" CCOPY_KEY_PASSWORD="$(cat "$password")" \
 		./gradlew --no-daemon -q bundleRelease
 )

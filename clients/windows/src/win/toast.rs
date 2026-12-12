@@ -1,23 +1,36 @@
 //! Windows' toast notifications, under the app's own name and icon, so the
 //! app can hide them after the time chosen in the window (2–10 seconds) and
 //! clear them from the notification center. Tray balloons, the fallback,
-//! stay as long as Windows decides.
+//! stay as long as Windows decides. The update notice is apart: it has
+//! buttons, and stays until it's used.
 
 use super::util::{DISPLAY_NAME, wide};
 use std::path::Path;
 use std::ptr;
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
-use windows::core::HSTRING;
+use windows::Foundation::TypedEventHandler;
+use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
+use windows::core::{HSTRING, IInspectable, Interface};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegSetValueExW};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// The app's identity for notifications (registered under HKCU, no installer needed).
 const AUMID: &str = "com.crosscopypaste";
+/// The notification center's groups: the clips' notifications, cleared once
+/// hidden, and the update notice, which isn't.
+const CLIPS: &str = "clips";
+const UPDATE: &str = "update";
+
+/// What a click on the update notice posts to the tray window, as its wParam.
+pub const CLICKED_UPDATE: usize = 1;
+pub const CLICKED_NOTICE: usize = 0;
 
 pub struct Toasts {
     notifier: Option<ToastNotifier>,
     current: Option<ToastNotification>,
+    /// Kept while it's up, so that a click on it still reaches the app.
+    update: Option<ToastNotification>,
 }
 
 impl Toasts {
@@ -30,7 +43,7 @@ impl Toasts {
         register(&icon);
         unsafe { SetCurrentProcessExplicitAppUserModelID(wide(AUMID).as_ptr()) };
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID)).ok();
-        Toasts { notifier, current: None }
+        Toasts { notifier, current: None, update: None }
     }
 
     /// Shows a notification; false if toasts aren't available (use a balloon).
@@ -44,9 +57,8 @@ impl Toasts {
             escape(body)
         );
         let shown = (|| -> windows::core::Result<ToastNotification> {
-            let doc = XmlDocument::new()?;
-            doc.LoadXml(&HSTRING::from(xml))?;
-            let toast = ToastNotification::CreateToastNotification(&doc)?;
+            let toast = toast(&xml)?;
+            toast.SetGroup(&HSTRING::from(CLIPS))?;
             notifier.Show(&toast)?;
             Ok(toast)
         })();
@@ -61,16 +73,80 @@ impl Toasts {
         }
     }
 
-    /// Hides the current notification and clears ours from the notification
-    /// center: clips' notifications aren't worth keeping.
+    /// Hides the current notification and clears the clips' from the
+    /// notification center: they aren't worth keeping.
     pub fn hide(&mut self) {
         if let (Some(notifier), Some(toast)) = (&self.notifier, self.current.take()) {
             let _ = notifier.Hide(&toast);
             if let Ok(history) = ToastNotificationManager::History() {
-                let _ = history.ClearWithId(&HSTRING::from(AUMID));
+                let _ = history.RemoveGroupWithId(&HSTRING::from(CLIPS), &HSTRING::from(AUMID));
             }
         }
     }
+
+    /// Shows the update notice, with `button` ("Update") and "Not now"; false
+    /// if toasts aren't available. Windows says a click on it, while the app
+    /// runs, with an event: the button posts `message` to `hwnd` with
+    /// CLICKED_UPDATE, the notice itself with CLICKED_NOTICE, and "Not now"
+    /// only closes it. It replaces an earlier notice, and the clips'
+    /// notifications neither hide nor clear it.
+    pub fn show_update(&mut self, title: &str, body: &str, button: &str, hwnd: isize, message: u32) -> bool {
+        self.hide_update();
+        let Some(notifier) = &self.notifier else { return false };
+        let xml = format!(
+            concat!(
+                r#"<toast duration="long" launch="notice"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>"#,
+                r#"<actions><action content="{}" arguments="update" activationType="foreground"/><action content="Not now" arguments="later" activationType="foreground"/></actions>"#,
+                r#"<audio silent="true"/></toast>"#
+            ),
+            escape(title),
+            escape(body),
+            escape(button)
+        );
+        let shown = (|| -> windows::core::Result<ToastNotification> {
+            let toast = toast(&xml)?;
+            toast.SetTag(&HSTRING::from(UPDATE))?;
+            toast.SetGroup(&HSTRING::from(UPDATE))?;
+            // On one of Windows' threads: the tray window does the rest.
+            toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, args| {
+                let clicked = args.as_ref().and_then(|a| a.cast::<ToastActivatedEventArgs>().ok()).and_then(|a| a.Arguments().ok()).unwrap_or_default();
+                let wparam = match clicked.to_string().as_str() {
+                    "update" => CLICKED_UPDATE,
+                    "later" => return Ok(()),
+                    _ => CLICKED_NOTICE,
+                };
+                unsafe { PostMessageW(hwnd as _, message, wparam, 0) };
+                Ok(())
+            }))?;
+            notifier.Show(&toast)?;
+            Ok(toast)
+        })();
+        match shown {
+            Ok(toast) => {
+                self.update = Some(toast);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Hides the update notice, and takes it out of the notification center:
+    /// the update started, or the app is quitting, after which a click on it
+    /// would reach nothing.
+    pub fn hide_update(&mut self) {
+        if let (Some(notifier), Some(toast)) = (&self.notifier, self.update.take()) {
+            let _ = notifier.Hide(&toast);
+            if let Ok(history) = ToastNotificationManager::History() {
+                let _ = history.RemoveGroupWithId(&HSTRING::from(UPDATE), &HSTRING::from(AUMID));
+            }
+        }
+    }
+}
+
+fn toast(xml: &str) -> windows::core::Result<ToastNotification> {
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&HSTRING::from(xml))?;
+    ToastNotification::CreateToastNotification(&doc)
 }
 
 /// HKCU\Software\Classes\AppUserModelId\<AUMID>: the name and icon Windows

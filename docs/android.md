@@ -17,6 +17,11 @@ password hashing (Argon2id) and signing that Android doesn't have built in.
 2. Open **Cross Copy Paste**: **Create account** or **Sign in** to Cross Copy
    Paste Cloud, or choose **Use your own server**.
 
+When a new version is out, the app from the website shows a card on its home
+screen. **Download update** gets the new APK: open it, and Android installs it
+over the old one, with the phone's setup and settings kept. The app from
+Google Play shows no card: Google Play updates it.
+
 ## Cross Copy Paste Cloud
 
 - **Create account** asks for your email, then the 6-digit code emailed to

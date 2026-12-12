@@ -19,13 +19,19 @@ The installer isn't code-signed yet, so SmartScreen may warn: click **More info 
   app goes to `%LOCALAPPDATA%\Programs\Cross Copy Paste`.
 - You choose whether to add a **Start menu entry** and **Start with Windows**.
 - Cross Copy Paste shows up in **Settings → Apps**, with an uninstaller.
-- **Updating:** run the newer installer. It closes Cross Copy Paste, replaces it, keeps
-  your choices and settings, and starts it again.
+- **Updating:** when a new version is out, Cross Copy Paste says so once, in a
+  notification, and offers it at the bottom of its window and first in the tray menu.
+  **Update** downloads it, checks that it's signed by Cross Copy Paste, and runs its
+  installer, which closes Cross Copy Paste, replaces it, keeps your choices and settings,
+  and starts it again. (It learns of new versions from the server it's set up with, every
+  6 hours at most.) Or run the newer installer yourself.
 - **Uninstalling** asks whether to delete your settings too. A silent uninstall keeps them.
 - Silent install and uninstall: add `/S`.
 
 Prefer no installer? Download the portable **`crosscopypaste.exe`** instead, and
-give it a folder of its own (not Downloads).
+give it a folder of its own (not Downloads). It says when a new version is out too,
+and links to the new file: quit Cross Copy Paste and put the new file in place of the
+old one.
 
 The Windows program is free software, under the GPL 3.0: its window is built with
 [Slint](https://slint.dev) under that license.
@@ -81,7 +87,7 @@ minutes.
 Next to `config.ini`, the folder keeps `claim.key` and `install.key` (random
 values that tell this PC apart, encrypted the same way), `passkeys.json` (for a
 passkey that can't unlock by itself), `state.ini` (the last clip's size and
-time, never its text), `icon.png` (for notifications) and, after a self-test,
+time, never its text, and the last new version it told you about), `icon.png` (for notifications) and, after a self-test,
 `selftest.log`.
 
 <p align="center"><img src="../clients/windows/ui/screenshots/setup.png" width="520" alt="Setting up with a setup code"></p>
@@ -106,7 +112,7 @@ while it's open.
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Send the clipboard as it is (what you last copied) |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Receive onto the clipboard; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> |
 | The window (click the tray icon) | **Send** and **Receive**, the last clip, this PC's name (rename it there), options and hotkeys |
-| Tray icon menu (right-click) | Send clipboard, Receive clip, Delete clip from server, Open Cross Copy Paste, Check connection, Open settings folder, Start with Windows, Ctrl+right-click menu, About, Quit |
+| Tray icon menu (right-click) | Update (when a new version is out), Send clipboard, Receive clip, Delete clip from server, Open Cross Copy Paste, Check connection, Open settings folder, Start with Windows, Ctrl+right-click menu, About, Quit |
 
 The icon's badge says what's happening:
 

@@ -197,6 +197,24 @@ class Settings(private val context: Context) {
             }.apply()
         }
 
+    /**
+     * The newest version of this app that this phone's server last named
+     * (GET /api/status, "apps"), for the update card, so that it shows at once
+     * when the app opens; null if it named none, or wasn't asked. Kept with
+     * the server it came from: a phone set up with another starts afresh.
+     */
+    val newestApp: String? get() = prefs.getString(KEY_NEWEST, null)?.takeIf { it.isNotEmpty() && newestFromHere }
+
+    /** When this phone's server was last asked for [newestApp], ms; 0 if it never was. */
+    val newestAsked: Long get() = if (newestFromHere) prefs.getLong(KEY_NEWEST_ASKED, 0) else 0
+
+    /** Keeps what [server] named ([version]; null for none), asked at [asked]. */
+    fun keepNewest(server: String, version: String?, asked: Long) {
+        prefs.edit().putString(KEY_NEWEST_SERVER, server).putString(KEY_NEWEST, version.orEmpty()).putLong(KEY_NEWEST_ASKED, asked).apply()
+    }
+
+    private val newestFromHere: Boolean get() = serverUrl.isNotEmpty() && prefs.getString(KEY_NEWEST_SERVER, null) == serverUrl
+
     /** Saves a Cloud sign-in: this phone's own token and the content key, replacing any earlier setup. */
     fun saveCloud(session: CloudSession, email: String) {
         val old = leaving(session.token)
@@ -268,6 +286,9 @@ class Settings(private val context: Context) {
         return ServerClient(serverUrl, token, key, ca, name = deviceName, onReach = onReach, clipBytes = clipBytes)
     }
 
+    /** A client for what the server says to anyone (GET /api/status): no token, and its own CA, as this phone trusts it. */
+    fun statusClient(): ServerClient = ServerClient(serverUrl, caBytes = ca)
+
     /** The Cloud account's own calls, for its Account page ([CloudAccount]). */
     fun accountClient(): CloudAccount = CloudAccount(client(), secrets().second, account?.email.orEmpty())
 
@@ -310,6 +331,9 @@ class Settings(private val context: Context) {
         const val KEY_FREE_DEVICES = "plans_free_devices"
         const val KEY_PREMIUM_PLAN_BYTES = "plans_premium_bytes"
         const val KEY_PREMIUM_PLAN_DEVICES = "plans_premium_devices"
+        const val KEY_NEWEST = "newest_app"
+        const val KEY_NEWEST_SERVER = "newest_server"
+        const val KEY_NEWEST_ASKED = "newest_asked"
         val ACCOUNT_KEYS = listOf(KEY_EMAIL, KEY_PLAN, KEY_CLIP_BYTES, KEY_DEVICES, KEY_DEVICE_COUNT, KEY_PREMIUM_BYTES, KEY_PREMIUM_DEVICES)
     }
 }

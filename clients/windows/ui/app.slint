@@ -1461,6 +1461,67 @@ export enum Screen { setup, join, home, account }
 // deleting the account, and Go Premium.
 export enum Dialog { none, confirm, password, email, remove, delete, premium }
 
+// An update, in the window's version line: one to install, one to download
+// (the portable copy), its download, or one that couldn't be installed.
+export enum UpdateState { none, available, portable, downloading, failed }
+
+// The version line's update: "Update to 0.5.9" (the portable copy: "Download
+// 0.5.9"), "Downloading 0.5.9… 42%" with a bar, or "The update couldn’t be
+// installed · Try again".
+component UpdateNote inherits HorizontalLayout {
+    in property <UpdateState> state;
+    in property <string> version;
+    in property <int> percent;
+    callback clicked();
+    spacing: 8px;
+    if root.state == UpdateState.available || root.state == UpdateState.portable: LinkText {
+        text: (root.state == UpdateState.portable ? "Download " : "Update to ") + root.version;
+        font-size: 12px;
+        clicked => { root.clicked(); }
+    }
+    if root.state == UpdateState.downloading: Text {
+        text: "Downloading " + root.version + "… " + root.percent + "%";
+        color: Theme.text;
+        font-size: 12px;
+    }
+    if root.state == UpdateState.downloading: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 90px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.track-off;
+            accessible-role: progress-indicator;
+            accessible-label: "Downloading " + root.version;
+            accessible-value: root.percent;
+            accessible-value-minimum: 0;
+            accessible-value-maximum: 100;
+            Rectangle {
+                x: 0;
+                width: parent.width * min(max(root.percent, 0), 100) / 100;
+                height: parent.height;
+                border-radius: 2.5px;
+                background: Theme.web;
+            }
+        }
+    }
+    if root.state == UpdateState.failed: Text {
+        text: "The update couldn’t be installed";
+        color: Theme.bad;
+        font-size: 12px;
+    }
+    if root.state == UpdateState.failed: Text {
+        text: "·";
+        color: Theme.text2;
+        font-size: 12px;
+    }
+    if root.state == UpdateState.failed: LinkText {
+        text: "Try again";
+        font-size: 12px;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Cross Copy Paste";
     icon: root.logo;
@@ -1475,6 +1536,11 @@ export component AppWindow inherits Window {
     in property <image> logo;
     in property <Screen> screen: Screen.setup;
     in property <string> version;
+    // An update, in the version line (`UpdateNote`).
+    in property <UpdateState> update-state;
+    in property <string> update-version;
+    in property <int> update-percent;
+    callback update-clicked();
 
     // Setting up.
     in-out property <string> setup-code;
@@ -2882,6 +2948,17 @@ export component AppWindow inherits Window {
                         color: Theme.text2;
                         font-size: 12px;
                     }
+                    if root.update-state != UpdateState.none: UpdateNote {
+                        state: root.update-state;
+                        version: root.update-version;
+                        percent: root.update-percent;
+                        clicked => { root.update-clicked(); }
+                    }
+                    if root.update-state != UpdateState.none: Text {
+                        text: "·";
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
                     LinkText {
                         text: "Edit config.ini";
                         font-size: 12px;
@@ -3287,11 +3364,25 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Text {
-                    text: "Cloud · v" + root.version;
-                    color: Theme.text2;
-                    font-size: 12px;
-                    horizontal-alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Text {
+                        text: "Cloud · v" + root.version;
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
+                    if root.update-state != UpdateState.none: Text {
+                        text: "·";
+                        color: Theme.text2;
+                        font-size: 12px;
+                    }
+                    if root.update-state != UpdateState.none: UpdateNote {
+                        state: root.update-state;
+                        version: root.update-version;
+                        percent: root.update-percent;
+                        clicked => { root.update-clicked(); }
+                    }
                 }
             }
         }

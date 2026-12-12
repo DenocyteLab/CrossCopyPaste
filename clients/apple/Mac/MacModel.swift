@@ -20,6 +20,8 @@ final class MacModel {
     private(set) var recordingShortcut = false
     private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
     private(set) var keystrokesAllowed = Keystrokes.allowed
+    /// A newer version, from the website's disk image (Updater).
+    let updater = Updater()
 
     // Setting up.
     var setupText = ""
@@ -402,6 +404,9 @@ final class MacModel {
         } catch {
             status = .problem(.message(error.localizedDescription))
         }
+        // A newer version (every six hours at most), also while this one is
+        // too old for the server: the status still answers then.
+        if let client = try? ClipActions.client(state) { await updater.check(client) }
     }
 
     /// Checks now and then, and after the Mac wakes up.

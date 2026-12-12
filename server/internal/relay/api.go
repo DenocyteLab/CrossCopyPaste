@@ -5,7 +5,7 @@ package relay
 // signatures, the wrapped content key, device names and ciphertext, never the
 // secret, the content key or a clip.
 //
-//	GET    /api/status        {"mode", "setUp", "signedIn", "version", "protocol", "minApps"?}, once signed in {"plan", "limits", "reports"},
+//	GET    /api/status        {"mode", "setUp", "signedIn", "version", "protocol", "minApps"?, "apps"?}, once signed in {"plan", "limits", "reports"},
 //	                          and what the kind of account adds (Accounts.Status)
 //	POST   /api/login/start   {"email"} (not on a self-hosted server) -> {"challenge", "kdf"}
 //	POST   /api/login         {"challenge", "signature"} -> {"wrappedKey"} and a session cookie;
@@ -141,6 +141,9 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if min := s.cur().MinApps; len(min) > 0 {
 		out["minApps"] = min
+	}
+	if apps := newestApps(s.version); apps != nil {
+		out["apps"] = apps
 	}
 	if signedIn {
 		p := s.accounts.Plan(acct)

@@ -192,3 +192,60 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("up to date: exit %d: %q %s", code, out.String(), errOut.String())
 	}
 }
+
+// In a terminal, after a command that went well, ccopy says when the server
+// knows a newer version, at most once a day; scripts never hear it, and
+// nothing but a plain version is printed.
+func TestUpdateHint(t *testing.T) {
+	newest := "99.0.0"
+	asked := 0
+	path := setUpOn(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + r.URL.Path {
+		case "GET/device":
+			answer(w, http.StatusOK, map[string]any{"id": "1", "name": "Laptop"})
+		case "GET/api/status":
+			asked++
+			answer(w, http.StatusOK, map[string]any{"mode": "self-hosted", "apps": map[string]string{"cli": newest, "android": "100.0.0"}})
+		}
+	})
+	now := time.Unix(1_800_000_000, 0)
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, stderrTTY: true, config: path, now: func() time.Time { return now }}
+	run := func() string {
+		t.Helper()
+		out.Reset()
+		errOut.Reset()
+		if code := a.run([]string{"name"}); code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut.String())
+		}
+		return errOut.String()
+	}
+
+	if got := run(); got != "ccopy 99.0.0 is out: run ccopy update\n" {
+		t.Fatalf("first: %q", got)
+	}
+	now = now.Add(23 * time.Hour)
+	if got := run(); got != "" || asked != 1 {
+		t.Fatalf("within a day: %q, asked %d", got, asked)
+	}
+	now = now.Add(2 * time.Hour)
+	if got := run(); got != "ccopy 99.0.0 is out: run ccopy update\n" || asked != 2 {
+		t.Fatalf("a day later: %q, asked %d", got, asked)
+	}
+	// The same version, or something that isn't a version: nothing.
+	for _, v := range []string{version, "0.0.1", "9.9.9\x1b[2J", ""} {
+		newest = v
+		now = now.Add(25 * time.Hour)
+		if got := run(); got != "" {
+			t.Fatalf("%q: %q", v, got)
+		}
+	}
+	// A script (stderr not a terminal) never asks.
+	a.stderrTTY = false
+	newest = "99.0.0"
+	now = now.Add(25 * time.Hour)
+	before := asked
+	if got := run(); got != "" || asked != before {
+		t.Fatalf("script: %q, asked %d", got, asked-before)
+	}
+}

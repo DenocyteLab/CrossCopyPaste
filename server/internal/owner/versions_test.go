@@ -53,3 +53,30 @@ func TestTooOldApps(t *testing.T) {
 	resp, body = e.Device(token, "GET", "/clip", nil, "X-Ccopy-App", "android/0.3.9")
 	relaytest.Expect(t, resp, body, http.StatusNoContent)
 }
+
+// The status says the newest version of each app for its update notice: a
+// server of your own, its own version; a test or source build, nothing.
+func TestNewestApps(t *testing.T) {
+	type status struct {
+		Apps map[string]string `json:"apps"`
+	}
+	e := newEnv(t, 1024, nil)
+	resp, body := e.Request(e.Plain, "GET", "/api/status", nil)
+	relaytest.Expect(t, resp, body, http.StatusOK)
+	if st := relaytest.Decode[status](t, body); st.Apps != nil {
+		t.Fatalf("a build with no release version: %s", body)
+	}
+	e = newEnv(t, 1024, nil, func(_ *owner.Options, r *relay.Options) { r.Version = "0.6.1" })
+	resp, body = e.Request(e.Plain, "GET", "/api/status", nil)
+	relaytest.Expect(t, resp, body, http.StatusOK)
+	st := relaytest.Decode[status](t, body)
+	want := map[string]string{"android": "0.6.1", "macos": "0.6.1", "windows": "0.6.1", "cli": "0.6.1"}
+	if len(st.Apps) != len(want) {
+		t.Fatalf("%s", body)
+	}
+	for kind, v := range want {
+		if st.Apps[kind] != v {
+			t.Fatalf("%s: %s", kind, body)
+		}
+	}
+}

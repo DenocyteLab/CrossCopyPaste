@@ -512,6 +512,51 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- A newer version is out (the copy from the website only): which, and its file. -->
+            <LinearLayout
+                android:id="@+id/update_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_update_card"
+                android:orientation="horizontal"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <View
+                    android:id="@+id/update_dot"
+                    style="@style/StatusDot"
+                    android:layout_marginTop="6dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <!-- "Version 0.5.9 is available · You have 0.5.8" -->
+                    <TextView
+                        android:id="@+id/update_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
+                        android:fontFamily="sans-serif-medium"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <Button
+                        android:id="@+id/update_go"
+                        style="@style/PrimaryButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="12dp"
+                        android:elevation="0dp"
+                        android:paddingHorizontal="20dp"
+                        android:text="@string/action_update" />
+                </LinearLayout>
+            </LinearLayout>
+
             <!-- Send / Receive: the icon's orange and yellow pages -->
             <LinearLayout
                 android:layout_width="match_parent"

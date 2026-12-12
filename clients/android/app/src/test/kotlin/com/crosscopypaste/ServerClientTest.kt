@@ -49,6 +49,34 @@ class ServerClientTest {
         assertEquals("This version is too old for the server. Update it to keep sending and receiving.", ServerClient.tooOld(ByteArray(0)).message)
     }
 
+    /**
+     * The update card's version: this app's entry in the status's "apps".
+     * The status goes without the device's token, and says which app asks
+     * as every request does.
+     */
+    @Test
+    fun readsTheNewestVersion_fromTheStatus() {
+        var status = JSONObject("""{"mode":"self-hosted","version":"0.5.9","apps":{"android":"0.5.9","macos":"0.5.9","windows":"0.5.9","cli":"0.5.9"}}""")
+        FakeServer { r -> if (r.path == "/api/status" && r.method == "GET") 200 to status else 404 to JSONObject() }.use { server ->
+            assertEquals("0.5.9", server.client("tok", app = "android/0.5.8").newestApp())
+            assertEquals(listOf("/api/status"), server.requests.map { it.path })
+            assertNull("no token", server.requests[0].bearer)
+            assertEquals("android/0.5.8", server.requests[0].app)
+            // A build from source names none.
+            status = JSONObject("""{"mode":"self-hosted","version":"dev"}""")
+            assertNull(server.client().newestApp())
+        }
+        assertNull("another app's only", ServerClient.newestApp(JSONObject("""{"apps":{"windows":"0.5.9"}}""")))
+        assertNull(ServerClient.newestApp(JSONObject("""{"apps":"0.5.9"}""")))
+        for (bad in listOf("\"0.5.9-beta\"", "\"../../x\"", "\"\"", "null", "59", "{}")) {
+            assertNull(bad, ServerClient.newestApp(JSONObject("""{"apps":{"android":$bad}}""")))
+        }
+        // A server that fails says so, as any request does: the app keeps quiet about it.
+        FakeServer { 500 to JSONObject().put("error", "broken") }.use { server ->
+            assertThrows(AppException::class.java) { server.client().newestApp() }
+        }
+    }
+
     /** A server that keeps a request waiting can't hold up the others: every request has a deadline. */
     @Test
     fun aStuckRequest_endsAtItsDeadline() {

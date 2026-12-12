@@ -15,7 +15,10 @@ enum CloudActions {
     @MainActor
     static var deviceName: String {
         #if canImport(UIKit)
-        let name = UIDevice.current.name
+        // Since iOS 16 apps get only "iPhone" (its model, not the name you
+        // gave it): then Apple's name for the model, like "iPhone 17 Pro".
+        var name = UIDevice.current.name
+        if name == UIDevice.current.model, let model = DeviceModels.thisDevice { name = model }
         #else
         let name = Host.current().localizedName ?? ""
         #endif

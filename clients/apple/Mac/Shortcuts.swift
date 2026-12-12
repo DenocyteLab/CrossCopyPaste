@@ -203,10 +203,44 @@ enum Keystrokes {
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
 
+    /// What the update notification's Update button does, and a click on it.
+    var update: (() -> Void)?
+    var showPanel: (() -> Void)?
+    nonisolated private static let updateKind = "update"
+
     func setUp() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert]) { _, _ in }
+        let update = UNNotificationAction(identifier: Self.updateKind, title: "Update", options: [])
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.updateKind, actions: [update], intentIdentifiers: [], options: [])])
+    }
+
+    /// A new version is out (Updater): once per version, and it stays in
+    /// Notification Center until it's used.
+    func showUpdate(_ version: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Cross Copy Paste \(version) is available"
+        content.body = "Update now: it restarts in a few seconds and keeps your settings."
+        content.categoryIdentifier = Self.updateKind
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil))
+    }
+
+    /// Update starts the update; a click on the notification opens the panel,
+    /// where it's offered too.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let kind = response.notification.request.content.categoryIdentifier
+        let action = response.actionIdentifier
+        completionHandler()
+        guard kind == Self.updateKind else { return }
+        Task { @MainActor in
+            if action == Self.updateKind {
+                Notifier.shared.update?()
+            } else if action == UNNotificationDefaultActionIdentifier {
+                Notifier.shared.showPanel?()
+            }
+        }
     }
 
     func show(title: String, body: String, hideAfter seconds: Int) {

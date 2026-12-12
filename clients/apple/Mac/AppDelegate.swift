@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         registerShortcuts()
         watchSettings()
         Notifier.shared.setUp()
+        Notifier.shared.update = { [weak self] in self?.model.updater.install() }
+        Notifier.shared.showPanel = { [weak self] in self?.statusItem?.showPanel() }
         // In Applications, with the disk image it came on still open.
         if !DiskImage.finishMove() { DiskImage.offerToEject() }
 

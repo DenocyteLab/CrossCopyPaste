@@ -68,6 +68,10 @@
     <string name="action_try_again">Try again</string>
     <string name="action_set_up_again">Set up again</string>
     <string name="action_update">Download update</string>
+    <!-- The update card (the copy from the website), with action_update below. %1$s: the new version, like 0.5.9 -->
+    <string name="update_title">Version %1$s is available</string>
+    <!-- Beside update_title, in grey. %1$s: the version on this phone -->
+    <string name="update_have">· You have %1$s</string>
 
     <string name="section_last_clip">Last clip</string>
     <string name="section_this_phone">This phone</string>

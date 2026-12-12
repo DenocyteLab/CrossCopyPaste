@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -90,7 +91,7 @@ func (a *app) run(args []string) int {
 	case "push", "send":
 		err = a.push(args)
 	case "pull", "receive":
-		return a.exit(a.pull())
+		err = a.pull()
 	case "status":
 		err = a.status()
 	case "clear":
@@ -115,7 +116,42 @@ func (a *app) run(args []string) int {
 		fmt.Fprintf(a.stderr, "ccopy: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
+	switch cmd {
+	case "push", "send", "pull", "receive", "status", "clear", "name":
+		if err == nil {
+			a.hintUpdate()
+		}
+	}
 	return a.exit(err)
+}
+
+// updateHintEvery is how often ccopy, used in a terminal, looks for a newer
+// version of itself.
+const updateHintEvery = 24 * time.Hour
+
+// hintUpdate says, after a command that went well, when the server knows a
+// newer ccopy: "ccopy 0.5.9 is out: run ccopy update". Only to a person (in a
+// terminal; scripts never get it), and at most once a day: when it last
+// looked is kept next to the settings, in config-update.
+func (a *app) hintUpdate() {
+	if !a.stderrTTY || a.config == "" {
+		return
+	}
+	mark := a.config + "-update"
+	if b, err := os.ReadFile(mark); err == nil {
+		if last, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && a.now().Sub(time.Unix(last, 0)) < updateHintEvery {
+			return
+		}
+	}
+	c, err := a.client()
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(mark, []byte(strconv.FormatInt(a.now().Unix(), 10)+"\n"), 0o600)
+	// newer accepts only plain versions, so nothing else from the server is printed.
+	if latest := c.newestApps()["cli"]; newer(latest, version) {
+		fmt.Fprintf(a.stderr, "ccopy %s is out: run ccopy update\n", latest)
+	}
 }
 
 var errNothing = errors.New("nothing waiting (no clip, or it expired)")

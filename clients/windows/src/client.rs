@@ -325,6 +325,15 @@ impl Client {
         Ok(Some(Received { text, from: header.from, from_app: header.app, at: at.min(now) }))
     }
 
+    /// This app's newest version, as the server's GET /api/status says it
+    /// ("apps": docs/protocol.md, Update notices). None when it says none,
+    /// or can't be asked: either way nothing changes. Asked without this PC's
+    /// token, which the status doesn't need.
+    pub fn newest_version(&self) -> Option<String> {
+        let (status, body) = self.with_token("").request("GET", "/api/status", None).ok()?;
+        crate::update::newest_in_status(&body, "windows").filter(|_| status == 200)
+    }
+
     /// Deletes the clip from the server.
     pub fn clear(&self) -> Result<(), Error> {
         self.call("DELETE", "/clip", None).map(drop)
@@ -593,6 +602,20 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::TooOld);
         assert_eq!(e.message, "This version is too old for the server, which needs 9.9.9 or newer. Update it to keep sending and receiving.");
         assert_eq!(too_old(b"").message, "This version is too old for the server. Update it to keep sending and receiving.");
+    }
+
+    /// The newest version comes from the status, which is asked without the
+    /// token; an answer that isn't the status says nothing.
+    #[test]
+    fn newest_version_from_the_status() {
+        use std::sync::Arc;
+        let fake: Fake = Arc::new(|method: &str, path: &str, token: &str, _: &[u8]| {
+            assert_eq!((method, path, token), ("GET", "/api/status", ""));
+            (200, br#"{"mode":"cloud","apps":{"android":"0.6.1","windows":"0.6.0"}}"#.to_vec())
+        });
+        assert_eq!(Client::faked(CLOUD_URL, "device-token", fake).newest_version().as_deref(), Some("0.6.0"));
+        let failing: Fake = Arc::new(|_: &str, _: &str, _: &str, _: &[u8]| (503, br#"{"apps":{"windows":"0.6.0"}}"#.to_vec()));
+        assert_eq!(Client::faked(CLOUD_URL, "device-token", failing).newest_version(), None);
     }
 
     /// Claiming again (the answer got lost, perhaps the app was restarted)

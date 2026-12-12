@@ -57,6 +57,26 @@ func isVersion(v string) bool {
 	return v != ""
 }
 
+// UpdatedApps are the apps whose update notices go by GET /api/status's
+// "apps". The iPhone app isn't one: the App Store updates it.
+var UpdatedApps = []string{"android", "macos", "windows", "cli"}
+
+// newestApps is "apps" in GET /api/status: the newest version of each app, for
+// its update notice. A server of your own says its own version, as it and the
+// apps are released together; a build with no release version (a test or a
+// build from source) says nothing. The Cloud says the release its website
+// offers instead (its Accounts' Status).
+func newestApps(version string) map[string]string {
+	if len(strings.Split(version, ".")) != 3 || !isVersion(version) {
+		return nil
+	}
+	apps := map[string]string{}
+	for _, kind := range UpdatedApps {
+		apps[kind] = version
+	}
+	return apps
+}
+
 // olderThan reports whether version v comes before min. A part that isn't a
 // number counts as 0; a version with fewer parts is padded with zeros.
 func olderThan(v, min string) bool {

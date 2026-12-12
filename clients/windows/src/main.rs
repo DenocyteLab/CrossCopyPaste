@@ -18,6 +18,7 @@ mod reports;
 mod targets;
 mod text;
 mod ui;
+mod update;
 #[cfg(windows)]
 mod win;
 

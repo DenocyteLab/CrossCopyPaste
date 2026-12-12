@@ -21,6 +21,10 @@ android {
         // Room for 9,999 test builds of each version: Google Play takes each number once.
         versionCode = 5080000 + (System.getenv("CCOPY_BUILD")?.toInt() ?: 0)
         versionName = "0.5.8"
+        // Google Play's copy (scripts/play-build.sh sets CCOPY_PLAY=1). Play updates it, and its
+        // rules forbid pointing to another download: no update card, and "Download update" opens
+        // its Play listing. Every other build is the copy from the website.
+        buildConfigField("boolean", "PLAY", (System.getenv("CCOPY_PLAY") == "1").toString())
     }
 
     signingConfigs {
@@ -45,6 +49,7 @@ android {
 
     buildFeatures {
         // For BuildConfig.VERSION_NAME: every request says which version this is (ServerClient.APP).
+        // And BuildConfig.PLAY, above.
         buildConfig = true
     }
 

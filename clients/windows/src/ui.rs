@@ -223,6 +223,27 @@ mod snapshots {
         app.set_premium_offer(true);
         render(&window, &app, &dir.join("home-cloud-dark.png"), 920, 860);
 
+        // An update in the version line (UpdWinHome, UpdWinStates): out,
+        // downloading, failed, and the portable copy's link to the new file.
+        app.set_update_version("0.5.9".into());
+        app.set_update_percent(42);
+        for (state, name) in [
+            (UpdateState::Available, "update"),
+            (UpdateState::Downloading, "update-downloading"),
+            (UpdateState::Failed, "update-failed"),
+            (UpdateState::Portable, "update-portable"),
+        ] {
+            app.set_update_state(state);
+            render(&window, &app, &dir.join(format!("home-cloud-{name}.png")), 920, 860);
+        }
+        app.global::<Theme>().set_dark(false);
+        app.set_update_state(UpdateState::Downloading);
+        render(&window, &app, &dir.join("home-cloud-update-downloading-light.png"), 920, 860);
+        app.global::<Theme>().set_dark(true);
+        app.set_update_state(UpdateState::Failed);
+        render(&window, &app, &dir.join("home-cloud-update-failed-narrow.png"), 880, 860);
+        app.set_update_state(UpdateState::None);
+
         // Sending: a ring on the tile, "Sending…" under it.
         app.set_sending(true);
         render(&window, &app, &dir.join("home-cloud-sending.png"), 920, 860);
@@ -268,6 +289,9 @@ mod snapshots {
         let rows = vec![row("iCloud Keychain", "Added 1 Dec 2026 · Used today", true), row("Bitwarden", "Added 9 Dec 2026 · Used today", false)];
         app.set_passkey_rows(ModelRc::new(VecModel::from(rows.clone())));
         render(&window, &app, &dir.join("account.png"), 920, 880);
+        app.set_update_state(UpdateState::Available);
+        render(&window, &app, &dir.join("account-update.png"), 920, 880);
+        app.set_update_state(UpdateState::None);
 
         // Waiting for the new address's link (WinChangeEmailWait).
         app.set_email_waiting("ana.new@example.com".into());

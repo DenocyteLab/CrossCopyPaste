@@ -114,7 +114,10 @@ also updates `/boot/config/ccopy/ccopy`, so the new version stays after a reboot
 If `ccopy` is somewhere only root can write to, like `/usr/local/bin` on most
 Linux machines, run `sudo ccopy update`.
 
-`ccopy update` contacts GitHub only when you run it.
+`ccopy update` contacts GitHub only when you run it. When you use `ccopy` in a
+terminal, it says when a newer version is out, at most once a day: "ccopy
+0.5.9 is out: run ccopy update". It learns that from your server (or the
+Cloud), not from GitHub, and scripts never see the line.
 
 ## Configuration
 

@@ -129,6 +129,34 @@ func newClient(base, token string, key, caPEM []byte) (*client, error) {
 // old a version it accepts (docs/protocol.md, Apps too old for the server).
 func appName() string { return "cli" }
 
+// newestApps is GET /api/status's "apps": the newest version of each app the
+// server knows of (docs/protocol.md, Update notices). Nil when it says none,
+// or doesn't answer within a moment: it's only for a hint, so a server that
+// can't be reached isn't marked or reported here.
+func (c *client) newestApps() map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/status", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("X-Ccopy-App", appName()+"/"+version)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "ccopy/"+version)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Apps map[string]string `json:"apps"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&status) != nil {
+		return nil
+	}
+	return status.Apps
+}
+
 // do sends a request and returns the answer, whatever its status.
 func (c *client) do(method, path string, body any) (*http.Response, []byte, error) {
 	var rd io.Reader

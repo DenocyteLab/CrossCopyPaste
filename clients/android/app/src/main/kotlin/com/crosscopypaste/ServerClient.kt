@@ -169,6 +169,13 @@ class ServerClient(
     fun rename(name: String): DeviceInfo =
         deviceInfo(call("POST", "/device", JSONObject().put("name", name).toString()))
 
+    /**
+     * The newest version of this app that the server knows of (GET
+     * /api/status, "apps"), for the update card; null if it names none. The
+     * status needs no token, so none goes with it.
+     */
+    fun newestApp(): String? = newestApp(request("GET", "/api/status", bearer = "").ok().json())
+
     /** Removes this device: signing out of the Cloud, which frees its place on the plan. */
     fun signOut() {
         call("DELETE", "/device")
@@ -516,6 +523,14 @@ class ServerClient(
             val needs = if (min.isEmpty()) "" else ", which needs $min or newer"
             return AppException("This version is too old for the server$needs. Update it to keep sending and receiving.", AppException.Kind.TOO_OLD)
         }
+
+        /**
+         * This app's entry in a status's "apps", like "0.5.9": absent when the
+         * server knows of no release (a build from source), and ignored unless
+         * it's a version ([Updates.isVersion]).
+         */
+        fun newestApp(status: JSONObject): String? =
+            status.optJSONObject("apps")?.optString("android")?.takeIf(Updates::isVersion)
 
         /** "windows/0.2.0" → "Windows app", as the web UI says it. Null for the web UI itself. */
         fun appLabel(app: String?): String? {

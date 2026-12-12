@@ -35,6 +35,9 @@
     <!-- A soft button's fill, as Send again's. -->
     <color name="accent_soft">#2EFEA001</color>
     <color name="warn">#E58A00</color>
+    <!-- Calm blue, for news rather than problems (the update card): its dot, and its card's border. -->
+    <color name="info">#2563C9</color>
+    <color name="info_border">#662563C9</color>
     <!-- The local / web badge on this phone's icon; via_ring is the card's colour. -->
     <color name="via_web_bg">#DCE9FB</color>
     <color name="via_web_fg">#2563C9</color>

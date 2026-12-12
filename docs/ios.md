@@ -171,8 +171,10 @@ has asked once):
 only, so they don't sync to your other Apple devices through Universal
 Clipboard.
 
-**Rename** the iPhone by tapping its name under *This iPhone* (or in the web
-UI). **Remove** it in the web UI. The app then says it was removed and offers
+Signing in names the iPhone by its model, like "iPhone 17 Pro" or
+`iPad Pro 12.9"` (iOS gives apps only "iPhone" as its name, so the app looks
+the model up). **Rename** it by tapping its name under *This iPhone* (or in
+the web UI). **Remove** it in the web UI. The app then says it was removed and offers
 **Set Up Again**.
 
 ## Development

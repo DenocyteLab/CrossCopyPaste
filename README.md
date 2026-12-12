@@ -19,7 +19,7 @@ in memory for a few minutes, and are never written to disk. Use it either way:
 | **Windows** | [Tray app](docs/windows.md): installer or portable `crosscopypaste.exe` | Hotkey for the selection or the clipboard; optional Ctrl+right-click menu | Hotkey to receive, or receive and paste |
 | **Android** | [App](docs/android.md) (APK) | Quick Settings tile, share sheet, text-selection menu | Quick Settings tile |
 | **iPhone** | [App](docs/ios.md), built with Xcode | Control Center, share sheet, Shortcuts | Control Center, Action button, Back Tap |
-| **Mac** | [Menu bar app](docs/mac.md), built with Xcode | Menu bar; shortcut for the selection or the clipboard | Menu bar; shortcut to receive, or receive and paste |
+| **Mac** | [Menu bar app](docs/mac.md): a disk image (`.dmg`), signed and notarized | Menu bar; shortcut for the selection or the clipboard | Menu bar; shortcut to receive, or receive and paste |
 | **Linux, macOS terminal, SSH** | [`ccopy` command](docs/linux.md) | `cat file \| ccopy push` | `ccopy pull` |
 
 ## How it works

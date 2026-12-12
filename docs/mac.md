@@ -10,9 +10,27 @@ the [`ccopy` command](linux.md) instead (or as well).
 
 ## Install
 
-The app isn't on the App Store. You build it with Xcode, from the same
-project as the [iPhone app](ios.md). If you've built the iPhone app, steps 1
-to 3 are done.
+Download the disk image, **`CrossCopyPaste-v<version>.dmg`** (like
+`CrossCopyPaste-v0.5.7.dmg`), from the
+[latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest).
+Open it, drag **Cross Copy Paste** onto **Applications**, then open it from
+Applications: its icon appears in the menu bar. It's signed and notarized by
+Apple, so it opens without a warning.
+
+- **Updating:** download the newer disk image and drag the app onto
+  Applications again, replacing the old one. Your settings stay.
+- **Uninstalling:** quit it (its menu › Quit), and drag it from Applications
+  to the Trash. To remove its settings too:
+
+  ```sh
+  security delete-generic-password -s CrossCopyPaste -a state
+  defaults delete com.crosscopypaste
+  ```
+
+### Build it yourself
+
+You can also build it with Xcode, from the same project as the
+[iPhone app](ios.md). If you've built the iPhone app, steps 1 to 3 are done.
 
 1. **Xcode.** Install it from the Mac App Store and open it once. In
    **Xcode › Settings › Apple Accounts**, add your Apple ID. A free account

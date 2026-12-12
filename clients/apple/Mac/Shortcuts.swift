@@ -28,7 +28,7 @@ enum ShortcutAction: String, CaseIterable, Codable {
         }
     }
 
-    /// Presses ⌘C or ⌘V in the app in front, which macOS allows under Accessibility.
+    /// Presses ⌘C or ⌘V in the app in front, which macOS allows once it's turned on (Keystrokes).
     var pressesKeys: Bool { self == .sendSelection || self == .receivePaste }
 }
 
@@ -150,18 +150,32 @@ final class HotKeys {
 }
 
 /// Copy and paste in the app in front, for Send selection and Receive and
-/// paste: macOS allows this once the person turns Cross Copy Paste on under
-/// Privacy & Security › Accessibility.
+/// paste: macOS allows this once the person turns Cross Copy Paste on in
+/// Privacy & Security. The page's name depends on the macOS: Accessibility
+/// up to macOS 26, Device Control and Data Access in macOS 27, and split
+/// again from 27.3; the settings link opens whichever it is.
 enum Keystrokes {
     static var allowed: Bool { AXIsProcessTrusted() }
 
-    /// Shows macOS's own prompt, which also adds the app to the Accessibility list.
+    /// Whether macOS's own prompt has come up. It puts the app on the page's
+    /// list, and macOS shows it once, so after that the button opens the page.
+    private static let askedKey = "askedToPressKeys"
+
+    /// Shows macOS's own prompt, which puts the app on the list and offers to
+    /// open System Settings.
     static func askToAllow() {
+        UserDefaults.standard.set(true, forKey: askedKey)
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
+    /// The first time, macOS's own prompt, with its Open System Settings;
+    /// after that, the page itself. Never both: the prompt would come up over
+    /// the page it offers to open.
     static func openSettings() {
-        askToAllow()
+        guard UserDefaults.standard.bool(forKey: askedKey) else {
+            askToAllow()
+            return
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }

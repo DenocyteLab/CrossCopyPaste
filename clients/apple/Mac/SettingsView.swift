@@ -123,16 +123,17 @@ struct SettingsView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.brandWarn)
             VStack(alignment: .leading, spacing: 8) {
-                Text("Send selection copies what you’ve selected, and Receive and paste pastes, in the app you’re using. macOS asks you to allow that once, under Accessibility.")
+                Text("Send selection copies what you’ve selected, and Receive and paste pastes, in the app you’re using. macOS asks you to allow that once, in Privacy & Security.")
                     .font(.system(size: 12.5))
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Open Accessibility Settings…") { Keystrokes.openSettings() }
+                Button("Allow in System Settings…") { Keystrokes.openSettings() }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 9).fill(Color.brandWarn.opacity(0.12)))
+        .task { await model.watchKeystrokes() } // goes away once it's turned on
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<MacSettings, Value>) -> Binding<Value> {

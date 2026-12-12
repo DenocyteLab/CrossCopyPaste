@@ -16,6 +16,7 @@
 #    com.crosscopypaste, with Associated Domains (for the passkeys);
 #  - APPLE_API_KEY_PATH, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID: an App Store
 #    Connect API key, for notarizing.
+#  - Python 3.11 or newer, for the disk image's window (scripts/dmg-template.sh).
 # Keep its signing steps the same as sign-mac's.
 set -euo pipefail
 
@@ -67,6 +68,10 @@ for d in Frameworks PlugIns XPCServices Library Helpers; do
 	[ ! -e "$app/Contents/$d" ] || fail "The app has $d, which this doesn't sign."
 done
 
+# The disk image's window (dmgbuild, as mac-build does), before the long wait
+# for Apple: it needs Python 3.11 or newer.
+bash scripts/dmg-template.sh "$work/layout.dmg"
+
 echo "== Signing it"
 cp "$CCOPY_MAC_PROFILE" "$app/Contents/embedded.provisionprofile"
 cat >"$work/entitlements.plist" <<EOF
@@ -116,11 +121,36 @@ notarize "$work/app.zip"
 xcrun stapler staple -q "$app"
 
 echo "== Making the disk image"
-mkdir "$work/dmg"
-ditto "$app" "$work/dmg/Cross Copy Paste.app"
-ln -s /Applications "$work/dmg/Applications"
+# The layout, with the signed app copied in. It may hold plain files only: the
+# window's settings and picture, the disk's icon and the Applications link.
+diskutil image attach --plist --nobrowse --mountOptions noowners "$work/layout.dmg" >"$work/attach.plist"
+entity() { /usr/libexec/PlistBuddy -c "Print :system-entities:$1" "$work/attach.plist" 2>/dev/null; }
+dev=$(entity 0:dev-entry) || dev=""
+mnt=""
+for i in 0 1 2 3; do mnt=$(entity "$i:mount-point") && break; done
+[ -n "$dev" ] && [ -d "$mnt" ] || fail "The disk image's layout didn't open."
+shopt -s nullglob
+for f in "$mnt"/* "$mnt"/.[!.]*; do
+	case "$(basename "$f")" in
+	.DS_Store | .background.tiff | .VolumeIcon.icns) [ -f "$f" ] && [ ! -L "$f" ] && [ ! -x "$f" ] ;;
+	Applications) [ -L "$f" ] && [ "$(readlink "$f")" = /Applications ] ;;
+	# macOS's own bookkeeping, on any disk it opens: no programs in it.
+	.fseventsd | .Spotlight-V100 | .Trashes | .TemporaryItems)
+		[ -d "$f" ] && [ ! -L "$f" ] && [ -z "$(find "$f" \( -type l -o -perm +111 \) ! -type d -print -quit)" ] ;;
+	*) false ;;
+	esac || {
+		diskutil eject "$dev" >/dev/null || true
+		fail "The disk image's layout has $(basename "$f"), which it shouldn't."
+	}
+done
+shopt -u nullglob
+ditto "$app" "$mnt/Cross Copy Paste.app"
+sync --file-system "$mnt"
+for i in 1 2 3 4 5; do diskutil eject "$dev" && break; sleep 2; done
+! [ -d "$mnt" ] || fail "The disk image's layout didn't close."
+diskutil image resize --size min "$work/layout.dmg"
 dmg=$work/CrossCopyPaste.dmg
-hdiutil create -quiet -volname "Cross Copy Paste" -srcfolder "$work/dmg" -fs HFS+ -format UDZO "$dmg"
+diskutil image create from --plist --format UDZO "$work/layout.dmg" "$dmg" >/dev/null
 codesign --sign "$identity" --timestamp "$dmg"
 notarize "$dmg"
 xcrun stapler staple -q "$dmg"

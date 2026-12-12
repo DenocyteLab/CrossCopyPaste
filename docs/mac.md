@@ -13,12 +13,25 @@ the [`ccopy` command](linux.md) instead (or as well).
 Download the disk image, **`CrossCopyPaste-v<version>.dmg`** (like
 `CrossCopyPaste-v0.5.7.dmg`), from the
 [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest).
-Open it, drag **Cross Copy Paste** onto **Applications**, then open it from
-Applications: its icon appears in the menu bar. It's signed and notarized by
-Apple, so it opens without a warning.
+Open it: its window shows the way, dragging **Cross Copy Paste** onto
+**Applications**. Then open it from Applications: its icon appears in the menu
+bar. The first time, macOS asks whether to open an app from the internet, and
+says Apple checked it: it's signed and notarized.
+
+The app tidies up after itself, if you like. Opened straight from the disk
+image, it offers to move itself to Applications. Opened from Applications
+while the disk image is still open, it offers to eject it and to move the
+downloaded `.dmg` to the Trash (macOS then asks once whether it may use your
+Downloads folder).
 
 - **Updating:** download the newer disk image and drag the app onto
   Applications again, replacing the old one. Your settings stay.
+- **Switching from a copy you built with Xcode:** macOS ties the permission
+  for the copy-and-paste shortcuts to who signed the app, so the switch for
+  your own build stays on but doesn't count for the download. In **System
+  Settings › Privacy & Security**, select **Cross Copy Paste** in the list
+  (see [Keyboard shortcuts](#keyboard-shortcuts)), click **−**, then allow it
+  again when the app asks.
 - **Uninstalling:** quit it (its menu › Quit), and drag it from Applications
   to the Trash. To remove its settings too:
 
@@ -162,9 +175,10 @@ Change them in **Settings**: click a shortcut and press the keys you want, or
 click the × to turn it off.
 
 Send selection and Receive and paste copy and paste in the app you're using,
-which macOS allows once you turn on **Cross Copy Paste** under **System
-Settings › Privacy & Security › Accessibility**. The app asks the first time;
-**Settings › Open Accessibility Settings…** gets you there too. The other two
+which macOS allows once you turn on **Cross Copy Paste** in **System Settings ›
+Privacy & Security**, under **Accessibility** (up to macOS 26) or **Device
+Control and Data Access** (macOS 27). The app asks the first time;
+**Settings › Allow in System Settings…** gets you there too. The other two
 shortcuts don't need it.
 
 ### Settings

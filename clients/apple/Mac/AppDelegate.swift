@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         quitOtherCopies()
+        // Opened from the disk image: it offers to move itself to Applications,
+        // and on Move quits, for the copy there to take over.
+        if DiskImage.offerToMove() { return }
         // Quit while asking whose account a setup code was for.
         Joining.leaveUnconfirmed()
         // Quit while a passkey's sign-in waited for the password, on a Mac that's set up.
@@ -45,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         registerShortcuts()
         watchSettings()
         Notifier.shared.setUp()
+        // In Applications, with the disk image it came on still open.
+        if !DiskImage.finishMove() { DiskImage.offerToEject() }
 
         if model.isSetUp {
             Task { await model.check() }

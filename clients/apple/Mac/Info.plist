@@ -42,6 +42,9 @@
 	<!-- A menu bar app: no Dock icon and no menu bar of its own. -->
 	<key>LSUIElement</key>
 	<true/>
+	<!-- Asked once, if you tick the box to move the disk image to the Trash (DiskImage.swift). -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To move the disk image you installed Cross Copy Paste from to the Trash, when you tick that box.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Cross Copy Paste connects to your server when it's on your local network.</string>
 	<key>NSAppTransportSecurity</key>

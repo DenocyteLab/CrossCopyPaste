@@ -1,0 +1,16 @@
+{
+  "title": "Cross Copy Paste",
+  "icon": "VolumeIcon.icns",
+  "background": "background.png",
+  "icon-size": 128,
+  "text-size": 13,
+  "window": { "position": { "x": 200, "y": 120 }, "size": { "width": 600, "height": 412 } },
+  "format": "RAW",
+  "filesystem": "HFS+",
+  "size": "64m",
+  "shrink": false,
+  "contents": [
+    { "x": 150, "y": 176, "type": "position", "path": "Cross Copy Paste.app" },
+    { "x": 450, "y": 176, "type": "link", "path": "/Applications", "name": "Applications" }
+  ]
+}

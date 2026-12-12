@@ -365,7 +365,7 @@ final class MacModel {
         keystrokesAllowed = Keystrokes.allowed
         if keystrokesAllowed { return true }
         Keystrokes.askToAllow()
-        notify("Allow Cross Copy Paste under Accessibility", "It copies and pastes in the app you're using for this shortcut. Then press it again.", problem: true)
+        notify("Allow Cross Copy Paste in System Settings", "It copies and pastes in the app you're using for this shortcut. Turn it on in Privacy & Security, then press it again.", problem: true)
         return false
     }
 
@@ -472,6 +472,18 @@ final class MacModel {
     func refreshPermissions() {
         keystrokesAllowed = Keystrokes.allowed
         opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// While Settings says copying and pasting isn't allowed yet: macOS
+    /// doesn't tell an app when it's turned on, and closing System Settings
+    /// doesn't always bring a menu bar app to the front, so it looks once a
+    /// second, for 10 minutes at most (then on coming to the front, as before).
+    func watchKeystrokes() async {
+        for _ in 0 ..< 600 where !keystrokesAllowed {
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
+            keystrokesAllowed = Keystrokes.allowed
+        }
     }
 
     // MARK: - Helpers

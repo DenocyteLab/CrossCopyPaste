@@ -286,10 +286,17 @@ jobs:
           mkdir -p dist
           # A zip keeps the app's links and permissions, which an artifact alone doesn't.
           ditto -c -k --keepParent "$app" dist/CrossCopyPaste-unsigned.zip
+      # The disk image's window: its picture, where the icons go, the disk's
+      # icon. dmgbuild (from PyPI, pinned by checksum) runs here, where there
+      # are no secrets; sign-mac only copies the signed app into it.
+      - name: The disk image's layout, without the app
+        run: bash scripts/dmg-template.sh dist/CrossCopyPaste-layout.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-unsigned
-          path: dist/CrossCopyPaste-unsigned.zip
+          path: |
+            dist/CrossCopyPaste-unsigned.zip
+            dist/CrossCopyPaste-layout.dmg
           if-no-files-found: error
 
   # Signs and notarizes what mac-build made, as sign-android does for the APK.
@@ -320,6 +327,7 @@ jobs:
           done
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}" ] ||
             { echo "::error::The app isn't $GITHUB_REF_NAME"; exit 1; }
+          [ -s CrossCopyPaste-layout.dmg ] || { echo "::error::There's no disk image layout in the build"; exit 1; }
       - name: The certificate, in a keychain of its own
         env:
           APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
@@ -420,11 +428,38 @@ jobs:
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"
           notarize "$RUNNER_TEMP/app.zip"
           xcrun stapler staple -q "$app"
-          mkdir "$RUNNER_TEMP/dmg"
-          ditto "$app" "$RUNNER_TEMP/dmg/Cross Copy Paste.app"
-          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          # The disk image: mac-build's layout (made by dmgbuild, where there
+          # are no secrets) with the signed app copied in. Its layout may hold
+          # plain files only: the window's settings and picture, the disk's
+          # icon and the Applications link; nothing that runs.
+          layout=$RUNNER_TEMP/layout.dmg
+          cp CrossCopyPaste-layout.dmg "$layout"
+          diskutil image attach --plist --nobrowse --mountOptions noowners "$layout" > "$RUNNER_TEMP/attach.plist"
+          entity() { /usr/libexec/PlistBuddy -c "Print :system-entities:$1" "$RUNNER_TEMP/attach.plist" 2> /dev/null; }
+          dev=$(entity 0:dev-entry) || dev=""
+          mnt=""
+          for i in 0 1 2 3; do mnt=$(entity "$i:mount-point") && break; done
+          [ -n "$dev" ] && [ -d "$mnt" ] || { echo "::error::The disk image's layout didn't open"; exit 1; }
+          shopt -s nullglob
+          for f in "$mnt"/* "$mnt"/.[!.]*; do
+            case "$(basename "$f")" in
+            .DS_Store | .background.tiff | .VolumeIcon.icns) [ -f "$f" ] && [ ! -L "$f" ] && [ ! -x "$f" ] ;;
+            Applications) [ -L "$f" ] && [ "$(readlink "$f")" = /Applications ] ;;
+            # macOS's own bookkeeping, on any disk it opens: no programs in it.
+            .fseventsd | .Spotlight-V100 | .Trashes | .TemporaryItems)
+              [ -d "$f" ] && [ ! -L "$f" ] && [ -z "$(find "$f" \( -type l -o -perm +111 \) ! -type d -print -quit)" ] ;;
+            *) false ;;
+            esac || { echo "::error::The disk image's layout has $(basename "$f"), which it shouldn't"; diskutil eject "$dev"; exit 1; }
+          done
+          shopt -u nullglob
+          ditto "$app" "$mnt/Cross Copy Paste.app"
+          sync --file-system "$mnt"
+          for i in 1 2 3 4 5; do diskutil eject "$dev" && break; sleep 2; done
+          ! [ -d "$mnt" ] || { echo "::error::The disk image's layout didn't close"; exit 1; }
+          diskutil image resize --size min "$layout"
           mkdir -p dist
-          hdiutil create -quiet -volname "Cross Copy Paste" -srcfolder "$RUNNER_TEMP/dmg" -fs HFS+ -format UDZO dist/CrossCopyPaste.dmg
+          rm -f dist/CrossCopyPaste.dmg
+          diskutil image create from --plist --format UDZO "$layout" dist/CrossCopyPaste.dmg > /dev/null
           identity=$(security find-identity -v -p codesigning "$keychain" | grep "\"Developer ID Application: .* ($TEAM)\"" | head -1 | awk '{print $2}')
           codesign --sign "$identity" --keychain "$keychain" --timestamp dist/CrossCopyPaste.dmg
           notarize dist/CrossCopyPaste.dmg

@@ -141,8 +141,8 @@ jobs:
           docker run --rm -v "$PWD/clients/android":/src -w /src \
             ccopy-android-sdk ./gradlew --no-daemon -q test lint assembleRelease
 
-  ios:
-    # The Xcode 27 image (macOS 27, arm64).
+  apple:
+    # The iPhone app and the Mac app, on the Xcode 27 image (macOS 27, arm64).
     runs-on: xcode-27
     timeout-minutes: 30
     steps:

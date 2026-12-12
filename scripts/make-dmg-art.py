@@ -10,6 +10,9 @@ Needs rsvg-convert (librsvg).
 
 The background is taller than the window shows, in the same colour, so that
 however Finder counts the title bar, the window never shows past its end.
+All the words sit at the top, above the icons: Finder's tab, path and status
+bars (View menu) are each person's own setting, in every window, and when
+they're on they take about 120 points off the bottom of what the window shows.
 Where the icons go is in clients/apple/DiskImage/layout.json: the two must
 agree."""
 import os, struct, subprocess, sys, tempfile
@@ -19,7 +22,7 @@ import icon  # noqa: E402  the app icon's shapes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "clients", "apple", "DiskImage")
-W, H = 600, 440  # the window shows 600x380 of it
+W, H = 600, 440  # the window shows 600x380 of it, or 600x288 with all of Finder's bars on
 APP_AT, APPLICATIONS_AT = (150, 176), (450, 176)  # the icons' centres (layout.json)
 
 
@@ -64,7 +67,7 @@ def background():
         "Drag Cross Copy Paste onto Applications</text>"
         '<path d="M238 180C270 150 326 150 354 176" fill="none" stroke="url(#arrow)" stroke-width="6" stroke-linecap="round"/>'
         '<path d="M338 178L356 178L352 160" fill="none" stroke="#F26B0F" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<text x="300" y="346" text-anchor="middle" font-family="Inter" font-size="13" fill="#6B5E4B">'
+        '<text x="300" y="76" text-anchor="middle" font-family="Inter" font-size="13" fill="#6B5E4B">'
         "Then open it from Applications. Its icon appears in the menu bar.</text>"
         "</svg>\n"
     )

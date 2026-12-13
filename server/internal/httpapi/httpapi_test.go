@@ -61,21 +61,22 @@ func TestAllowFrom(t *testing.T) {
 	if got := ClientNetworks(from("203.0.113.7:1")); len(got) != 1 || got[0] != "203.0.113.7" {
 		t.Fatalf("IPv4: %v", got)
 	}
-	// One request each from many /64s of one /56: 2 × 2 allowed, then not.
-	count := func(addr func(i int) string) (allowed int) {
-		for i := range 40 {
+	// One request each from many /64s of one /56: 16 × 2 allowed, then not.
+	count := func(n int, addr func(i int) string) (allowed int) {
+		for i := range n {
 			if l.AllowFrom("x", from(addr(i)), 2, time.Minute) {
 				allowed++
 			}
 		}
 		return allowed
 	}
-	if got := count(func(i int) string { return fmt.Sprintf("[2001:db8:5:%x::1]:1", i) }); got != 4 {
-		t.Errorf("from one /56: %d allowed, want 4", got)
+	if got := count(40, func(i int) string { return fmt.Sprintf("[2001:db8:5:%x::1]:1", i) }); got != 32 {
+		t.Errorf("from one /56: %d allowed, want 32", got)
 	}
-	// From many /56s of one /48: 5 × 2.
-	if got := count(func(i int) string { return fmt.Sprintf("[2001:db8:1:%x::1]:1", i<<8) }); got != 10 {
-		t.Errorf("from one /48: %d allowed, want 10", got)
+	// From 40 /64s in each of 20 /56s of one /48: 32 a /56 get through, and
+	// the /48 stops them at 256 × 2.
+	if got := count(800, func(i int) string { return fmt.Sprintf("[2001:db8:1:%x::1]:1", i/40<<8|i%40) }); got != 512 {
+		t.Errorf("from one /48: %d allowed, want 512", got)
 	}
 	// Another /48, and IPv4, are counted apart.
 	if !l.AllowFrom("x", from("[2001:db8:2::1]:1"), 2, time.Minute) || !l.AllowFrom("x", from("203.0.113.7:1"), 2, time.Minute) {

@@ -528,9 +528,8 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 }
 
 // logMethod is a request's method for the log: HTTP's own, or OTHER. Go
-// takes any word as a method, and on a shared server a request line starts
-// with it: "problem" would make the line read as a problem line (the Cloud's
-// Issues page).
+// takes any word as a method, and a request line starts with it: "problem"
+// would make the line read as a problem report's (problems.go).
 func logMethod(m string) string {
 	switch m {
 	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:

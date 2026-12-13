@@ -96,7 +96,7 @@ if [ -z "$dry" ]; then
 			"completed success") break ;;
 			completed*)
 				echo "The Release run failed: $url" >&2
-				echo "If it's something passing (a download refused), see docs/setup.md in the Cloud repo: When GitHub's Release run fails." >&2
+				echo "If it failed on something passing (a download refused, say), re-run the failed jobs there. Once it's green: scripts/publish-release.sh $tag && scripts/play-build.sh" >&2
 				exit 1
 				;;
 			waiting*) [ "$was" = waiting ] || echo "   Waiting for your approval: $url (Review deployments, then Approve and deploy)" ;;

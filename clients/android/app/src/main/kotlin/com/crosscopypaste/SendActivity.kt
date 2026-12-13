@@ -2,6 +2,7 @@ package com.crosscopypaste
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
@@ -19,15 +20,19 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 /**
  * Sends text, and says how it went on a card at the bottom, over the app the
  * text came from: "Sending…", then "Sent 87 characters" or what went wrong.
  * Then it closes by itself, and the user is back in that app; a tap on it
- * opens Cross Copy Paste instead. Every send shows, so one the user didn't
- * start (another app starting this one) is seen. Not exported itself: the
- * share sheet (ACTION_SEND) and the text-selection menu (ACTION_PROCESS_TEXT)
- * reach it through activity-aliases that [Integration] can switch off.
+ * opens Cross Copy Paste instead. Back while it's sending hides it, and how
+ * it went shows as a toast once it's done. Every send shows, so one the user
+ * didn't start (another app starting this one) is seen. Not exported itself:
+ * the share sheet (ACTION_SEND) and the text-selection menu
+ * (ACTION_PROCESS_TEXT) reach it through activity-aliases that [Integration]
+ * can switch off.
  */
 open class SendActivity : Activity() {
     /** Send the clipboard instead of shared text. Only [ClipboardSendActivity] does. */
@@ -38,6 +43,19 @@ open class SendActivity : Activity() {
     /** Just finish: back to the app underneath, which never left. Text selection gets "cancelled", so its text stays as it is. */
     private val close = Runnable { finish() }
     private var spin: ValueAnimator? = null
+
+    /**
+     * A send under way. Back hides the card then, but this stays in front
+     * until the send ends, to say how it went as a toast: Android drops the
+     * toast of an app that's gone to the background (and that may not post
+     * notifications), and a failure would go unseen. Back again closes it at
+     * once, and the toast is best effort, as before.
+     */
+    private var sending = false
+    private var hidden = false
+
+    /** Back while sending, on Android 13 and later; older ones call [onBackPressed]. */
+    private var backWhileSending: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,18 +89,57 @@ open class SendActivity : Activity() {
         super.onDestroy()
     }
 
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Framework back handling, for Android 12 and older")
+    override fun onBackPressed() {
+        if (sending && !hidden) hide() else finish()
+    }
+
     private fun send(text: String) {
         show(null)
+        sending = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backWhileSending = OnBackInvokedCallback { hide() }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        }
         val app = applicationContext
-        // Closing the card (Back, say) doesn't stop the send: what happened then shows as a toast.
-        Clips.send(this, text) { outcome -> if (isFinishing || isDestroyed) Clips.toast(app, outcome.message) else show(outcome) }
+        // Closing the card (a tap, or Back twice) doesn't stop the send: what happened then shows as a toast.
+        Clips.send(this, text) { outcome ->
+            sending = false
+            stopCatchingBack()
+            when {
+                isFinishing || isDestroyed -> Clips.toast(app, outcome.message)
+                // Hidden by Back: said while this is still in front, where Android shows it.
+                hidden -> {
+                    Clips.toast(app, outcome.message)
+                    finish()
+                }
+                else -> show(outcome)
+            }
+        }
+    }
+
+    /** Back while sending: the card goes, taking no room and no taps, until the send ends. */
+    private fun hide() {
+        hidden = true
+        stopCatchingBack()
+        spin?.cancel()
+        findViewById<View>(R.id.send_root).visibility = View.GONE
+    }
+
+    private fun stopCatchingBack() {
+        val callback = backWhileSending ?: return
+        backWhileSending = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
     }
 
     /**
      * The card at the bottom, in a window only as tall as it, over the app
      * underneath. Not touch-modal: a tap anywhere else reaches that app, even
      * while a slow send is under way. An ordinary activity window in that
-     * app's task (no overlay, no permission), so Back closes it as any other.
+     * app's task (no overlay, no permission), so Back closes it as any other
+     * (while it's sending, Back hides it first: [sending]).
      */
     private fun showCard() {
         setContentView(R.layout.send_card)

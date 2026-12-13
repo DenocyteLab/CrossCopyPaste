@@ -57,8 +57,10 @@ opens your clips, right here. On a full plan it says so: remove a device at
 its place on your plan.
 
 If this machine is already signed in, or set up with your own server, `ccopy login`
-says where and asks whether to log out first. Piped, it doesn't ask: run
-`ccopy logout` first.
+says where and asks first. Signed in to the Cloud, it logs out, then signs in again.
+Set up with your own server, it signs in to the Cloud first, and leaves your server
+only once that has worked, so a mistyped password changes nothing. Piped, it doesn't
+ask: run `ccopy logout` first.
 
 In a script, pipe the email and password in, a line each:
 `printf '%s\n%s\n' "$EMAIL" "$PASSWORD" | ccopy login`.

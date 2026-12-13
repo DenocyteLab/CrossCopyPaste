@@ -128,6 +128,9 @@ func (c config) save(path string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// onCloud: this setup is Cross Copy Paste Cloud's, not a server of your own.
+func (c config) onCloud() bool { return strings.TrimRight(c.URL, "/") == cloudURL() }
+
 func (c config) client() (*client, error) {
 	key, err := unb64(c.Key)
 	if err != nil || len(key) != keyBytes {
@@ -141,7 +144,7 @@ func (c config) client() (*client, error) {
 	}
 	cl, err := newClient(c.URL, c.Token, key, ca)
 	if err == nil {
-		cl.cloud, cl.name = strings.TrimRight(c.URL, "/") == cloudURL(), c.Name
+		cl.cloud, cl.name = c.onCloud(), c.Name
 	}
 	return cl, err
 }

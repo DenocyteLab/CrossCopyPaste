@@ -2,8 +2,13 @@ package com.crosscopypaste
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import android.view.View
+import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
+import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +21,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * A phone set up with its own server signs in to Cross Copy Paste Cloud
@@ -31,6 +39,11 @@ class SignInFromOwnServerTest {
     fun setUp() {
         FakeKeystore.install()
         MainActivity.checkConnection = false
+    }
+
+    @After
+    fun theCloudAgain() {
+        CloudActivity.api = { CloudApi() }
     }
 
     /** Set up with [url]; the token and key are placeholders (nothing here asks the server). */
@@ -50,8 +63,19 @@ class SignInFromOwnServerTest {
         val until = System.currentTimeMillis() + 10_000
         while (!done()) {
             if (System.currentTimeMillis() > until) throw AssertionError("timed out")
+            shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
+    }
+
+    /** Waits until [Clips]' one worker has done everything asked of it before now. */
+    private fun drainWorker() {
+        val idle = CountDownLatch(1)
+        Clips.run({}) {
+            idle.countDown()
+            ""
+        }
+        assertTrue("the worker is stuck", idle.await(10, TimeUnit.SECONDS))
     }
 
     @Test
@@ -127,10 +151,122 @@ class SignInFromOwnServerTest {
         FakeServer { 204 to "" }.use { server ->
             Settings(app).pendingUnlock = "waiting-token"
             CloudActivity.releaseLeftOver(app, CloudApi(server.client()))
-            assertNull(Settings(app).pendingUnlock)
-            waitFor { server.requests.isNotEmpty() }
+            drainWorker()
             val r = server.requests.single()
             assertEquals(listOf("DELETE", "/device", "waiting-token"), listOf(r.method, r.path, r.bearer))
+            assertNull(Settings(app).pendingUnlock)
+        }
+    }
+
+    /**
+     * Unlocked: saved, and no longer left waiting, in the same write, so the
+     * next start never signs it out. Another left waiting (its sign-out
+     * failed) stays, to be given up then.
+     */
+    @Test
+    fun unlocked_isNoLongerLeftWaiting() {
+        val settings = Settings(app)
+        settings.pendingUnlock = "unlocked-token"
+        settings.saveCloud(CloudSession("Pixel", "unlocked-token", ByteArray(32)), "ana@example.com")
+        assertNull(settings.pendingUnlock)
+        assertTrue(settings.isOwnToken("unlocked-token"))
+
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
+        settings.pendingUnlock = "older-token"
+        settings.saveCloud(CloudSession("Pixel", "cloud-token", ByteArray(32)), "ana@example.com")
+        assertEquals("older-token", settings.pendingUnlock)
+    }
+
+    /** Left waiting, yet this phone's own device by now (killed as it unlocked, say): never signed out at the next start. */
+    @Test
+    fun aPasskeyLeftWaiting_thatThisPhoneIsNow_staysSignedIn() {
+        FakeServer { 204 to "" }.use { server ->
+            val settings = Settings(app)
+            settings.saveCloud(CloudSession("Pixel", "cloud-token", ByteArray(32)), "ana@example.com")
+            settings.pendingUnlock = "cloud-token"
+            CloudActivity.releaseLeftOver(app, CloudApi(server.client()))
+            drainWorker()
+            assertTrue(server.requests.isEmpty())
+            assertNull(settings.pendingUnlock)
+            assertTrue(settings.isOwnToken("cloud-token"))
+        }
+    }
+
+    /**
+     * Back while "Unlocking…" does nothing, and closing the screen then
+     * doesn't sign out what the unlock may save (had it worked, this phone
+     * would have had neither setup). Only once it failed is the place given up.
+     */
+    @Test
+    fun backWhileUnlocking_doesNothing() {
+        val answer = CountDownLatch(1)
+        FakeServer { r ->
+            if (r.path == "/device") return@FakeServer 204 to ""
+            answer.await(10, TimeUnit.SECONDS)
+            500 to JSONObject().put("error", "not now")
+        }.use { server ->
+            CloudActivity.api = { CloudApi(server.client()) }
+            setUpWith("https://clips.example.com")
+            val screen = Robolectric.buildActivity(CloudActivity::class.java, Intent(app, CloudActivity::class.java).putExtra(CloudActivity.EXTRA_MODE, CloudActivity.MODE_SIGN_IN)).setup()
+            val signIn = screen.get()
+            signIn.unlocking = PasskeySignIn.Unlock("ana@example.com", "unlocking-token", "AQID", "Pixel")
+            signIn.show(CloudActivity.Step.UNLOCK)
+            signIn.findViewById<EditText>(R.id.unlock_password).setText("Correct horse 7")
+            signIn.findViewById<View>(R.id.unlock_go).performClick()
+            waitFor { server.requests.isNotEmpty() }
+            assertEquals("Unlocking…", signIn.findViewById<Button>(R.id.unlock_go).text.toString())
+
+            @Suppress("DEPRECATION")
+            signIn.onBackPressed()
+            signIn.findViewById<View>(R.id.back).performClick()
+            assertFalse(signIn.isFinishing)
+            assertTrue(signIn.findViewById<View>(R.id.unlock_view).isShown)
+            assertEquals("unlocking-token", signIn.unlocking?.token)
+
+            // Closed all the same (from Recents, say): nothing is signed out behind the unlock.
+            signIn.finish()
+            screen.pause().stop().destroy()
+            var behindIt: List<String>? = null
+            Clips.run({}) {
+                behindIt = server.requests.map { it.path }
+                ""
+            }
+            answer.countDown()
+            waitFor { behindIt != null }
+            assertEquals(listOf("/api/login/start"), behindIt)
+
+            // It failed: now its place is given up, and the setup this phone had stays.
+            waitFor { Settings(app).pendingUnlock == null }
+            val r = server.requests.last()
+            assertEquals(listOf("DELETE", "/device", "unlocking-token"), listOf(r.method, r.path, r.bearer))
+            assertEquals("https://clips.example.com", Settings(app).serverUrl)
+        }
+    }
+
+    /**
+     * Left: kept as left waiting until the Cloud has signed it out, or says
+     * it's gone (401), so that a sign-out cut short is tried again at the next
+     * start. The screen is back to signing in at once.
+     */
+    @Test
+    fun leavingTheUnlock_forgetsItOnlyOnceSignedOut() {
+        val answers = LinkedBlockingQueue(listOf(500, 401))
+        FakeServer { answers.take() to JSONObject() }.use { server ->
+            CloudActivity.api = { CloudApi(server.client()) }
+            val signIn = signIn()
+            signIn.unlocking = PasskeySignIn.Unlock("ana@example.com", "left-token", "AQID", "Pixel")
+            signIn.show(CloudActivity.Step.UNLOCK)
+            @Suppress("DEPRECATION")
+            signIn.onBackPressed()
+            assertNull(signIn.unlocking)
+            assertFalse(signIn.findViewById<View>(R.id.unlock_view).isShown)
+            drainWorker()
+            assertEquals("the Cloud couldn't: kept", "left-token", Settings(app).pendingUnlock)
+
+            CloudActivity.releaseLeftOver(app)
+            drainWorker()
+            assertNull(Settings(app).pendingUnlock)
+            assertEquals(listOf("left-token", "left-token"), server.requests.map { it.bearer })
         }
     }
 }

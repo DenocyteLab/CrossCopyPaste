@@ -345,9 +345,14 @@ class CloudApi(private val http: ServerClient = ServerClient(CLOUD_URL)) {
         return session(http.request("POST", "/api/signup/finish", body.toString()), made.keys, signUp = true)
     }
 
-    /** Removes the device that [token] is, freeing its place: a passkey sign-in left before the password unlocked it. */
+    /**
+     * Removes the device that [token] is, freeing its place: a passkey sign-in
+     * left before the password unlocked it. Signed out already (401) or gone
+     * (404) is as good: there's no place left to free.
+     */
     fun signOut(token: String) {
-        http.request("DELETE", "/device", bearer = token).ok()
+        val r = http.request("DELETE", "/device", bearer = token)
+        if (r.code != 401 && r.code != 404) r.ok()
     }
 
     /**

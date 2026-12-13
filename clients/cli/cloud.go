@@ -141,9 +141,16 @@ func (a *app) login(args []string) error {
 		}
 		email = arg
 	}
+	// A server of your own this computer is set up with: left once the
+	// Cloud's sign-in has worked.
+	var leaving *config
 	if cfg, err := loadConfig(a.config); err == nil {
-		if err := a.logOutFirst(cfg); err != nil {
+		own, err := a.replacing(cfg)
+		if err != nil {
 			return err
+		}
+		if own {
+			leaving = &cfg
 		}
 	}
 	base := cloudURL()
@@ -219,6 +226,10 @@ func (a *app) login(args []string) error {
 		c.leave()
 		return fmt.Errorf("couldn't save %s: %v", a.config, err)
 	}
+	if leaving != nil {
+		host := a.leaveOld(*leaving)
+		defer fmt.Fprintf(a.stdout, "This computer left %s.\n", host)
+	}
 
 	var self cloudSelf
 	if err := c.callJSON(http.MethodGet, "/device", nil, &self); err != nil || printable(self.Email) == "" {
@@ -275,25 +286,49 @@ func deviceName() string {
 	return cutName(h) // a long host name would be cut by the server anyway
 }
 
-// logOutFirst, for ccopy login on a computer that's set up already: it says
-// where, and asks whether to log out first; yes logs out, and the sign-in
-// goes on. Only a person is asked: piped, it stops, saying what to do.
-func (a *app) logOutFirst(cfg config) error {
+// replacing, for ccopy login on a computer that's set up already: it says
+// where, and asks. On the Cloud, yes logs out first, which frees this
+// computer's place on the plan. On a server of your own, yes goes on to the
+// sign-in, and that server is left only once it has worked (leaveOld), so a
+// mistyped password changes nothing: own is true then. Only a person is
+// asked: piped, it stops, saying what to do.
+func (a *app) replacing(cfg config) (own bool, err error) {
 	if !a.stdinTTY {
-		return fmt.Errorf("this computer is already set up, on %s. To sign in again, first: ccopy logout (or, if that server is gone, use a setup code from the Cloud's Add device: ccopy setup)", strings.TrimPrefix(cfg.URL, "https://"))
+		return false, fmt.Errorf("this computer is already set up, on %s. To sign in again, first: ccopy logout (or, if that server is gone, use a setup code from the Cloud's Add device: ccopy setup)", strings.TrimPrefix(cfg.URL, "https://"))
 	}
 	fmt.Fprintf(a.stderr, "This computer is %s.\n", a.where(cfg))
-	answer, _ := a.ask("Log out first? (yes/no) ", false)
-	if yes := strings.ToLower(answer); yes != "y" && yes != "yes" {
-		return errors.New("nothing changed")
+	own = !cfg.onCloud()
+	question := "Log out first? (yes/no) "
+	if own {
+		question = "Sign in to Cross Copy Paste Cloud instead? Your server is left once you're signed in. (yes/no) "
 	}
-	return a.logout()
+	answer, _ := a.ask(question, false)
+	if yes := strings.ToLower(answer); yes != "y" && yes != "yes" {
+		return false, errors.New("nothing changed")
+	}
+	if own {
+		return true, nil
+	}
+	return false, a.logout()
+}
+
+// leaveOld, once this computer is signed in to the Cloud: tells the server of
+// your own it was set up with that it's gone (best effort, as the apps do),
+// and forgets that server's certificate. It says which server that was.
+func (a *app) leaveOld(old config) string {
+	if c, err := old.client(); err == nil {
+		c.leave()
+	}
+	if old.CA != "" && filepath.Dir(old.CA) == filepath.Dir(a.config) {
+		os.Remove(old.CA)
+	}
+	return strings.TrimPrefix(old.URL, "https://")
 }
 
 // where: "signed in to Cross Copy Paste Cloud as ana@example.com", or "set
 // up on your own server, ccp.example.com".
 func (a *app) where(cfg config) string {
-	if cfg.URL != cloudURL() {
+	if !cfg.onCloud() {
 		return "set up on your own server, " + strings.TrimPrefix(cfg.URL, "https://")
 	}
 	var self cloudSelf

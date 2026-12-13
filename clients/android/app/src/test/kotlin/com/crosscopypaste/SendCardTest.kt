@@ -123,9 +123,36 @@ class SendCardTest {
         }
     }
 
-    /** Closed before the send ended (Back finishes it): the send goes on, and how it went shows as a toast. */
+    /**
+     * Back while sending hides the card, but it stays in front until the send
+     * ends, so that how it went shows as a toast: a failure too, which Android
+     * would drop once the app is in the background. Then it closes.
+     */
     @Test
-    fun closedEarly_theOutcomeShowsAsAToast() {
+    fun backWhileSending_hidesTheCard_untilItsDone() {
+        val answer = CountDownLatch(1)
+        FakeServer {
+            answer.await(10, TimeUnit.SECONDS)
+            401 to JSONObject().put("error", "unauthorized")
+        }.use { server ->
+            setUpWith(server)
+            val send = share("Hello")
+            @Suppress("DEPRECATION")
+            send.onBackPressed()
+            assertFalse(send.isFinishing)
+            assertFalse(send.shows(R.id.send_root))
+            answer.countDown()
+            waitFor { send.isFinishing }
+            assertEquals(
+                "This phone was removed. It was revoked in the web UI, or the secret was changed. Set it up again to keep using it.",
+                ShadowToast.getTextOfLatestToast(),
+            )
+        }
+    }
+
+    /** Back again while it's hidden closes it at once: the send goes on, and how it went shows as a toast, best effort. */
+    @Test
+    fun backTwice_closesAtOnce() {
         val answer = CountDownLatch(1)
         FakeServer {
             answer.await(10, TimeUnit.SECONDS)
@@ -133,11 +160,33 @@ class SendCardTest {
         }.use { server ->
             setUpWith(server)
             val send = share("Hello")
-            send.finish()
+            @Suppress("DEPRECATION")
+            send.onBackPressed()
+            assertFalse(send.isFinishing)
+            @Suppress("DEPRECATION")
+            send.onBackPressed()
+            assertTrue(send.isFinishing)
             answer.countDown()
             waitFor { ShadowToast.getTextOfLatestToast() != null }
             assertEquals("Sent 5 characters", ShadowToast.getTextOfLatestToast())
             assertEquals(listOf("/clip"), server.requests.map { it.path })
+        }
+    }
+
+    /** With no send under way (it's done, or there was nothing to send), Back closes it as before. */
+    @Test
+    fun backWithNoSendUnderWay_closesIt() {
+        val nothing = share(null)
+        @Suppress("DEPRECATION")
+        nothing.onBackPressed()
+        assertTrue(nothing.isFinishing)
+        FakeServer { 200 to JSONObject() }.use { server ->
+            setUpWith(server)
+            val send = share("Hello")
+            waitFor { send.cardTitle != "Sending…" }
+            @Suppress("DEPRECATION")
+            send.onBackPressed()
+            assertTrue(send.isFinishing)
         }
     }
 

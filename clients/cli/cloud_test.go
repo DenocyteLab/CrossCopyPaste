@@ -5,8 +5,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/pem"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,7 +157,58 @@ func TestLiveCloud(t *testing.T) {
 	if _, err := os.Stat(a.config); err == nil {
 		t.Error("yes didn't log out")
 	}
+
+	// Set up with a server of its own: yes goes on to the sign-in, and that
+	// server is left only once the sign-in has worked. A mistyped password
+	// changes nothing.
+	left := make(chan string, 4)
+	own := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/device" {
+			left <- r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer own.Close()
+	ownHost := strings.TrimPrefix(own.URL, "https://")
+	ca := filepath.Join(dir, "own-ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: own.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ownSetup := config{URL: own.URL, Token: "own-token", Key: b64(make([]byte, keyBytes)), Name: "Own", CA: ca}
+	if err := ownSetup.save(a.config); err != nil {
+		t.Fatal(err)
+	}
+	run(1, "yes\nWrong password 2\n", "login", email)
+	if !strings.HasPrefix(errOut.String(), "This computer is set up on your own server, "+ownHost+".\nSign in to Cross Copy Paste Cloud instead?") ||
+		!strings.Contains(errOut.String(), "wrong email or password") {
+		t.Errorf("from its own server, a wrong password: %q", errOut.String())
+	}
+	if kept, err := loadConfig(a.config); err != nil || kept.URL != own.URL || len(left) != 0 {
+		t.Errorf("a wrong password changed the setup: %+v %v, %d left", kept, err, len(left))
+	}
+	time.Sleep(2500 * time.Millisecond) // the server's wait after a wrong password
+	got = run(0, "yes\n"+password+"\n", "login", email)
+	if !strings.HasPrefix(got, "Signed in as "+email+".") || !strings.HasSuffix(got, "This computer left "+ownHost+".\n") {
+		t.Errorf("from its own server, signed in: %q", got)
+	}
+	select {
+	case auth := <-left:
+		if auth != "Bearer own-token" {
+			t.Errorf("its server was told with %q", auth)
+		}
+	default:
+		t.Error("its server wasn't told it left")
+	}
+	if now, err := loadConfig(a.config); err != nil || !now.onCloud() || now.CA != "" {
+		t.Errorf("after signing in from its own server: %+v %v", now, err)
+	}
+	if _, err := os.Stat(ca); err == nil {
+		t.Error("its server's certificate was kept")
+	}
 	a.stdinTTY = false
+	run(0, "", "logout")
 
 	// Fill the free plan from elsewhere; then there's no room for this one.
 	for i := range 3 {

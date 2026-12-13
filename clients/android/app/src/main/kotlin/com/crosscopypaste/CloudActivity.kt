@@ -57,14 +57,18 @@ class CloudActivity : Activity() {
 
     /**
      * Signed in with a passkey that can't unlock: the password is still wanted.
-     * Its token is kept outside this screen too ([Settings.pendingUnlock]), so
-     * that its place is given up if the app is closed before it's unlocked.
+     * Its token is kept outside this screen too ([Settings.pendingUnlock]),
+     * until it's unlocked or signed out ([release]), so that its place is
+     * given up if the app is closed before then.
      */
     internal var unlocking: PasskeySignIn.Unlock? = null
         set(v) {
             field = v
-            if (::settings.isInitialized) settings.pendingUnlock = v?.token
+            if (v != null && ::settings.isInitialized) settings.pendingUnlock = v.token
         }
+
+    /** "Unlocking…": the password is on its way. Leaving then would sign out what the unlock saves. */
+    private var unlockSent = false
     private val ticker = Handler(Looper.getMainLooper())
     private var resendAt = 0L
     private val tick = object : Runnable {
@@ -166,10 +170,11 @@ class CloudActivity : Activity() {
         ticker.removeCallbacks(tick)
         if (live === this) live = null
         // Left for good before unlocking: this phone's place on the account is free again.
-        if (isFinishing) {
+        // Not while it's unlocking: if that fails, the place is given up then.
+        if (isFinishing && !unlockSent) {
             unlocking?.let { pending ->
                 unlocking = null
-                Clips.run({}) { pending.signOut(); "" }
+                release(settings, pending.token)
             }
         }
         super.onDestroy()
@@ -357,14 +362,21 @@ class CloudActivity : Activity() {
         if (password.isEmpty()) return showError(error, getString(R.string.need_password))
         error.visibility = View.GONE
         busy(R.id.unlock_go, R.string.unlocking, R.string.unlock)
+        unlockSent = true
         Clips.run({ outcome ->
+            unlockSent = false
             done(R.id.unlock_go, R.string.unlock)
-            if (outcome.ok) {
-                unlocking = null // it's signed in now
-                finishSignedIn()
-            } else showError(error, outcome.message)
+            when {
+                outcome.ok -> {
+                    unlocking = null // it's signed in now
+                    finishSignedIn()
+                }
+                // Closed meanwhile (from Recents, say), which waited for this: its place is free again.
+                isFinishing -> release(settings, pending.token)
+                else -> showError(error, outcome.message)
+            }
         }) {
-            val session = pending.unlock(password)
+            val session = pending.unlock(password, api())
             saveSession(session, pending.email)
             rememberPasskey(pending.credentialId, session)
             ""
@@ -380,19 +392,19 @@ class CloudActivity : Activity() {
         }
     }
 
-    /** Back to signing in. This phone became a device when the passkey signed in: frees its place again. */
+    /**
+     * Back to signing in. This phone became a device when the passkey signed
+     * in: frees its place again. Not while it's unlocking (Back does nothing
+     * then): the request has a deadline, and its outcome comes soon.
+     */
     private fun leaveUnlock() {
+        if (unlockSent) return
         val pending = unlocking
         unlocking = null
         findViewById<EditText>(R.id.unlock_password).setText("")
         findViewById<View>(R.id.unlock_error).visibility = View.GONE
         show(Step.SIGN_IN)
-        if (pending != null) {
-            Clips.run({}) {
-                pending.signOut()
-                ""
-            }
-        }
+        if (pending != null) release(settings, pending.token)
     }
 
     // ---- Creating an account ----
@@ -719,18 +731,33 @@ class CloudActivity : Activity() {
         @SuppressLint("StaticFieldLeak")
         private var live: CloudActivity? = null
 
+        /** The Cloud's API, for unlocking and giving places up. Tests point it at a stand-in server. */
+        @JvmStatic
+        internal var api: () -> CloudApi = { CloudApi() }
+
         /**
          * When the app starts afresh: a passkey's sign-in left waiting for the
          * password when the app was closed gives its place on the account up,
          * as leaving the screen would have. Not while a screen still asks for it.
          */
-        fun releaseLeftOver(context: Context, api: CloudApi = CloudApi()) {
+        fun releaseLeftOver(context: Context, api: CloudApi = this.api()) {
             val settings = Settings(context.applicationContext)
             val token = settings.pendingUnlock ?: return
             if (live?.unlocking?.token == token) return
-            settings.pendingUnlock = null
+            release(settings, token, api)
+        }
+
+        /**
+         * Signs out a passkey's sign-in no longer waiting for the password,
+         * then forgets it as left waiting: only then, so that if the app is
+         * closed first, [releaseLeftOver] tries again. Never this phone's own
+         * device: one that was unlocked and saved meanwhile stays signed in.
+         * On [Clips]' one worker, after anything asked before it.
+         */
+        private fun release(settings: Settings, token: String, api: CloudApi = this.api()) {
             Clips.run({}) {
-                api.signOut(token)
+                if (!settings.isOwnToken(token)) api.signOut(token)
+                settings.forgetPendingUnlock(token)
                 ""
             }
         }

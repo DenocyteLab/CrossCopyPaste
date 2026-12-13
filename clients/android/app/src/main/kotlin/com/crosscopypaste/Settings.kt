@@ -167,8 +167,8 @@ class Settings(private val context: Context) {
     /**
      * The token of a passkey's sign-in to the Cloud that's waiting for the
      * password ([CloudActivity.unlocking]): this phone is one of the account's
-     * devices already. Kept, sealed, until it's unlocked or left, so that its
-     * place is given up if the app is closed meanwhile
+     * devices already. Kept, sealed, until it's unlocked (saved: [saveCloud])
+     * or signed out, so that its place is given up if the app is closed meanwhile
      * ([CloudActivity.releaseLeftOver]). The setup this phone has stays as it
      * is until then. Best effort; written at once, as the app may be closed
      * right after.
@@ -181,10 +181,18 @@ class Settings(private val context: Context) {
             prefs.edit().apply { if (sealed == null) remove(KEY_UNLOCK) else putString(KEY_UNLOCK, sealed) }.commit()
         }
 
+    /** Forgets [token] as the sign-in left waiting ([pendingUnlock]), if it still is that one. */
+    fun forgetPendingUnlock(token: String) {
+        if (pendingUnlock == token) pendingUnlock = null
+    }
+
+    /** Whether [token] is this phone's own, as saved: the device it is now. */
+    fun isOwnToken(token: String): Boolean = prefs.getString(KEY_TOKEN, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() } == token
+
     /** What this phone is about to leave for the device [next] is, if it's set up: not that device itself, saved twice. */
     private fun leaving(next: String): ServerClient? {
         if (!isSetUp) return null
-        if (prefs.getString(KEY_TOKEN, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() } == next) return null
+        if (isOwnToken(next)) return null
         return runCatching { client() }.getOrNull()
     }
 
@@ -235,7 +243,7 @@ class Settings(private val context: Context) {
     /** Saves a Cloud sign-in: this phone's own token and the content key, replacing any earlier setup. */
     fun saveCloud(session: CloudSession, email: String) {
         val old = leaving(session.token)
-        prefs.edit()
+        val edit = prefs.edit()
             .putString(KEY_URL, CloudApi.CLOUD_URL)
             .putString(KEY_TOKEN, Sealer.encrypt(session.token))
             .putString(KEY_CONTENT, Sealer.encrypt(E2e.b64(session.contentKey)))
@@ -243,7 +251,9 @@ class Settings(private val context: Context) {
             .putString(KEY_VIA, "web")
             .putString(KEY_EMAIL, email)
             .remove(KEY_CLIP_LIMIT) // the account's, from its first check
-            .apply()
+        // A passkey's sign-in, unlocked: no longer left waiting, in the same write, so it's never given up as one.
+        if (pendingUnlock == session.token) edit.remove(KEY_UNLOCK)
+        edit.apply()
         ca = null
         lastClip = null
         leave(old)

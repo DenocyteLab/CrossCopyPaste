@@ -18,7 +18,7 @@ import (
 )
 
 // version is set by scripts/bump-version.sh.
-var version = "0.5.8"
+var version = "0.5.9"
 
 const usage = `usage: ccopy <command>
 

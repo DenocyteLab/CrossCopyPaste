@@ -395,12 +395,19 @@ public struct Client: Sendable {
     }
 
     /// The newest version of each app the server knows of, by kind ("macos"):
-    /// GET /api/status's "apps" (docs/protocol.md, Update notices). Empty when
-    /// it says none, or can't be asked.
-    public func newestApps() async -> [String: String] {
+    /// GET /api/status's "apps" (docs/protocol.md, Update notices); empty when
+    /// it names none, nil when it didn't answer. Without this device's token,
+    /// which the status doesn't need, and without counting toward an outage
+    /// (ProblemReports): it's only for the update notice.
+    public func newestApps() async -> [String: String]? {
         struct Status: Decodable { var apps: [String: String]? }
-        guard let data = try? await call("GET", "/api/status"),
-              let status = try? JSONDecoder().decode(Status.self, from: data) else { return [:] }
+        guard let url = URL(string: server.absoluteString + "/api/status") else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.quietTimeout)
+        request.setValue(app, forHTTPHeaderField: "X-Ccopy-App")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let answer = try? await Self.fetch(request, with: session),
+              (answer.1 as? HTTPURLResponse)?.statusCode == 200,
+              let status = try? JSONDecoder().decode(Status.self, from: answer.0) else { return nil }
         return status.apps ?? [:]
     }
 

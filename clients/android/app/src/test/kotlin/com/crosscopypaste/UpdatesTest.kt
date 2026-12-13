@@ -63,6 +63,18 @@ class UpdatesTest {
         assertEquals(6 * 3600_000L, Updates.EVERY)
     }
 
+    /** Too old for the server: the version it names, as on the update card; the website's download page while it names none. */
+    @Test
+    fun tooOld_getsTheVersionTheServerNames() {
+        assertEquals(
+            "https://github.com/DenocyteLab/CrossCopyPaste/releases/download/v0.6.0/CrossCopyPaste-v0.6.0.apk",
+            Updates.tooOldPage("0.6.0", "0.5.8"),
+        )
+        assertEquals("https://crosscopypaste.com/download", Updates.tooOldPage(null, "0.5.8"))
+        assertEquals("not newer", "https://crosscopypaste.com/download", Updates.tooOldPage("0.5.8", "0.5.8"))
+        assertEquals("not a version", "https://crosscopypaste.com/download", Updates.tooOldPage("0.6.0/../x", "0.5.8"))
+    }
+
     /** The file is the GitHub release's, its address made from the version. */
     @Test
     fun downloadUpdate_getsTheReleasesApk() {

@@ -326,12 +326,15 @@ impl Client {
     }
 
     /// This app's newest version, as the server's GET /api/status says it
-    /// ("apps": docs/protocol.md, Update notices). None when it says none,
-    /// or can't be asked: either way nothing changes. Asked without this PC's
+    /// ("apps": docs/protocol.md, Update notices); None if it says none. An
+    /// error if it didn't answer with its status. Asked without this PC's
     /// token, which the status doesn't need.
-    pub fn newest_version(&self) -> Option<String> {
-        let (status, body) = self.with_token("").request("GET", "/api/status", None).ok()?;
-        crate::update::newest_in_status(&body, "windows").filter(|_| status == 200)
+    pub fn newest_version(&self) -> Result<Option<String>, Error> {
+        let (status, body) = self.with_token("").request("GET", "/api/status", None)?;
+        match crate::update::newest_in_status(&body, "windows") {
+            Some(newest) if status == 200 => Ok(newest),
+            _ => Err(Error::new(ErrorKind::Other, "The server's status wasn't what this app expects.")),
+        }
     }
 
     /// Deletes the clip from the server.
@@ -605,7 +608,7 @@ mod tests {
     }
 
     /// The newest version comes from the status, which is asked without the
-    /// token; an answer that isn't the status says nothing.
+    /// token; an answer that isn't the status isn't an answer.
     #[test]
     fn newest_version_from_the_status() {
         use std::sync::Arc;
@@ -613,9 +616,11 @@ mod tests {
             assert_eq!((method, path, token), ("GET", "/api/status", ""));
             (200, br#"{"mode":"cloud","apps":{"android":"0.6.1","windows":"0.6.0"}}"#.to_vec())
         });
-        assert_eq!(Client::faked(CLOUD_URL, "device-token", fake).newest_version().as_deref(), Some("0.6.0"));
+        assert_eq!(Client::faked(CLOUD_URL, "device-token", fake).newest_version(), Ok(Some("0.6.0".into())));
+        let none: Fake = Arc::new(|_: &str, _: &str, _: &str, _: &[u8]| (200, br#"{"mode":"self-hosted","version":"dev"}"#.to_vec()));
+        assert_eq!(Client::faked(CLOUD_URL, "device-token", none).newest_version(), Ok(None), "an answer that says none");
         let failing: Fake = Arc::new(|_: &str, _: &str, _: &str, _: &[u8]| (503, br#"{"apps":{"windows":"0.6.0"}}"#.to_vec()));
-        assert_eq!(Client::faked(CLOUD_URL, "device-token", failing).newest_version(), None);
+        assert!(Client::faked(CLOUD_URL, "device-token", failing).newest_version().is_err(), "not an answer");
     }
 
     /// Claiming again (the answer got lost, perhaps the app was restarted)

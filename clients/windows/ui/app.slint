@@ -1462,12 +1462,13 @@ export enum Screen { setup, join, home, account }
 export enum Dialog { none, confirm, password, email, remove, delete, premium }
 
 // An update, in the window's version line: one to install, one to download
-// (the portable copy), its download, or one that couldn't be installed.
-export enum UpdateState { none, available, portable, downloading, failed }
+// (the portable copy), its download, its installer running, or one that
+// couldn't be installed.
+export enum UpdateState { none, available, portable, downloading, installing, failed }
 
 // The version line's update: "Update to 0.5.9" (the portable copy: "Download
-// 0.5.9"), "Downloading 0.5.9… 42%" with a bar, or "The update couldn’t be
-// installed · Try again".
+// 0.5.9"), "Downloading 0.5.9… 42%" with a bar, "Installing 0.5.9… it
+// restarts in a moment", or "The update couldn’t be installed · Try again".
 component UpdateNote inherits HorizontalLayout {
     in property <UpdateState> state;
     in property <string> version;
@@ -1504,6 +1505,11 @@ component UpdateNote inherits HorizontalLayout {
                 background: Theme.web;
             }
         }
+    }
+    if root.state == UpdateState.installing: Text {
+        text: "Installing " + root.version + "… it restarts in a moment";
+        color: Theme.text;
+        font-size: 12px;
     }
     if root.state == UpdateState.failed: Text {
         text: "The update couldn’t be installed";
@@ -1608,6 +1614,8 @@ export component AppWindow inherits Window {
     in property <string> problem-title;
     in property <string> problem-detail;
     in property <string> problem-action;
+    // Its button can't be clicked: the update it offers is under way.
+    in property <bool> problem-busy;
     callback problem-clicked();
     callback retry();
     in property <string> send-hotkey;
@@ -2608,6 +2616,7 @@ export component AppWindow inherits Window {
                                         alignment: start;
                                         PrimaryButton {
                                             text: root.problem-action;
+                                            enabled: !root.problem-busy;
                                             clicked => { root.problem-clicked(); }
                                         }
                                     }

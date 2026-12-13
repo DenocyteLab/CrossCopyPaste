@@ -32,6 +32,10 @@ import (
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
+// apps are the apps this release has ("windows,macos,android,cli"), for their
+// update notices; set with -ldflags "-X main.apps=..." ("" for all).
+var apps = ""
+
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
 	if len(os.Args) > 1 {
@@ -78,6 +82,7 @@ func run() error {
 		CAPEM:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pki.CA.Raw}),
 		LocalHosts: certHosts(cfg.Hosts),
 		Version:    version,
+		Apps:       apps,
 		Logf:       log.Printf,
 	})
 	if err != nil {

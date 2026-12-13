@@ -79,8 +79,14 @@ final class ReleasesTests: XCTestCase {
         let client = Client(server: URL(string: "https://clips.example.com")!, token: "t", app: "macos/0.5.8",
                             session: URLSession(configuration: config))
         let apps = await client.newestApps()
-        XCTAssertEqual(apps["macos"], "0.5.9")
-        XCTAssertNil(apps["ios"])
+        XCTAssertEqual(apps?["macos"], "0.5.9")
+        XCTAssertNil(apps?["ios"])
+        XCTAssertNil(StatusServer.authorization, "the status was asked with the device's token")
+        // No answer: nil, not "nothing newer".
+        let away = Client(server: URL(string: "https://away.example.com")!, token: "t", app: "macos/0.5.8",
+                          session: URLSession(configuration: config))
+        let none = await away.newestApps()
+        XCTAssertNil(none)
     }
 }
 
@@ -89,7 +95,15 @@ final class StatusServer: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+    /// The Authorization header the status was asked with, if any.
+    nonisolated(unsafe) static var authorization: String?
+
     override func startLoading() {
+        if request.url?.host == "away.example.com" {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        Self.authorization = request.value(forHTTPHeaderField: "Authorization")
         let ok = request.url?.path == "/api/status"
         let response = HTTPURLResponse(url: request.url!, statusCode: ok ? 200 : 404, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!

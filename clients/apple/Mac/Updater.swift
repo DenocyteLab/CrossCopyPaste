@@ -47,17 +47,31 @@ final class Updater {
 
     /// Asked at most this often: the server's answer changes only with a release.
     private static let every: TimeInterval = 6 * 60 * 60
-    @ObservationIgnored private var asked: Date?
+    /// When the server last answered: a question that got no answer doesn't count.
+    @ObservationIgnored private var answered: Date?
+    @ObservationIgnored private var asking = false
+    /// Too old for the server, and asked since without waiting the six hours:
+    /// once each time it becomes too old.
+    @ObservationIgnored private var askedWhileTooOld = false
     /// The last version the notification was about, so it comes once.
     private static let notifiedKey = "updateNotified"
 
     /// Asks the server what's newest, if it's been six hours, and offers it
-    /// when it's newer than this copy.
-    func check(_ client: Client) async {
-        guard !Self.fromAppStore else { return }
-        if let asked, Date().timeIntervalSince(asked) < Self.every { return }
-        asked = Date()
-        guard let newest = await client.newestApps()["macos"] else { return }
+    /// when it's newer than this copy. Only once the server has answered the
+    /// connection check (MacModel.check). `tooOld`: the server turns this
+    /// version away; with no newer one known yet, it asks at once, as the
+    /// server has likely just moved on to one.
+    func check(_ client: Client, tooOld: Bool = false) async {
+        guard !Self.fromAppStore, !asking else { return }
+        let now = tooOld && !askedWhileTooOld && state == .upToDate
+        if !tooOld { askedWhileTooOld = false }
+        if !now, let answered, Date().timeIntervalSince(answered) < Self.every { return }
+        asking = true
+        defer { asking = false }
+        guard let apps = await client.newestApps() else { return }
+        answered = Date()
+        if now { askedWhileTooOld = true }
+        guard let newest = apps["macos"] else { return }
         switch state {
         case .downloading, .installing: return
         case .failed(let v) where v == newest: return
@@ -74,13 +88,22 @@ final class Updater {
         }
     }
 
-    /// Update (the panel, Settings, the notification, Try Again).
-    func install() {
+    /// Update (the panel, Settings, the notification, Try Again). Busy at
+    /// once, so a second click before the work starts does nothing.
+    /// `offered`: the notification's version, when its click started the app
+    /// and it hasn't asked the server yet.
+    func install(_ offered: String? = nil) {
+        if version == nil, let offered, !Self.fromAppStore, Releases.isNewer(offered, than: Self.current) {
+            state = .available(offered)
+        }
         guard let version, !busy else { return }
+        state = .downloading(version, 0)
+        Notifier.shared.clearUpdates()
         Task { await run(version) }
     }
 
-    private var busy: Bool {
+    /// Downloading or installing.
+    var busy: Bool {
         switch state {
         case .downloading, .installing: true
         default: false
@@ -96,7 +119,6 @@ final class Updater {
     private static func imageName(_ version: String) -> String { "CrossCopyPaste-v\(version).dmg" }
 
     private func run(_ version: String) async {
-        state = .downloading(version, 0)
         let files = FileManager.default
         let work = files.temporaryDirectory.appendingPathComponent("CrossCopyPaste-update-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: work) }
@@ -170,15 +192,25 @@ final class Updater {
         let (device, volume) = attached
         defer { detach(device) }
         let new = volume.appendingPathComponent("Cross Copy Paste.app", isDirectory: true)
-        guard let bundle = Bundle(url: new), bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version else { throw Failure.notTheApp }
+        // Read from the disk image itself: Bundle(url:) keeps the first
+        // Info.plist it read at a path, and every disk image mounts at the same one.
+        guard let data = try? Data(contentsOf: new.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
+              info["CFBundleShortVersionString"] as? String == version else { throw Failure.notTheApp }
         try checkSignature(of: new, team: team)
 
         let files = FileManager.default
-        // Copied next to this one first, so the swap itself is two quick moves.
-        let staged = here.deletingLastPathComponent().appendingPathComponent(".Cross Copy Paste \(version).app", isDirectory: true)
-        try? files.removeItem(at: staged)
-        try files.copyItem(at: new, to: staged)
+        // Copied next to this one first, so the swap itself is two quick moves;
+        // under a name of its own, which a failed copy doesn't leave behind.
+        let staged = here.deletingLastPathComponent()
+            .appendingPathComponent(".Cross Copy Paste \(version) \(UUID().uuidString).app", isDirectory: true)
+        do {
+            try files.copyItem(at: new, to: staged)
+        } catch {
+            try? files.removeItem(at: staged)
+            throw error
+        }
         var trashed: NSURL?
         do {
             try files.trashItem(at: here, resultingItemURL: &trashed)
@@ -232,14 +264,23 @@ final class Updater {
             ?? tool("/usr/bin/hdiutil", ["attach", "-plist", "-nobrowse", "-readonly", "-noautoopen", image.path]),
             let plist = try? PropertyListSerialization.propertyList(from: out, format: nil) as? [String: Any],
             let entities = plist["system-entities"] as? [[String: Any]],
-            let device = entities.lazy.compactMap({ $0["dev-entry"] as? String }).first,
-            let mount = entities.lazy.compactMap({ $0["mount-point"] as? String }).first
+            let device = entities.lazy.compactMap({ $0["dev-entry"] as? String }).first
         else { return nil }
+        // Attached, but not mounted where it can be read: not left attached.
+        guard let mount = entities.lazy.compactMap({ $0["mount-point"] as? String }).first else {
+            detach(device)
+            return nil
+        }
         return (device, URL(fileURLWithPath: mount, isDirectory: true))
     }
 
+    /// Ejects it, trying again for a few seconds while something (Spotlight
+    /// looking at the new volume) still has it open.
     nonisolated private static func detach(_ device: String) {
-        _ = tool("/usr/sbin/diskutil", ["eject", device])
+        for attempt in 0 ..< 5 {
+            if tool("/usr/sbin/diskutil", ["eject", device]) != nil { return }
+            if attempt < 4 { Thread.sleep(forTimeInterval: 1) }
+        }
     }
 
     /// Runs one of macOS's own tools: what it prints, if it worked.
@@ -274,7 +315,9 @@ final class Updater {
                     alert.informativeText = "Open it again from Applications."
                     alert.runModal()
                 }
-                NSApp.terminate(nil)
+                // Also with a sheet open in Settings, which would stop a plain
+                // terminate: two copies would run, every shortcut twice.
+                Quit.now()
             }
         }
     }

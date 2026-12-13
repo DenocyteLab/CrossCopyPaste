@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         registerShortcuts()
         watchSettings()
         Notifier.shared.setUp()
-        Notifier.shared.update = { [weak self] in self?.model.updater.install() }
+        Notifier.shared.update = { [weak self] version in self?.model.updater.install(version) }
+        Notifier.shared.clearUpdates()
         Notifier.shared.showPanel = { [weak self] in self?.statusItem?.showPanel() }
         // In Applications, with the disk image it came on still open.
         if !DiskImage.finishMove() { DiskImage.offerToEject() }
@@ -80,17 +81,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// One Cross Copy Paste at a time: a copy that starts (from Xcode, or the
     /// one in Applications) quits any other that's running, so there's one
     /// menu bar icon and the shortcuts belong to it. Waits briefly for them to
-    /// go, so their shortcuts are free to register.
+    /// go, so their shortcuts are free to register. One that doesn't quit (an
+    /// older copy that can't: a dialog open, or stuck) is made to, or every
+    /// shortcut would run twice.
     private func quitOtherCopies() {
         guard let id = Bundle.main.bundleIdentifier else { return }
         let me = NSRunningApplication.current.processIdentifier
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != me }
         guard !others.isEmpty else { return }
         others.forEach { $0.terminate() }
-        let deadline = Date().addingTimeInterval(3)
-        while others.contains(where: { !$0.isTerminated }), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        func wait(_ seconds: TimeInterval) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while others.contains(where: { !$0.isTerminated }), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
         }
+        wait(3)
+        let stuck = others.filter { !$0.isTerminated }
+        guard !stuck.isEmpty else { return }
+        stuck.forEach { $0.forceTerminate() }
+        wait(2)
     }
 
     /// ccopy://setup#ccopy2-… from the web UI's join page (the QR code's link).

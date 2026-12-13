@@ -499,7 +499,7 @@ jobs:
 
   # Only once everything else is built: a failed release leaves no image.
   image:
-    needs: [check-version, built]
+    needs: [check-version, mac-ready, built]
     if: ${{ !cancelled() && needs.built.result == 'success' && needs.check-version.outputs.image == 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -525,6 +525,22 @@ jobs:
           # :latest and :0.3 only move once the release is published (latest.yml).
           flavor: latest=false
           tags: type=semver,pattern={{version}}
+      # The apps this release has: a server of your own names only those in
+      # its update notices (GET /api/status's "apps").
+      - id: apps
+        name: The apps in this release
+        env:
+          WINDOWS: ${{ needs.check-version.outputs.windows }}
+          MAC: ${{ needs.mac-ready.outputs.ready }}
+          ANDROID: ${{ needs.check-version.outputs.android }}
+          CLI: ${{ needs.check-version.outputs.cli }}
+        run: |
+          apps=""
+          if [ "$WINDOWS" = yes ]; then apps="$apps,windows"; fi
+          if [ "$MAC" = yes ]; then apps="$apps,macos"; fi
+          if [ "$ANDROID" = yes ]; then apps="$apps,android"; fi
+          if [ "$CLI" = yes ]; then apps="$apps,cli"; fi
+          echo "apps=${apps#,}" >> "$GITHUB_OUTPUT"
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -535,7 +551,10 @@ jobs:
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ github.ref_name }}
+          # APPS "none" for a release without apps (image only): "" would mean all.
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            APPS=${{ steps.apps.outputs.apps || 'none' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - id: name

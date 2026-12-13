@@ -37,14 +37,15 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONSHOW, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowW, GetCursorPos,
     GetSystemMetrics, HICON, ICONINFO, KillTimer, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PostMessageW,
     RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -73,13 +74,13 @@ const TIMER_REFRESH: usize = 6;
 /// trusted: look again each minute, so the tray icon's dot or ! goes as soon as
 /// it's back.
 const TIMER_RECHECK: usize = 7;
-/// Whether it's time to ask the server for the newest version (`App::check_for_update`).
+/// Every 15 minutes, and a minute after waking from sleep: if it's time to
+/// ask the server for the newest version, a connection check first, which
+/// asks once it reaches the server (`App::ask_if_due`).
 const TIMER_UPDATES: usize = 8;
 /// Two minutes after the update's installer started: by then it has closed
 /// this app, so if it's still running, the installer didn't finish.
 const TIMER_INSTALLING: usize = 9;
-/// How often the server is asked for the newest version, at most.
-const UPDATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 const KEY_POLL_MS: u32 = 25;
 /// How long to wait for the user to let go of a hotkey before pressing keys for them.
 const RELEASE_WAIT: Duration = Duration::from_secs(3);
@@ -566,14 +567,16 @@ struct App {
     /// portable one is updated by hand.
     installed: bool,
     updating: Updating,
-    /// When the server was last asked for the newest version, by the clock.
-    status_asked: Option<SystemTime>,
+    /// When to ask the server for the newest version.
+    asking: update::Asking,
+    /// What earlier updates left in %TEMP% was looked for (with the first ask).
+    leftovers_checked: bool,
     /// The update jobs (`JobKind::is_update`), each beside the others.
     status_busy: Option<JobKind>,
     update_busy: Option<JobKind>,
-    /// The balloon up is the update notice (where toasts aren't available):
-    /// a click on it updates.
-    balloon_update: bool,
+    /// Where toasts aren't available: whether the balloon on screen is the
+    /// update notice, which updates when it's clicked.
+    update_balloon: update::UpdateBalloon,
 }
 
 thread_local! {
@@ -677,10 +680,11 @@ pub fn run() {
         newest: None,
         installed: install::is_installed(),
         updating: Updating::No,
-        status_asked: None,
+        asking: update::Asking::default(),
+        leftovers_checked: false,
         status_busy: None,
         update_busy: None,
-        balloon_update: false,
+        update_balloon: update::UpdateBalloon::default(),
     };
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 
@@ -694,8 +698,9 @@ pub fn run() {
         open_window();
     }
     unsafe { SetTimer(hwnd, TIMER_WATCH, 2000, None) };
-    // Soon after starting, after the first check of the connection: is there an update?
-    unsafe { SetTimer(hwnd, TIMER_UPDATES, 30_000, None) };
+    // The first ask for the newest version follows the first connection
+    // check, just above; this looks again later.
+    unsafe { SetTimer(hwnd, TIMER_UPDATES, 15 * 60_000, None) };
 
     if let Err(e) = slint::run_event_loop_until_quit() {
         message_box(&format!("Cross Copy Paste stopped: {e}"), true);
@@ -734,8 +739,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match (lp as u32) & 0xFFFF {
                 WM_CONTEXTMENU => show_menu(hwnd),
                 NIN_SELECT | NIN_KEYSELECT => open_window(),
+                NIN_BALLOONSHOW => drop(with_app(|a| a.update_balloon.shown())),
                 NIN_BALLOONUSERCLICK => drop(with_app(App::balloon_clicked)),
-                NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => drop(with_app(|a| a.balloon_update = false)),
+                NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => drop(with_app(|a| a.update_balloon.hidden())),
                 _ => {}
             }
             0
@@ -781,7 +787,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_POWERBROADCAST => {
             // Back from sleep: in a minute (the network may not be back yet),
-            // ask for the newest version if it's due.
+            // check the connection and ask for the newest version, if it's due.
             if matches!(wp as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
                 unsafe { SetTimer(hwnd, TIMER_UPDATES, 60_000, None) };
             }
@@ -799,6 +805,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER => {
             with_app(|a| a.on_timer(wp));
+            0
+        }
+        // Windows is restarting or signing out, which can end the app without
+        // WM_DESTROY: the update notice goes, as its buttons would reach nothing.
+        WM_ENDSESSION if wp != 0 => {
+            with_app(|a| a.toasts.hide_update());
             0
         }
         WM_DESTROY => {
@@ -1250,7 +1262,7 @@ impl App {
                     if first {
                         install::remove_leftovers();
                     }
-                    Ok(Outcome::Newest(c.newest_version()))
+                    c.newest_version().map(Outcome::Newest)
                 }
                 (Job::SignOut, Some(c)) => match c.sign_out() {
                     // Removed already: forgetting it is all that's left.
@@ -1324,6 +1336,7 @@ impl App {
         if job != JobKind::Setup && !job.is_update() {
             self.status = Status::Ready;
             self.suspended = false;
+            self.asking.not_too_old();
         }
         match outcome {
             Outcome::Sent(chars) => {
@@ -1374,6 +1387,7 @@ impl App {
             }
             Outcome::Checked(device) => {
                 self.apply_device(device);
+                self.ask_if_due();
                 if job == (JobKind::Check { quiet: false }) {
                     self.flash(Badge::Ok);
                     self.notify("Connection works", &format!("Connected to the server as {}.", self.device_name), Kind::Info, true);
@@ -1537,20 +1551,26 @@ impl App {
                     self.dialog_error = None;
                 }
             }
-            Outcome::Newest(Some(version)) if update::newer(&version, env!("CARGO_PKG_VERSION")) => {
-                // A newer one than the one that didn't install: a fresh start.
-                if self.newest.as_ref() != Some(&version) && self.updating == Updating::Failed {
-                    self.updating = Updating::No;
-                }
-                self.newest = Some(version.clone());
-                if setup::update_notified(&self.dir) != version {
-                    setup::save_update_notified(&self.dir, &version);
-                    self.notify_update(&version);
+            Outcome::Newest(newest) => {
+                self.asking.answered(SystemTime::now());
+                match newest {
+                    Some(version) if update::newer(&version, env!("CARGO_PKG_VERSION")) => {
+                        // A newer one than the one that didn't install: a fresh start.
+                        if self.newest.as_ref() != Some(&version) && self.updating == Updating::Failed {
+                            self.updating = Updating::No;
+                        }
+                        self.newest = Some(version.clone());
+                        if setup::update_notified(&self.dir) != version {
+                            setup::save_update_notified(&self.dir, &version);
+                            self.notify_update(&version);
+                        }
+                    }
+                    // This is the newest version.
+                    Some(_) => self.newest = None,
+                    // The server says none: nothing is known.
+                    None => {}
                 }
             }
-            // This is the newest version.
-            Outcome::Newest(Some(_)) => self.newest = None,
-            Outcome::Newest(None) => {}
             Outcome::InstallerStarted => {
                 self.updating = Updating::Started;
                 unsafe { SetTimer(self.hwnd, TIMER_INSTALLING, 120_000, None) };
@@ -1687,6 +1707,7 @@ impl App {
                 self.own_server = false;
                 self.setup_hint = None;
                 self.status = Status::Ready;
+                self.asking.not_too_old();
                 self.reload(Reason::OwnChange);
                 self.clip_bytes = j.clip_bytes;
                 leave(old);
@@ -1719,6 +1740,7 @@ impl App {
         self.device_name.clear();
         self.via.clear();
         self.status = Status::Unknown;
+        self.asking.not_too_old();
         self.own_server = false;
         self.setting_up_again = false;
         self.cloud_step = 0;
@@ -1740,8 +1762,11 @@ impl App {
 
     fn fail(&mut self, job: JobKind, e: Error) {
         match job {
-            // Not asked this time: nothing changes, and it's asked again when it's due.
-            JobKind::Status => return,
+            // No answer: nothing changes, and it's still due.
+            JobKind::Status => {
+                self.asking.unanswered();
+                return;
+            }
             JobKind::Update => {
                 self.updating = Updating::Failed;
                 self.notify("The update couldn't be installed", &format!("{} Nothing was changed.", e.message), Kind::Error, true);
@@ -1790,9 +1815,10 @@ impl App {
             ErrorKind::Suspended => self.suspended = true,
             ErrorKind::TooOld => {
                 self.status = Status::TooOld(e.message.clone());
-                // The update fixes it: ask for it now, unless that was done already.
-                if self.status_asked.is_none() {
-                    self.check_for_update();
+                // The server was reached, and the update fixes this: ask for
+                // it at once if no newer version is known, else when it's due.
+                if self.asking.too_old(self.newest.is_some()) || self.asking.due(SystemTime::now()) {
+                    self.ask_for_update();
                 }
             }
             ErrorKind::Decrypt | ErrorKind::Invalid | ErrorKind::Other => {}
@@ -2228,22 +2254,25 @@ impl App {
             passkey_busy: self.busy == Some(JobKind::SignInPasskey),
             unlock_email: self.unlocking.as_ref().map(|p| p.email.clone()).unwrap_or_default(),
             problem_action: match (&self.status, &self.newest) {
+                (Status::TooOld(_), Some(_)) if self.installed && self.update_running() => "Updating…".into(),
                 (Status::TooOld(_), Some(version)) if self.installed => format!("Update to {version}"),
                 (Status::TooOld(_), _) => "Download update".into(),
                 _ if cloud => "Sign in again".into(),
                 _ => "Set up again".into(),
             },
+            // The update is under way: the version line says how it's going.
+            problem_busy: matches!(self.status, Status::TooOld(_)) && self.installed && self.update_running(),
             update: match (&self.newest, self.updating) {
                 (None, _) => UpdateState::None,
                 (Some(_), _) if !self.installed => UpdateState::Portable,
-                (Some(_), Updating::Downloading(_) | Updating::Started) => UpdateState::Downloading,
+                (Some(_), Updating::Downloading(_)) => UpdateState::Downloading,
+                (Some(_), Updating::Started) => UpdateState::Installing,
                 (Some(_), Updating::Failed) => UpdateState::Failed,
                 (Some(_), Updating::No) => UpdateState::Available,
             },
             update_version: self.newest.clone().unwrap_or_default(),
             update_percent: match self.updating {
                 Updating::Downloading(percent) => percent.into(),
-                Updating::Started => 100,
                 _ => 0,
             },
         }
@@ -2350,11 +2379,12 @@ impl App {
                 }
             }
             TIMER_UPDATES => {
-                self.check_for_update();
-                // Each minute until the server has been asked (it may not be
-                // reachable yet), then each 15 minutes, to see if it's due.
-                let next = if self.status_asked.is_some() { 15 * 60_000 } else { 60_000 };
-                unsafe { SetTimer(self.hwnd, TIMER_UPDATES, next, None) };
+                // A fresh connection check, not the status shown (after sleep,
+                // it's from before): it asks once it reaches the server.
+                if self.client.is_some() && self.asking.due(SystemTime::now()) {
+                    self.start(Job::Check { quiet: true });
+                }
+                unsafe { SetTimer(self.hwnd, TIMER_UPDATES, 15 * 60_000, None) };
             }
             TIMER_INSTALLING => {
                 unsafe { KillTimer(self.hwnd, TIMER_INSTALLING) };
@@ -2524,12 +2554,11 @@ impl App {
             unsafe { SetTimer(self.hwnd, TIMER_TOAST, secs * 1000, None) };
             return;
         }
-        self.balloon(title, body, kind);
+        self.balloon(title, body, kind, false);
     }
 
-    /// A tray balloon, where toasts aren't available.
-    fn balloon(&mut self, title: &str, body: &str, kind: Kind) {
-        self.balloon_update = false;
+    /// A tray balloon, where toasts aren't available: `update` for the update notice.
+    fn balloon(&mut self, title: &str, body: &str, kind: Kind, update: bool) {
         let mut n = self.icon_data();
         n.uFlags = NIF_INFO;
         copy_wide(&mut n.szInfoTitle, title);
@@ -2540,25 +2569,26 @@ impl App {
                 Kind::Warning => NIIF_WARNING,
                 Kind::Error => NIIF_ERROR,
             };
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) };
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) } != 0 {
+            self.update_balloon.queued(update);
+        }
+    }
+
+    /// The connection check just reached the server: ask for this app's
+    /// newest version if it's due (6 hours after the last answer).
+    fn ask_if_due(&mut self) {
+        if self.asking.due(SystemTime::now()) {
+            self.ask_for_update();
+        }
     }
 
     /// Asks the server for this app's newest version (docs/protocol.md,
-    /// Update notices): soon after starting, then every 6 hours at most, by
-    /// the clock, so time asleep counts. Only while the server answers (a PC
-    /// just woken may not be online yet); an ask that fails changes nothing.
-    fn check_for_update(&mut self) {
-        let due = match self.status_asked.map(|t| SystemTime::now().duration_since(t)) {
-            None => true,
-            Some(Ok(since)) => since >= UPDATE_EVERY,
-            Some(Err(_)) => true, // the clock was put back
-        };
-        let answers = matches!(self.status, Status::Ready | Status::TooOld(_) | Status::Problem(..));
-        if !due || !answers || self.client.is_none() || self.status_busy.is_some() {
+    /// Update notices), unless that's under way.
+    fn ask_for_update(&mut self) {
+        if self.client.is_none() || self.status_busy.is_some() {
             return;
         }
-        let first = self.status_asked.is_none();
-        self.status_asked = Some(SystemTime::now());
+        let first = !mem::replace(&mut self.leftovers_checked, true);
         self.start(Job::Status { first });
     }
 
@@ -2573,8 +2603,7 @@ impl App {
             ("Download it, and use it in place of this copy: your settings stay.", "Download")
         };
         if !self.toasts.show_update(&title, body, button, self.hwnd as isize, WM_UPDATE_CLICKED) {
-            self.balloon(&title, body, Kind::Info);
-            self.balloon_update = true;
+            self.balloon(&title, body, Kind::Info, true);
         }
     }
 
@@ -2585,7 +2614,12 @@ impl App {
         if !self.installed {
             return Some((format!("Download {version}"), false));
         }
-        Some((format!("Update to {version}"), matches!(self.updating, Updating::Downloading(_) | Updating::Started)))
+        Some((format!("Update to {version}"), self.update_running()))
+    }
+
+    /// The update is downloading, or its installer is running.
+    fn update_running(&self) -> bool {
+        matches!(self.updating, Updating::Downloading(_) | Updating::Started)
     }
 
     /// Update, from the notice, the tray menu or the window: the installed
@@ -2597,11 +2631,10 @@ impl App {
         if !self.installed {
             return shell_open(&update::file_url(&version, update::PORTABLE));
         }
-        if matches!(self.updating, Updating::Downloading(_) | Updating::Started) || self.update_busy.is_some() {
+        if self.update_running() || self.update_busy.is_some() {
             return;
         }
         self.toasts.hide_update();
-        self.balloon_update = false;
         self.updating = Updating::Downloading(0);
         self.start(Job::Update { version });
     }
@@ -2617,7 +2650,7 @@ impl App {
 
     /// A click on a balloon: the update notice's updates.
     fn balloon_clicked(&mut self) {
-        if mem::take(&mut self.balloon_update) {
+        if self.update_balloon.clicked() {
             self.start_update();
         }
     }

@@ -13,7 +13,8 @@ struct MenuPanel: View {
                 notSetUp
             } else if let problem = model.blockingProblem {
                 ProblemCard(error: problem, cloud: model.isCloud,
-                            update: model.updater.version == nil ? nil : { model.updater.install() }) { model.setUpAgain() }
+                            update: model.updater.version == nil ? nil : { model.updater.install() },
+                            updating: model.updater.busy) { model.setUpAgain() }
             } else {
                 tiles
             }
@@ -174,6 +175,8 @@ struct ProblemCard: View {
     var cloud = false
     /// Too old, with a newer version on offer: Update installs it.
     var update: (() -> Void)? = nil
+    /// That update is downloading or installing (its line below says how far).
+    var updating = false
     let setUpAgain: () -> Void
     @Environment(\.openURL) private var openURL
 
@@ -191,7 +194,10 @@ struct ProblemCard: View {
                 }
                 if case .tooOld = error {
                     if let update {
-                        Button("Update", action: update).buttonStyle(PillButtonStyle()).padding(.top, 8)
+                        Button(updating ? "Updating…" : "Update", action: update)
+                            .buttonStyle(PillButtonStyle())
+                            .disabled(updating)
+                            .padding(.top, 8)
                     } else {
                         Button("Download Update") { openURL(AppError.downloadPage) }.buttonStyle(PillButtonStyle()).padding(.top, 8)
                     }

@@ -50,8 +50,8 @@ version, gets the same `426`.
 `GET /api/status` also has `"apps"`: the newest version of each app the
 server knows of, like `{"android": "0.5.9", "macos": "0.5.9", "windows":
 "0.5.9", "cli": "0.5.9"}`. A server of your own says its own version, as it's
-released with the apps (a build from source says nothing); the Cloud says the
-release its website offers. The iPhone app has none: the App Store updates it,
+released with the apps, for the apps its release has (a build from source
+says nothing); the Cloud says the release its website offers. The iPhone app has none: the App Store updates it,
 as Google Play and the Mac App Store update theirs, which don't look at it.
 
 An app older than its entry says so, once per version, and offers the update.

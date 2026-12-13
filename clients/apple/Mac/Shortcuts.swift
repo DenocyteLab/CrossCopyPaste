@@ -203,8 +203,9 @@ enum Keystrokes {
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
 
-    /// What the update notification's Update button does, and a click on it.
-    var update: (() -> Void)?
+    /// What the update notification's Update button does (with its version,
+    /// for a click that starts the app), and a click on it.
+    var update: ((String) -> Void)?
     var showPanel: (() -> Void)?
     nonisolated private static let updateKind = "update"
 
@@ -223,7 +224,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = "Cross Copy Paste \(version) is available"
         content.body = "Update now: it restarts in a few seconds and keeps your settings."
         content.categoryIdentifier = Self.updateKind
+        content.userInfo = [Self.versionKey: version]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil))
+    }
+
+    nonisolated private static let versionKey = "version"
+
+    /// Takes the update notification away: once an update starts, and when
+    /// the app starts (a copy that was updated, or restarted, no longer has
+    /// what it was about; the panel still offers it).
+    func clearUpdates() {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix("update-") }
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 
     /// Update starts the update; a click on the notification opens the panel,
@@ -232,11 +247,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let kind = response.notification.request.content.categoryIdentifier
         let action = response.actionIdentifier
+        let version = response.notification.request.content.userInfo[Self.versionKey] as? String
         completionHandler()
         guard kind == Self.updateKind else { return }
         Task { @MainActor in
-            if action == Self.updateKind {
-                Notifier.shared.update?()
+            if action == Self.updateKind, let version {
+                Notifier.shared.update?(version)
             } else if action == UNNotificationDefaultActionIdentifier {
                 Notifier.shared.showPanel?()
             }

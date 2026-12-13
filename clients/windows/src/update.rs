@@ -9,7 +9,7 @@ use ring::signature::{ED25519, UnparsedPublicKey};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use ureq::tls::{RootCerts, TlsConfig};
 
 /// Where every release's files are. The address is made here from the
@@ -67,12 +67,124 @@ pub fn newer(a: &str, b: &str) -> bool {
     }
 }
 
-/// `app`'s newest version in GET /api/status's answer ("apps"), if it says
-/// one that's a release number.
-pub fn newest_in_status(body: &[u8], app: &str) -> Option<String> {
+/// `app`'s newest version in GET /api/status's answer ("apps"): Some(None)
+/// if it says none that's a release number, None if `body` isn't the status.
+pub fn newest_in_status(body: &[u8], app: &str) -> Option<Option<String>> {
     let status: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let version = status.get("apps")?.get(app)?.as_str()?;
-    parse_version(version).map(|_| version.to_string())
+    status.is_object().then_some(())?;
+    let version = status.get("apps").and_then(|apps| apps.get(app)).and_then(|v| v.as_str());
+    Some(version.filter(|v| parse_version(v).is_some()).map(str::to_string))
+}
+
+/// How often the server is asked for the newest version, at most: 6 hours
+/// after it last answered.
+pub const ASK_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// When to ask the server for this app's newest version. Only an answer
+/// counts: an ask that fails (no network) leaves it due. And it's asked only
+/// once the server has just been reached, by the connection check, or by an
+/// answer that this app is too old.
+#[derive(Default)]
+pub struct Asking {
+    /// When the server last answered, by the clock, so time asleep counts.
+    answered: Option<SystemTime>,
+    /// This app is too old for the server, and the newest version was asked
+    /// for at once.
+    too_old_asked: bool,
+}
+
+impl Asking {
+    /// Whether to ask now that the server has been reached: 6 hours after its
+    /// last answer, or at once if the clock was put back since.
+    pub fn due(&self, now: SystemTime) -> bool {
+        match self.answered.map(|t| now.duration_since(t)) {
+            None | Some(Err(_)) => true,
+            Some(Ok(since)) => since >= ASK_EVERY,
+        }
+    }
+
+    /// The server says this app is too old: whether to ask at once, without
+    /// waiting for the 6 hours. Yes if no newer version is known (an "up to
+    /// date" from before the server raised its minimum doesn't count, as it
+    /// usually does so with a new release), once each time it's too old.
+    pub fn too_old(&mut self, newer_known: bool) -> bool {
+        if newer_known || self.too_old_asked {
+            return false;
+        }
+        self.too_old_asked = true;
+        true
+    }
+
+    /// The server took this app again (or it was set up anew): the next time
+    /// it's too old, the newest version is asked for at once again.
+    pub fn not_too_old(&mut self) {
+        self.too_old_asked = false;
+    }
+
+    /// The server answered.
+    pub fn answered(&mut self, now: SystemTime) {
+        self.answered = Some(now);
+    }
+
+    /// The ask failed: nothing counts as asked, so the next answer that this
+    /// app is too old asks again.
+    pub fn unanswered(&mut self) {
+        self.too_old_asked = false;
+    }
+}
+
+/// Where toasts aren't available, the update notice is a tray balloon, and a
+/// click on it updates. Windows queues balloons, and says when one shows,
+/// hides, times out or is clicked without saying which one. So a click
+/// updates only while the balloon on screen is the update notice: armed when
+/// its own "shown" comes (each "shown" is for the oldest balloon still
+/// waiting), and never once another balloon was queued after it, which may
+/// take its place. If Windows drops a balloon without showing it, the count
+/// stays ahead, and a click on the notice does nothing: never the other way
+/// round. The tray menu and the window still offer the update.
+#[derive(Default)]
+pub struct UpdateBalloon {
+    /// How many balloons are queued and haven't shown yet.
+    waiting: usize,
+    /// Of those, the first that's the update notice: the ones after it are
+    /// too, as another kind queued after it cancels it.
+    update_at: Option<usize>,
+    /// The balloon on screen is the update notice.
+    armed: bool,
+}
+
+impl UpdateBalloon {
+    /// A balloon was queued: the update notice, or another one.
+    pub fn queued(&mut self, update: bool) {
+        if update {
+            self.update_at.get_or_insert(self.waiting);
+        } else {
+            self.update_at = None;
+            self.armed = false;
+        }
+        self.waiting = self.waiting.saturating_add(1);
+    }
+
+    /// NIN_BALLOONSHOW: the oldest balloon waiting is on screen.
+    pub fn shown(&mut self) {
+        self.armed = self.waiting > 0 && self.update_at == Some(0);
+        self.waiting = self.waiting.saturating_sub(1);
+        self.update_at = match self.update_at {
+            Some(0) if self.waiting > 0 => Some(0),
+            Some(i) if i > 0 => Some(i - 1),
+            _ => None,
+        };
+    }
+
+    /// NIN_BALLOONHIDE or NIN_BALLOONTIMEOUT: the balloon on screen went.
+    pub fn hidden(&mut self) {
+        self.armed = false;
+    }
+
+    /// NIN_BALLOONUSERCLICK: whether it was the update notice, so the click updates.
+    pub fn clicked(&mut self) -> bool {
+        std::mem::take(&mut self.armed)
+    }
 }
 
 /// The release keys, decoded.
@@ -267,16 +379,117 @@ mod tests {
         assert_eq!(parse_version(env!("CARGO_PKG_VERSION")).map(|_| ()), Some(()), "this app's own is one");
     }
 
-    /// GET /api/status's "apps": this app's entry, if it's a version at all.
+    /// GET /api/status's "apps": this app's entry, if it's a version at all;
+    /// an answer that isn't the status isn't an answer.
     #[test]
     fn newest_from_the_status() {
         let status = br#"{"mode":"cloud","version":"0.5.9","apps":{"android":"0.5.9","macos":"0.6.0","windows":"0.5.9","cli":"0.5.9"}}"#;
-        assert_eq!(newest_in_status(status, "windows").as_deref(), Some("0.5.9"));
-        assert_eq!(newest_in_status(status, "macos").as_deref(), Some("0.6.0"));
-        assert_eq!(newest_in_status(br#"{"mode":"self-hosted","version":"dev"}"#, "windows"), None, "a build from source says nothing");
-        assert_eq!(newest_in_status(br#"{"apps":{"windows":"0.5.9/../../evil"}}"#, "windows"), None);
-        assert_eq!(newest_in_status(br#"{"apps":{"windows":7}}"#, "windows"), None);
+        assert_eq!(newest_in_status(status, "windows"), Some(Some("0.5.9".into())));
+        assert_eq!(newest_in_status(status, "macos"), Some(Some("0.6.0".into())));
+        assert_eq!(newest_in_status(br#"{"mode":"self-hosted","version":"dev"}"#, "windows"), Some(None), "a build from source says none");
+        assert_eq!(newest_in_status(br#"{"apps":{"windows":"0.5.9/../../evil"}}"#, "windows"), Some(None));
+        assert_eq!(newest_in_status(br#"{"apps":{"windows":7}}"#, "windows"), Some(None));
         assert_eq!(newest_in_status(b"<html>", "windows"), None);
+        assert_eq!(newest_in_status(b"[]", "windows"), None);
+        assert_eq!(newest_in_status(b"", "windows"), None);
+    }
+
+    /// Every 6 hours after an answer, not after an ask; too old asks at once,
+    /// once each time, unless a newer version is known.
+    #[test]
+    fn when_to_ask() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let hours = |h: u64| start + Duration::from_secs(h * 3600);
+        let mut asking = Asking::default();
+        assert!(asking.due(start), "never answered");
+        asking.unanswered();
+        assert!(asking.due(hours(1)), "a failed ask isn't an answer");
+        asking.answered(hours(1));
+        assert!(!asking.due(hours(1)));
+        assert!(!asking.due(hours(6) + Duration::from_secs(3599)));
+        assert!(asking.due(hours(7)));
+        assert!(asking.due(start), "the clock was put back");
+
+        // Too old just after an "up to date": asked at once, once.
+        assert!(asking.too_old(false));
+        assert!(!asking.too_old(false), "once each time it's too old");
+        asking.not_too_old();
+        assert!(asking.too_old(false), "too old again, later");
+        // That ask failed: the next 426 asks again.
+        asking.unanswered();
+        assert!(asking.too_old(false));
+        asking.not_too_old();
+        assert!(!asking.too_old(true), "the update is known already");
+        assert!(asking.too_old(false));
+    }
+
+    /// A click updates only while the update notice's balloon is on screen,
+    /// whatever else Windows says about the balloons before and after it.
+    #[test]
+    fn which_balloon_was_clicked() {
+        // "Sent" is up when the notice is queued: its timeout, and a click on
+        // it, come before the notice shows.
+        let mut b = UpdateBalloon::default();
+        b.queued(false);
+        b.shown();
+        b.queued(true);
+        assert!(!b.clicked(), "a click on Sent");
+        b.hidden();
+        b.shown();
+        assert!(b.clicked(), "the notice");
+        assert!(!b.clicked(), "once");
+
+        // "Sent" queued and not shown yet: its "shown" comes first.
+        let mut b = UpdateBalloon::default();
+        b.queued(false);
+        b.queued(true);
+        b.shown();
+        assert!(!b.clicked());
+        b.shown();
+        b.hidden();
+        assert!(!b.clicked(), "the notice went");
+
+        // Another balloon after the notice may replace it: no click updates.
+        let mut b = UpdateBalloon::default();
+        b.queued(true);
+        b.queued(false);
+        b.shown();
+        assert!(!b.clicked());
+        b.shown();
+        assert!(!b.clicked());
+        let mut b = UpdateBalloon::default();
+        b.queued(true);
+        b.shown();
+        b.queued(false);
+        assert!(!b.clicked(), "on screen, but another is coming");
+
+        // A "shown" with nothing waiting; many balloons ahead of the notice.
+        let mut b = UpdateBalloon::default();
+        b.shown();
+        assert!(!b.clicked());
+        for _ in 0..40 {
+            b.queued(false);
+        }
+        b.queued(true);
+        b.queued(true); // a newer version's, right after
+        for _ in 0..40 {
+            b.shown();
+            assert!(!b.clicked());
+        }
+        b.shown();
+        assert!(b.clicked());
+        b.shown();
+        assert!(b.clicked(), "the second notice");
+        b.shown();
+        assert!(!b.clicked(), "nothing was waiting");
+
+        // Windows dropped "Sent" without showing it: the notice's click does
+        // nothing, rather than another balloon's updating.
+        let mut b = UpdateBalloon::default();
+        b.queued(false);
+        b.queued(true);
+        b.shown();
+        assert!(!b.clicked());
     }
 
     #[test]

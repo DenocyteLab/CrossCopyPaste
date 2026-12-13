@@ -78,6 +78,9 @@ class MainActivity : Activity() {
 
     /** "Use your own server" was chosen on the welcome: show the setup steps. */
     private var ownServer = false
+
+    /** This version is too old for the server, which was asked which one it offers ([showProblem]). Until Ready shows again. */
+    private var tooOldAsked = false
     private var afterLocalNetwork: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -445,14 +448,15 @@ class MainActivity : Activity() {
      * /api/status), for the update card: after the connection check, so a
      * server that can't be reached isn't asked, and at most every 6 hours,
      * answered or not. The answer is kept, so the card shows at once next
-     * time. A failed try says nothing, and keeps the last answer. Google
-     * Play's copy never asks: it shows no card.
+     * time. A failed try says nothing, and keeps the last answer. [now]
+     * skips the 6 hours: this version is too old for the server, which still
+     * answers the status. Google Play's copy never asks: it shows no card.
      */
-    private fun checkForUpdate() {
+    private fun checkForUpdate(now: Boolean = false) {
         if (BuildConfig.PLAY || !checkConnection) return
         val server = settings.serverUrl
         val asked = System.currentTimeMillis()
-        if (!Updates.due(settings.newestAsked, asked)) return
+        if (!now && !Updates.due(settings.newestAsked, asked)) return
         // Asked now, before the answer: coming back to the app meanwhile doesn't ask again.
         settings.keepNewest(server, settings.newestApp, asked)
         Clips.run({ if (!isDestroyed) showUpdate() }) {
@@ -494,13 +498,19 @@ class MainActivity : Activity() {
     }
 
     /**
-     * "Download update" when the server needs a newer version: the website's
-     * download page, or in Google Play's copy its Play listing (in the Play
-     * Store app, or the browser on a phone without it).
+     * "Download update" when the server needs a newer version: the APK of the
+     * version the server names, as the update card's, or the website's
+     * download page while it names none ([Updates.tooOldPage]). In Google
+     * Play's copy, its Play listing (in the Play Store app, or the browser on
+     * a phone without it).
      */
     private fun openUpdatePage() {
-        if (!BuildConfig.PLAY) return openCloudPage(this, "/download")
-        if (!view(Updates.PLAY_APP) && !view(Updates.PLAY_WEB)) Clips.toast(this, "No browser to open ${Updates.PLAY_WEB}")
+        if (BuildConfig.PLAY) {
+            if (!view(Updates.PLAY_APP) && !view(Updates.PLAY_WEB)) Clips.toast(this, "No browser to open ${Updates.PLAY_WEB}")
+            return
+        }
+        val url = Updates.tooOldPage(settings.newestApp, BuildConfig.VERSION_NAME)
+        if (!view(url)) Clips.toast(this, "No browser to open $url")
     }
 
     /** Opens [url] in the app for it, or the browser; false if there's none. */
@@ -595,8 +605,14 @@ class MainActivity : Activity() {
                 }
             AppException.Kind.DECRYPT ->
                 status.show(getString(R.string.status_decrypt), Tone.SETUP, detail)
-            AppException.Kind.TOO_OLD ->
+            AppException.Kind.TOO_OLD -> {
                 status.show(getString(R.string.status_too_old), Tone.PROBLEM, outcome.message, R.string.action_update, ::openUpdatePage)
+                // Which version the server offers, for where Download update goes: asked at once, and once until it's no longer too old.
+                if (!tooOldAsked) {
+                    tooOldAsked = true
+                    checkForUpdate(now = true)
+                }
+            }
             else -> status.show(outcome.message, Tone.PROBLEM)
         }
     }
@@ -772,6 +788,8 @@ class MainActivity : Activity() {
         fun show(text: CharSequence, tone: Tone, detailText: String? = null, action: Int? = null, onAction: (() -> Unit)? = null) {
             shown = true
             if (tone != Tone.BUSY) problem = tone == Tone.PROBLEM || tone == Tone.SETUP
+            // Ready: a request went through, so this version isn't too old (any more).
+            if (tone == Tone.READY) tooOldAsked = false
             showUpdate()
             title.text = text
             title.setTypeface(null, if (detailText.isNullOrEmpty()) Typeface.NORMAL else Typeface.BOLD)

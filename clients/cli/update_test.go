@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +45,9 @@ func TestNewerVersions(t *testing.T) {
 		{"0.1.2", "0.2.0", false},
 		{"0.2.0", "dev", true},
 		{"latest", "0.1.2", false},
+		{"+9.+0.+0", "0.1.2", false},
+		{"9.0.-1", "0.1.2", false},
+		{"9..0", "0.1.2", false},
 	} {
 		if got := newer(c.a, c.b); got != c.want {
 			t.Errorf("newer(%q, %q) = %v", c.a, c.b, got)
@@ -71,6 +75,13 @@ var testReleaseKey = ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 // It's signed with testReleaseKey, for signedTag.
 func fakeReleases(t *testing.T, tag string, bin []byte, sum string, signedTag ...string) string {
 	t.Helper()
+	return fakeReleasesAt(t, tag, tag, bin, sum, signedTag...)
+}
+
+// fakeReleasesAt is fakeReleases with "latest" redirecting to another tag,
+// which has no files.
+func fakeReleasesAt(t *testing.T, latest, tag string, bin []byte, sum string, signedTag ...string) string {
+	t.Helper()
 	asset, err := assetName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Skip(err)
@@ -82,7 +93,7 @@ func fakeReleases(t *testing.T, tag string, bin []byte, sum string, signedTag ..
 	sums := []byte("0000000000000000000000000000000000000000000000000000000000000000  crosscopypaste.exe\n" + sum + "  " + asset + "\n")
 	mux := http.NewServeMux()
 	mux.HandleFunc("HEAD /releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/releases/tag/"+tag, http.StatusFound)
+		http.Redirect(w, r, "/releases/tag/"+latest, http.StatusFound)
 	})
 	mux.HandleFunc("GET /releases/download/"+tag+"/SHA256SUMS.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Write(sums)
@@ -193,6 +204,48 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+// Set up with a server that names a version, ccopy update installs that one,
+// as the hint said, not GitHub's latest (which may be a release without ccopy).
+func TestUpdateToTheServersVersion(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("ccopy is for Linux and macOS")
+	}
+	newest := "9.9.9"
+	path := setUpOn(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status" {
+			answer(w, http.StatusOK, map[string]any{"apps": map[string]string{"cli": newest}})
+		}
+	})
+	newBin := []byte("#!/bin/sh\necho 'ccopy 9.9.9'\n")
+	self := filepath.Join(t.TempDir(), "ccopy")
+	var out, errOut bytes.Buffer
+	run := func(releases string) int {
+		out.Reset()
+		errOut.Reset()
+		os.WriteFile(self, []byte("old"), 0o755)
+		a := &app{stdout: &out, stderr: &errOut, now: time.Now, config: path, releases: releases, self: self,
+			flashCopy: filepath.Join(t.TempDir(), "none"), releaseKeys: [][]byte{testReleaseKey.Public().(ed25519.PublicKey)}}
+		return a.run([]string{"update"})
+	}
+	// GitHub's latest is v10.0.0, which has no ccopy: the server's v9.9.9 is installed.
+	if code := run(fakeReleasesAt(t, "v10.0.0", "v9.9.9", newBin, "")); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if got, _ := os.ReadFile(self); !bytes.Equal(got, newBin) || !strings.Contains(out.String(), "→ 9.9.9.") {
+		t.Fatalf("not updated to the server's version: %q %q", got, out.String())
+	}
+	// The server names this version: up to date, whatever GitHub's latest is.
+	newest = version
+	if code := run(fakeReleasesAt(t, "v10.0.0", "v9.9.9", newBin, "")); code != 0 || out.String() != "ccopy "+version+" is up to date.\n" {
+		t.Fatalf("up to date: exit %d: %q %s", code, out.String(), errOut.String())
+	}
+	// It names none (or not a version): GitHub's latest.
+	newest = "+9.+0.+0"
+	if code := run(fakeReleases(t, "v9.9.9", newBin, "")); code != 0 || !strings.Contains(out.String(), "→ 9.9.9.") {
+		t.Fatalf("no version named: exit %d: %q %s", code, out.String(), errOut.String())
+	}
+}
+
 // In a terminal, after a command that went well, ccopy says when the server
 // knows a newer version, at most once a day; scripts never hear it, and
 // nothing but a plain version is printed.
@@ -240,6 +293,25 @@ func TestUpdateHint(t *testing.T) {
 			t.Fatalf("%q: %q", v, got)
 		}
 	}
+	// A mark from the future (a clock put right since) is due.
+	newest = "99.0.0"
+	if err := os.WriteFile(path+"-update", []byte(strconv.FormatInt(now.Add(48*time.Hour).Unix(), 10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); got != "ccopy 99.0.0 is out: run ccopy update\n" {
+		t.Fatalf("future mark: %q", got)
+	}
+	// Which commands are followed by it: not a pull whose clip goes to a terminal.
+	for _, c := range []struct {
+		cmd      string
+		terminal bool
+		want     bool
+	}{{"push", false, true}, {"pull", false, true}, {"pull", true, false}, {"receive", true, false}, {"update", false, false}, {"login", false, false}} {
+		if got := (&app{stdoutTTY: c.terminal}).hints(c.cmd); got != c.want {
+			t.Errorf("hints(%q), stdout a terminal %v: %v", c.cmd, c.terminal, got)
+		}
+	}
+
 	// A script (stderr not a terminal) never asks.
 	a.stderrTTY = false
 	newest = "99.0.0"

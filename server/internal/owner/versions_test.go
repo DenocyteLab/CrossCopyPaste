@@ -55,7 +55,8 @@ func TestTooOldApps(t *testing.T) {
 }
 
 // The status says the newest version of each app for its update notice: a
-// server of your own, its own version; a test or source build, nothing.
+// server of your own, its own version (as its tag, v0.6.1, says it); a test or
+// source build, nothing.
 func TestNewestApps(t *testing.T) {
 	type status struct {
 		Apps map[string]string `json:"apps"`
@@ -66,7 +67,8 @@ func TestNewestApps(t *testing.T) {
 	if st := relaytest.Decode[status](t, body); st.Apps != nil {
 		t.Fatalf("a build with no release version: %s", body)
 	}
-	e = newEnv(t, 1024, nil, func(_ *owner.Options, r *relay.Options) { r.Version = "0.6.1" })
+	// A release image's version is its tag.
+	e = newEnv(t, 1024, nil, func(_ *owner.Options, r *relay.Options) { r.Version = "v0.6.1" })
 	resp, body = e.Request(e.Plain, "GET", "/api/status", nil)
 	relaytest.Expect(t, resp, body, http.StatusOK)
 	st := relaytest.Decode[status](t, body)

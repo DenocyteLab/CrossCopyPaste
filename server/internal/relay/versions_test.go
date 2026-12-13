@@ -30,3 +30,24 @@ func TestOlderThan(t *testing.T) {
 		}
 	}
 }
+
+// A release image says its version as its tag (v0.6.1), and lists only the
+// apps its release has; a build without a release version says nothing.
+func TestNewestApps(t *testing.T) {
+	all := newestApps("v0.6.1", "")
+	if len(all) != len(UpdatedApps) || all["macos"] != "0.6.1" || all["cli"] != "0.6.1" {
+		t.Fatalf("all: %v", all)
+	}
+	if got := newestApps("0.6.1", ""); len(got) != len(UpdatedApps) || got["android"] != "0.6.1" {
+		t.Fatalf("without the v: %v", got)
+	}
+	some := newestApps("v0.6.1", "windows, macos,ios")
+	if len(some) != 2 || some["windows"] != "0.6.1" || some["macos"] != "0.6.1" {
+		t.Fatalf("some: %v", some)
+	}
+	for _, v := range []string{"", "dev", "test", "edge-931e526", "v0.6", "0.6.1.2", "vv0.6.1", "0.6.x"} {
+		if got := newestApps(v, ""); got != nil {
+			t.Errorf("%q: %v", v, got)
+		}
+	}
+}

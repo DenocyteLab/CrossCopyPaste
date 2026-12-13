@@ -13,6 +13,9 @@ RUN npx ng build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
+# The apps the release has ("windows,macos,android,cli"), for their update
+# notices; "" for all.
+ARG APPS=
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
@@ -20,7 +23,7 @@ COPY server/cmd/ ./cmd/
 COPY server/internal/ ./internal/
 COPY --from=webui /webui/dist/ ./internal/webui/web/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ccopy-server ./cmd/ccopy-server \
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.apps=${APPS}" -o /out/ccopy-server ./cmd/ccopy-server \
  && mkdir -p /out/data && chmod 700 /out/data
 
 # Nothing in the final image but the binary: no shell, no package manager.

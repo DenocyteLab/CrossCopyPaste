@@ -116,13 +116,24 @@ func (a *app) run(args []string) int {
 		fmt.Fprintf(a.stderr, "ccopy: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	switch cmd {
-	case "push", "send", "pull", "receive", "status", "clear", "name":
-		if err == nil {
-			a.hintUpdate()
-		}
+	if err == nil && a.hints(cmd) {
+		a.hintUpdate()
 	}
 	return a.exit(err)
+}
+
+// hints says whether a command that went well is followed by the update hint
+// (hintUpdate): the ones that reach the server. Not a pull whose clip goes to
+// a terminal: under a pty (ssh -t, docker exec -t) stdout and stderr are one
+// stream, so a redirect there would catch the hint with the clip.
+func (a *app) hints(cmd string) bool {
+	switch cmd {
+	case "pull", "receive":
+		return !a.stdoutTTY
+	case "push", "send", "status", "clear", "name":
+		return true
+	}
+	return false
 }
 
 // updateHintEvery is how often ccopy, used in a terminal, looks for a newer
@@ -139,8 +150,11 @@ func (a *app) hintUpdate() {
 	}
 	mark := a.config + "-update"
 	if b, err := os.ReadFile(mark); err == nil {
-		if last, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && a.now().Sub(time.Unix(last, 0)) < updateHintEvery {
-			return
+		// A time in the future (a clock put right since) counts as due.
+		if last, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
+			if age := a.now().Sub(time.Unix(last, 0)); age >= 0 && age < updateHintEvery {
+				return
+			}
 		}
 	}
 	c, err := a.client()

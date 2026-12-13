@@ -404,9 +404,14 @@ final class MacModel {
         } catch {
             status = .problem(.message(error.localizedDescription))
         }
-        // A newer version (every six hours at most), also while this one is
-        // too old for the server: the status still answers then.
-        if let client = try? ClipActions.client(state) { await updater.check(client) }
+        // A newer version (every six hours at most), only once the server has
+        // answered: also while this one is too old for it, as the status still
+        // answers then (and asks at once).
+        var tooOld = false
+        if case .problem(let error) = status { tooOld = error.isTooOld }
+        if status == .ready || tooOld, let client = try? ClipActions.client(state) {
+            await updater.check(client, tooOld: tooOld)
+        }
     }
 
     /// Checks now and then, and after the Mac wakes up.

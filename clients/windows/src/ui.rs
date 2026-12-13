@@ -224,12 +224,14 @@ mod snapshots {
         render(&window, &app, &dir.join("home-cloud-dark.png"), 920, 860);
 
         // An update in the version line (UpdWinHome, UpdWinStates): out,
-        // downloading, failed, and the portable copy's link to the new file.
+        // downloading, installing, failed, and the portable copy's link to
+        // the new file.
         app.set_update_version("0.5.9".into());
         app.set_update_percent(42);
         for (state, name) in [
             (UpdateState::Available, "update"),
             (UpdateState::Downloading, "update-downloading"),
+            (UpdateState::Installing, "update-installing"),
             (UpdateState::Failed, "update-failed"),
             (UpdateState::Portable, "update-portable"),
         ] {
@@ -242,6 +244,17 @@ mod snapshots {
         app.global::<Theme>().set_dark(true);
         app.set_update_state(UpdateState::Failed);
         render(&window, &app, &dir.join("home-cloud-update-failed-narrow.png"), 880, 860);
+        // Too old for the server, while the update it offers downloads.
+        app.set_problem_title("Update Cross Copy Paste".into());
+        app.set_problem_detail("This version is too old for the server, which needs 0.5.9 or newer. Update it to keep sending and receiving.".into());
+        app.set_problem_action("Updating…".into());
+        app.set_problem_busy(true);
+        app.set_update_state(UpdateState::Downloading);
+        render(&window, &app, &dir.join("too-old-updating.png"), 920, 860);
+        app.set_problem_title("".into());
+        app.set_problem_detail("".into());
+        app.set_problem_action("".into());
+        app.set_problem_busy(false);
         app.set_update_state(UpdateState::None);
 
         // Sending: a ring on the tile, "Sending…" under it.

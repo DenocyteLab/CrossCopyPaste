@@ -29,6 +29,8 @@ pub const CLICKED_NOTICE: usize = 0;
 pub struct Toasts {
     notifier: Option<ToastNotifier>,
     current: Option<ToastNotification>,
+    /// Numbers the clips' notifications, each with a tag of its own.
+    shown: u32,
     /// Kept while it's up, so that a click on it still reaches the app.
     update: Option<ToastNotification>,
 }
@@ -43,7 +45,12 @@ impl Toasts {
         register(&icon);
         unsafe { SetCurrentProcessExplicitAppUserModelID(wide(AUMID).as_ptr()) };
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID)).ok();
-        Toasts { notifier, current: None, update: None }
+        // An update notice an earlier run left (Windows was restarted, or the
+        // update was installed): its buttons would reach nothing now.
+        if notifier.is_some() {
+            remove_group(UPDATE);
+        }
+        Toasts { notifier, current: None, shown: 0, update: None }
     }
 
     /// Shows a notification; false if toasts aren't available (use a balloon).
@@ -56,8 +63,11 @@ impl Toasts {
             escape(title),
             escape(body)
         );
+        self.shown = self.shown.wrapping_add(1);
+        let tag = format!("clip{}", self.shown);
         let shown = (|| -> windows::core::Result<ToastNotification> {
             let toast = toast(&xml)?;
+            toast.SetTag(&HSTRING::from(tag))?;
             toast.SetGroup(&HSTRING::from(CLIPS))?;
             notifier.Show(&toast)?;
             Ok(toast)
@@ -78,9 +88,7 @@ impl Toasts {
     pub fn hide(&mut self) {
         if let (Some(notifier), Some(toast)) = (&self.notifier, self.current.take()) {
             let _ = notifier.Hide(&toast);
-            if let Ok(history) = ToastNotificationManager::History() {
-                let _ = history.RemoveGroupWithId(&HSTRING::from(CLIPS), &HSTRING::from(AUMID));
-            }
+            remove_group(CLIPS);
         }
     }
 
@@ -131,15 +139,21 @@ impl Toasts {
     }
 
     /// Hides the update notice, and takes it out of the notification center:
-    /// the update started, or the app is quitting, after which a click on it
-    /// would reach nothing.
+    /// the update started, or the app is quitting (or Windows is ending),
+    /// after which a click on it would reach nothing.
     pub fn hide_update(&mut self) {
-        if let (Some(notifier), Some(toast)) = (&self.notifier, self.update.take()) {
+        let Some(notifier) = &self.notifier else { return };
+        if let Some(toast) = self.update.take() {
             let _ = notifier.Hide(&toast);
-            if let Ok(history) = ToastNotificationManager::History() {
-                let _ = history.RemoveGroupWithId(&HSTRING::from(UPDATE), &HSTRING::from(AUMID));
-            }
         }
+        remove_group(UPDATE);
+    }
+}
+
+/// Takes the app's notifications in `group` out of the notification center.
+fn remove_group(group: &str) {
+    if let Ok(history) = ToastNotificationManager::History() {
+        let _ = history.RemoveGroupWithId(&HSTRING::from(group), &HSTRING::from(AUMID));
     }
 }
 

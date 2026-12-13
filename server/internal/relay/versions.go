@@ -62,19 +62,30 @@ func isVersion(v string) bool {
 var UpdatedApps = []string{"android", "macos", "windows", "cli"}
 
 // newestApps is "apps" in GET /api/status: the newest version of each app, for
-// its update notice. A server of your own says its own version, as it and the
-// apps are released together; a build with no release version (a test or a
-// build from source) says nothing. The Cloud says the release its website
-// offers instead (its Accounts' Status).
-func newestApps(version string) map[string]string {
+// its update notice. A server of your own says its own version (release
+// images say it as the tag, v0.5.9), as it and the apps are released
+// together; only for the apps its release has (`apps`, like "windows,macos";
+// "" for all). A build with no release version (a test, a build from source,
+// the :edge image) says nothing. The Cloud says the release its website offers
+// instead (its Accounts' Status).
+func newestApps(version, apps string) map[string]string {
+	version = strings.TrimPrefix(version, "v")
 	if len(strings.Split(version, ".")) != 3 || !isVersion(version) {
 		return nil
 	}
-	apps := map[string]string{}
-	for _, kind := range UpdatedApps {
-		apps[kind] = version
+	has := map[string]bool{}
+	for kind := range strings.SplitSeq(apps, ",") {
+		if kind = strings.TrimSpace(kind); kind != "" {
+			has[kind] = true
+		}
 	}
-	return apps
+	out := map[string]string{}
+	for _, kind := range UpdatedApps {
+		if len(has) == 0 || has[kind] {
+			out[kind] = version
+		}
+	}
+	return out
 }
 
 // olderThan reports whether version v comes before min. A part that isn't a

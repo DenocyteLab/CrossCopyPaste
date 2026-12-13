@@ -188,6 +188,8 @@ pub struct View {
     pub premium_note: String,
     /// The problem card's button ("Set up again", "Sign in again").
     pub problem_action: String,
+    /// Its button can't be clicked: the update it offers is under way.
+    pub problem_busy: bool,
     /// Windows can sign in with a passkey (and asked for one now).
     pub passkeys: bool,
     pub passkey_busy: bool,
@@ -392,6 +394,7 @@ pub fn refresh(view: &View) {
         w.set_host(view.host.as_str().into());
         let (title, detail) = view.problem.clone().unwrap_or_default();
         w.set_problem_action(if title.is_empty() { "" } else { view.problem_action.as_str() }.into());
+        w.set_problem_busy(view.problem_busy);
         w.set_problem_title(title.into());
         w.set_problem_detail(detail.into());
         w.set_send_hotkey(view.send_hotkey.as_str().into());

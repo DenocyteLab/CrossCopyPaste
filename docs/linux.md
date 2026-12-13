@@ -106,15 +106,18 @@ folder.
 ccopy update
 ```
 
-It checks the [latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest),
-downloads the file for your system, and checks it against the release's
+It updates to the release your server (or the Cloud) names, the one the hint
+below says; without one, the
+[latest release](https://github.com/DenocyteLab/CrossCopyPaste/releases/latest).
+It downloads the file for your system, and checks it against the release's
 `SHA256SUMS.txt`, which is signed with a key that isn't on GitHub. Then it runs the
 new `ccopy` once, and only then replaces itself. On Unraid it
 also updates `/boot/config/ccopy/ccopy`, so the new version stays after a reboot.
 If `ccopy` is somewhere only root can write to, like `/usr/local/bin` on most
 Linux machines, run `sudo ccopy update`.
 
-`ccopy update` contacts GitHub only when you run it. When you use `ccopy` in a
+`ccopy update` contacts GitHub only when you run it (and asks your server
+which version first). When you use `ccopy` in a
 terminal, it says when a newer version is out, at most once a day: "ccopy
 0.5.9 is out: run ccopy update". It learns that from your server (or the
 Cloud), not from GitHub, and scripts never see the line.

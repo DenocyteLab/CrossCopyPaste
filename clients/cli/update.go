@@ -64,13 +64,20 @@ func (a *app) update(args []string) error {
 		base = releases
 	}
 
-	tag, err := latestTag(ctx, base)
-	if err != nil {
-		return err
+	tag, fromServer := a.serversVersion()
+	if !fromServer {
+		var err error
+		if tag, err = latestTag(ctx, base); err != nil {
+			return err
+		}
 	}
 	latest := strings.TrimPrefix(tag, "v")
 	if !newer(latest, version) {
-		fmt.Fprintf(a.stdout, "ccopy %s is the latest version.\n", version)
+		if fromServer {
+			fmt.Fprintf(a.stdout, "ccopy %s is up to date.\n", version)
+		} else {
+			fmt.Fprintf(a.stdout, "ccopy %s is the latest version.\n", version)
+		}
 		return nil
 	}
 
@@ -143,6 +150,23 @@ func assetName(goos, goarch string) (string, error) {
 		return "", fmt.Errorf("there's no ccopy release for %s/%s; build it from source (clients/cli)", goos, goarch)
 	}
 	return "ccopy-" + osName + "-" + goarch, nil
+}
+
+// serversVersion is the release to update to when the server this ccopy is set
+// up with names one (GET /api/status's "apps", as the update hint says), like
+// "v0.5.9": the release that server goes with, which has ccopy, while GitHub's
+// latest may be one without it. False when it names none, or ccopy isn't set
+// up, or the server doesn't answer: then GitHub's latest.
+func (a *app) serversVersion() (string, bool) {
+	c, err := a.client()
+	if err != nil {
+		return "", false
+	}
+	v := c.newestApps()["cli"]
+	if _, ok := parseVersion(v); !ok {
+		return "", false
+	}
+	return "v" + v, true
 }
 
 // latestTag reads where GitHub's "latest release" page redirects: …/tag/v0.2.0.
@@ -256,8 +280,12 @@ func parseVersion(s string) ([3]int, bool) {
 		return v, false
 	}
 	for i, p := range parts {
+		// Digits only: Atoi would also take "+9".
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return v, false
+		}
 		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
+		if err != nil {
 			return v, false
 		}
 		v[i] = n

@@ -142,8 +142,8 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	if min := s.cur().MinApps; len(min) > 0 {
 		out["minApps"] = min
 	}
-	if apps := newestApps(s.version); apps != nil {
-		out["apps"] = apps
+	if s.apps != nil {
+		out["apps"] = s.apps
 	}
 	if signedIn {
 		p := s.accounts.Plan(acct)

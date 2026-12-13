@@ -120,7 +120,11 @@ type Options struct {
 	// use one of them reach it directly, on the local network (or a VPN).
 	LocalHosts []string
 	Version    string
-	Logf       func(format string, args ...any)
+	// Apps are the apps this server's release has, by kind ("windows,macos"),
+	// for their update notices (GET /api/status's "apps"): a release can
+	// leave one out. "" for all of them.
+	Apps string
+	Logf func(format string, args ...any)
 	// NotFound answers in a browser for pages that don't exist, outside the
 	// web app (the Cloud's website). nil: the web app does.
 	NotFound http.Handler
@@ -151,6 +155,7 @@ type Server struct {
 	serverKey []byte
 	limits    *httpapi.Limiter
 	version   string
+	apps      map[string]string // newestApps, worked out once
 	logf      func(format string, args ...any)
 	now       func() time.Time
 	// The names and addresses in the server's own certificate: devices that
@@ -183,6 +188,7 @@ func New(opts Options) (*Server, error) {
 		caPEM:      opts.CAPEM,
 		caSum:      certSum(opts.CAPEM),
 		version:    opts.Version,
+		apps:       newestApps(opts.Version, opts.Apps),
 		logf:       logf,
 		now:        now,
 		localHosts: opts.LocalHosts,

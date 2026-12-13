@@ -43,6 +43,15 @@ object Updates {
     fun offer(newest: String?, mine: String, play: Boolean): String? =
         newest?.takeIf { !play && isNewer(it, mine) }
 
+    /**
+     * Where "Download update" goes when the server turns this version away,
+     * in the copy from the website: the APK of the version the server names
+     * ([newest]), if it's newer than [mine]; the website's download page while
+     * it names none.
+     */
+    fun tooOldPage(newest: String?, mine: String): String =
+        offer(newest, mine, play = false)?.let(::downloadUrl) ?: (CloudApi.CLOUD_URL + "/download")
+
     /** Whether to ask the server again, last asked at [asked] (ms; 0 for never): after [EVERY], or if the clock went back. */
     fun due(asked: Long, now: Long): Boolean = now - asked !in 0 until EVERY
 

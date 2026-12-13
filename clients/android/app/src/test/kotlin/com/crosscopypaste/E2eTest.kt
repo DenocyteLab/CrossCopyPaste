@@ -66,7 +66,7 @@ class E2eTest {
             assertThrows(bad, AppException::class.java) { open(bad) }
         }
         val got = open("{\"at\":1,\"from\":\"a\\u202eb\\u0007${"c".repeat(60)}\",\"app\":\"Bad App\"}\nline 1\nline 2")
-        assertEquals(E2e.Opened(E2e.Header(1, "ab" + "c".repeat(38), ""), "line 1\nline 2"), got)
+        assertEquals(E2e.Opened(E2e.Header(1, "ab" + "c".repeat(22), ""), "line 1\nline 2"), got)
     }
 
     @Test

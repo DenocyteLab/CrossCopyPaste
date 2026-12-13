@@ -265,7 +265,9 @@ signing a browser out from the list is for good: its key opens nothing else.
 Without `"again"`, signing in always starts a new entry.
 
 **Apps sign in as a device.** They add `"device": {"name", "install"?}` in step
-3. The server then adds the device (within the plan's limit) and answers
+3. A device's name is at most 24 characters: the server cuts a longer one,
+here and when renaming, rather than refusing it. The server then adds the
+device (within the plan's limit) and answers
 `201 {"id", "name", "token", "wrappedKey"}` instead of setting a cookie.
 `install` says which phone it is: 32 bytes that stay the same when the app is
 deleted and installed again (Android: the SHA-256 of `ccopy phone `, the
@@ -524,11 +526,11 @@ Hello, 世界 👋
 | Field | |
 |---|---|
 | `at` | When it was sent, by the sender's clock, in milliseconds since 1970 (a whole number). |
-| `from` | The sender's name, as `GET /device` gives it; `Web browser` for the web UI. At most 40 characters. |
+| `from` | The sender's name, as `GET /device` gives it; `Web browser` for the web UI. At most 24 characters. |
 | `app` | The sender's `X-Ccopy-App`; empty for the web UI. Readers treat one that isn't 0 to 32 of `a`–`z`, `0`–`9` and `./_+-` as empty. |
 
 The line takes at most 256 bytes, its line break included. Readers drop invisible
-characters from `from`, and what's past 40, and refuse a clip whose line is longer,
+characters from `from`, and what's past 24, and refuse a clip whose line is longer,
 missing, or lacks a field. On the wire:
 
 ```json
@@ -633,7 +635,7 @@ A self-hosted server used directly on the network adds `"c"`.
 | `u` | The server's address, exactly as a browser writes it: `https://` and a host (and port), in lower case, without `:443`, a user name or a trailing dot. Apps refuse any other. |
 | `t` | The device's setup token, swapped for its own on first use. |
 | `k` | The one-time secret, 32 bytes. |
-| `n` | The device's name: at most 40 characters, none of them invisible. |
+| `n` | The device's name: none of its characters invisible. Apps cut a name longer than 24 characters. |
 | `e` | When the setup token lapses if unused, in Unix seconds. |
 | `c` | Never for the Cloud. Only for a self-hosted server, at an address in its own certificate: the SHA-256 of its CA certificate (the DER), 32 bytes. `POST /api/devices` answers with it, as `"ca"`. |
 

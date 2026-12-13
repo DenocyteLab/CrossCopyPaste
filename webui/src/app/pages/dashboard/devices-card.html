@@ -55,7 +55,7 @@
                     [id]="'rename-' + row.device.id"
                     class="field"
                     type="text"
-                    maxlength="40"
+                    maxlength="24"
                     autocomplete="off"
                     [value]="draftName()"
                     (input)="draftName.set($any($event.target).value)"

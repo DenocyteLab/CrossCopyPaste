@@ -72,8 +72,8 @@ func TestStaySignedInWithItsOwnKey(t *testing.T) {
 	}
 }
 
-// A browser says it stays signed in as it signs in (or unlocks right after),
-// not later: a session's cookies alone can't make it last.
+// A browser says it stays signed in as it signs in (or unlocks with the
+// password), not later: a session's cookies alone can't make it last.
 func TestKeepOnlyRightAfterSigningIn(t *testing.T) {
 	e := newEnv(t, 1024, nil)
 	e.setUp()
@@ -86,6 +86,12 @@ func TestKeepOnlyRightAfterSigningIn(t *testing.T) {
 	e.Clock.Advance(store.KeepAfterSignIn)
 	resp, body = keep()
 	relaytest.Expect(t, resp, body, http.StatusConflict)
+	// Unlocking with the password (after a passkey that couldn't) is as good
+	// as signing in: the browser may still stay signed in then.
+	resp, body = e.Web("POST", "/api/key", e.signedChallengeFor(auth.ProofKey, e.key))
+	relaytest.Expect(t, resp, body, http.StatusOK)
+	resp, body = keep()
+	relaytest.Expect(t, resp, body, http.StatusNoContent)
 	resp, body = e.signIn(e.key)
 	relaytest.Expect(t, resp, body, http.StatusOK)
 	e.Clock.Advance(store.KeepAfterSignIn - time.Minute)

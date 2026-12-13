@@ -71,7 +71,7 @@ public struct SetupCode: Equatable, Sendable, Identifiable {
               p.v == 2,
               isServerURL(p.u), let url = URL(string: p.u),
               !p.t.isEmpty, p.e > 0, p.e <= latest,
-              p.n.unicodeScalars.count <= 40, !p.n.unicodeScalars.contains(where: isHidden),
+              !p.n.unicodeScalars.contains(where: isHidden),
               let secret = Base64URL.decode(p.k), secret.count == E2E.keyBytes,
               !link.lowercased().hasPrefix("https:") || link == p.u + "/join"
         else { return nil }
@@ -82,7 +82,8 @@ public struct SetupCode: Equatable, Sendable, Identifiable {
             guard url != CloudAPI.url else { return nil }
             ca = sum
         }
-        return SetupCode(url: url, token: p.t, secret: secret, name: p.n, expires: Date(timeIntervalSince1970: p.e), caSHA256: ca)
+        // A longer name (from a server that allows one) is cut, not refused.
+        return SetupCode(url: url, token: p.t, secret: secret, name: DeviceName.cut(p.n), expires: Date(timeIntervalSince1970: p.e), caSHA256: ca)
     }
 
     /// A code's last second: the year 9999.

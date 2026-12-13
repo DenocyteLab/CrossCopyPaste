@@ -60,6 +60,37 @@ func (l *Limiter) Allow(key string, n int, window time.Duration) bool {
 	return true
 }
 
+// AllowFrom is Allow for where a request came from: n in window for its
+// address (ClientIP), and for IPv6 also twice that for the /56 around it and
+// five times for the /48 (ClientNetworks). One client is often given a /56
+// or a /48 whole, and with it hundreds or thousands of /64s to go through.
+func (l *Limiter) AllowFrom(name string, r *http.Request, n int, window time.Duration) bool {
+	for i, network := range ClientNetworks(r) {
+		if !l.Allow(name+":"+network, n*[]int{1, 2, 5}[i], window) {
+			return false
+		}
+	}
+	return true
+}
+
+// ClientNetworks are the address blocks a request counts against: its
+// address (ClientIP: an IPv4 address, or an IPv6 /64), then for IPv6 the /56
+// and the /48 around it.
+func ClientNetworks(r *http.Request) []string {
+	own := ClientIP(r)
+	p, err := netip.ParsePrefix(own)
+	if err != nil || !p.Addr().Is6() {
+		return []string{own}
+	}
+	out := []string{own}
+	for _, bits := range []int{56, 48} {
+		if wider, err := p.Addr().Prefix(bits); err == nil {
+			out = append(out, wider.String())
+		}
+	}
+	return out
+}
+
 // ClientIP is the address a request came from. An IPv6 address counts as its
 // /64, the least that one client has to itself.
 func ClientIP(r *http.Request) string {

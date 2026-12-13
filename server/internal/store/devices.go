@@ -100,7 +100,9 @@ func (db *DB) AddSignedInDevice(accountID, name string, install []byte, limit in
 			case err == nil:
 				d = again
 				d.SetupExpires = time.Time{}
-				_, err = tx.Exec(`UPDATE devices SET token_hash = ?, setup_hash = NULL, setup_expires = NULL WHERE id = ?`, Hash(token), d.ID)
+				// Signed in again where a setup code was claimed: what that code
+				// left (the key wrapped with its secret) goes now, not never.
+				_, err = tx.Exec(`UPDATE devices SET token_hash = ?, setup_hash = NULL, setup_key = NULL, setup_expires = NULL, claim_hash = NULL WHERE id = ?`, Hash(token), d.ID)
 				return err
 			case !errors.Is(err, ErrNotFound):
 				return err

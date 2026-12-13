@@ -258,6 +258,16 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
     w.on_join(move || on_command(Command::Join));
     w.on_join_cancel(move || on_command(Command::JoinCancel));
     w.on_rename(move |name| on_command(Command::Rename(name.to_string())));
+    // At most a name's length (proto::MAX_NAME characters), as the server keeps
+    // it: what's typed past that is cut at once.
+    let draft = weak.clone();
+    w.on_name_edited(move |text| {
+        if text.chars().count() > crate::proto::MAX_NAME
+            && let Some(w) = draft.upgrade()
+        {
+            w.set_name_draft(text.chars().take(crate::proto::MAX_NAME).collect::<String>().into());
+        }
+    });
     w.on_retry(move || on_command(Command::Retry));
     w.on_set_up_again(move || on_command(Command::SetUpAgain));
     w.on_problem_clicked(move || on_command(Command::ProblemAction));

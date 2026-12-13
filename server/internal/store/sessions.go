@@ -154,6 +154,15 @@ func (db *DB) KeepSession(token string, key ed25519.PublicKey) error {
 	return nil
 }
 
+// SignedInAgain notes that the person proved the password again in this
+// session (the unlock after a passkey that can't): as good as signing in, so
+// the browser may still choose to stay signed in (KeepSession), however long
+// ago the passkey signed it in.
+func (db *DB) SignedInAgain(token string) error {
+	_, err := db.sql.Exec(`UPDATE sessions SET signed_in = ? WHERE hash = ?`, db.now().UnixMilli(), Hash(token))
+	return err
+}
+
 // BrowserKey is the key a browser that stays signed in signs in again with.
 // ErrNotFound if it was signed out, doesn't stay signed in, or was unused
 // for too long.

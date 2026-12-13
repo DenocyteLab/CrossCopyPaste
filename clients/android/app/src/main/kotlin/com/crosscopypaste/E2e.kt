@@ -23,7 +23,6 @@ object E2e {
 
     /** How much that line may take, with the line break after it (the server allows for as much above the plan's clip size). */
     const val MAX_HEADER = 256
-    private const val MAX_NAME = 40
     private val APP = Regex("[a-z0-9./_+-]{0,32}")
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
@@ -94,10 +93,10 @@ object E2e {
         .decode(ByteBuffer.wrap(bytes, from, to - from))
         .toString()
 
-    /** A name without characters that don't show, at most 40 long. */
+    /** A name without characters that don't show, cut as device names are ([DeviceName.cut]). */
     internal fun cleanName(name: String): String {
-        val shown = name.codePoints().filter { !Character.isISOControl(it) && Character.getType(it) != Character.FORMAT.toInt() }.limit(MAX_NAME.toLong()).toArray()
-        return String(shown, 0, shown.size)
+        val shown = name.codePoints().filter { !Character.isISOControl(it) && Character.getType(it) != Character.FORMAT.toInt() }.toArray()
+        return DeviceName.cut(String(shown, 0, shown.size))
     }
 
     /** Characters as people count them, not UTF-16 units. */

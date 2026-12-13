@@ -214,6 +214,9 @@ private struct RenameSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(save)
+                .onChange(of: name) { _, new in
+                    if new.unicodeScalars.count > DeviceName.maxLength { name = DeviceName.cut(new) }
+                }
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Color.brandBad).fixedSize(horizontal: false, vertical: true)
             }

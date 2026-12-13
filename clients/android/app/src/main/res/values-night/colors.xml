@@ -18,6 +18,8 @@
     <color name="snackbar_bg">#F8F2E7</color>
     <color name="snackbar_text">#231E17</color>
     <color name="snackbar_check">#0E7A41</color>
+    <color name="snackbar_detail">#6F6556</color>
+    <color name="snackbar_spinner">#A35C00</color>
     <color name="ok_soft">#12291B</color>
     <color name="divider">#1FFEE27B</color>
     <color name="bad">#FF6B5E</color>

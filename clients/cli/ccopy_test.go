@@ -79,7 +79,7 @@ func TestClipHeaders(t *testing.T) {
 		}
 	}
 	got, err := try(`{"at":1796000000000,"from":"a\u202eb\u0007` + strings.Repeat("c", 60) + `","app":"Bad App"}` + "\nline 1\nline 2")
-	if err != nil || got.From != "ab"+strings.Repeat("c", 38) || got.App != "" || got.Text != "line 1\nline 2" {
+	if err != nil || got.From != "ab"+strings.Repeat("c", maxName-2) || got.App != "" || got.Text != "line 1\nline 2" {
 		t.Errorf("%+v %v", got, err)
 	}
 }
@@ -300,7 +300,7 @@ func TestRejectsWhatIsntASetupCode(t *testing.T) {
 		"", "hello", "ccopy2-", "ccopy2-not base64!", "ccopy1-" + strings.TrimPrefix(code(t, nil), "ccopy2-"),
 		code(t, set("v", 1)), code(t, set("u", "http://insecure.example")), code(t, set("u", "https://h/path")),
 		code(t, set("k", "c2hvcnQ")), code(t, set("t", "")), code(t, set("n", nil)), code(t, set("e", nil)),
-		code(t, set("c", "c2hvcnQ")), code(t, set("c", 1)), code(t, set("e", 1e30)), code(t, set("n", strings.Repeat("x", 41))), code(t, set("n", "a\u202eb")),
+		code(t, set("c", "c2hvcnQ")), code(t, set("c", 1)), code(t, set("e", 1e30)), code(t, set("n", "a\u202eb")),
 		// A certificate of its own for the Cloud, or the Cloud's host at another address.
 		code(t, func(o map[string]any) { o["u"], o["c"] = cloudAddress, b64(make([]byte, 32)) }),
 		code(t, set("u", "https://www.crosscopypaste.com")), code(t, set("u", "https://crosscopypaste.com:8443")),
@@ -309,6 +309,10 @@ func TestRejectsWhatIsntASetupCode(t *testing.T) {
 		if _, err := parseSetupCode(s); err == nil {
 			t.Errorf("accepted %q", s)
 		}
+	}
+	// A long name (from a server that allows one) is cut, not refused.
+	if sc, err := parseSetupCode(code(t, set("n", strings.Repeat("x", 41)))); err != nil || sc.Name != strings.Repeat("x", maxName) {
+		t.Errorf("a long name: %q %v", sc.Name, err)
 	}
 }
 

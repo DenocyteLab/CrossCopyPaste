@@ -101,11 +101,12 @@ describe('device codes', () => {
       encode({ ...good, c: 'c2hvcnQ' }),
       encode({ ...good, c: 1 }),
       encode({ ...good, e: 1e30 }),
-      encode({ ...good, n: 'x'.repeat(41) }),
       encode({ ...good, n: 'a\u202eb' }),
       encode({ ...good, u: 'https://crosscopypaste.com', c: code.secret }),
     ]) {
       expect(decodeDeviceCode(bad), bad).toBeNull();
     }
+    // A long name (from a server that allows one) is cut, not refused.
+    expect(decodeDeviceCode(encode({ ...good, n: 'x'.repeat(41) }))?.name).toBe('x'.repeat(24));
   });
 });

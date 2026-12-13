@@ -33,7 +33,6 @@ class SetupCode(
 
         /** A setup code's last second: the year 9999. */
         private const val LATEST = 253_402_300_799.0
-        private const val MAX_NAME = 40
 
         /**
          * Whether [s] is a server's address exactly as a browser writes it:
@@ -79,12 +78,13 @@ class SetupCode(
                 val expires = o.get("e")
                 if (!isServerUrl(url) || ServerClient.normalizeUrl(url) != url) return null
                 if (token.isBlank() || expires !is Number || !(expires.toDouble() > 0 && expires.toDouble() <= LATEST)) return null
-                if (name.codePointCount(0, name.length) > MAX_NAME || name.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+                if (name.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
                 if (secret.size != E2e.KEY_BYTES) return null
                 val ca = if (o.has("c")) E2e.unb64(o.getString("c")).also { if (it.size != 32) return null } else null
                 // The Cloud's certificate is a public one.
                 if (ca != null && url == CloudApi.CLOUD_URL) return null
-                SetupCode(url, token, secret, name, expires.toLong() * 1000, ca)
+                // A longer name is cut, as the server cuts it, not refused.
+                SetupCode(url, token, secret, DeviceName.cut(name), expires.toLong() * 1000, ca)
             } catch (e: JSONException) {
                 null
             } catch (e: IllegalArgumentException) {

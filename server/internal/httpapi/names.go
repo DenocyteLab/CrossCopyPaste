@@ -6,14 +6,13 @@ package httpapi
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	MaxNameLen = 40
+	MaxNameLen = 24 // fits every app's one-line rows; a longer name is cut
 	maxAppLen  = 32
 	MaxHostLen = 260 // a DNS name, a port and brackets
 )
@@ -24,7 +23,8 @@ type NameError string
 func (e NameError) Error() string { return string(e) }
 
 // CleanName tidies a device name: no control characters, no runs of spaces,
-// 1 to MaxNameLen characters.
+// 1 to MaxNameLen characters. A longer one is cut, not refused, so a
+// computer with a long name (which the apps send as it is) still signs in.
 func CleanName(s string) (string, error) {
 	var b strings.Builder
 	space := false
@@ -43,11 +43,11 @@ func CleanName(s string) (string, error) {
 		b.WriteRune(r)
 	}
 	name := b.String()
-	switch n := utf8.RuneCountInString(name); {
-	case n == 0:
+	if utf8.RuneCountInString(name) > MaxNameLen {
+		name = strings.TrimRight(string([]rune(name)[:MaxNameLen]), " ")
+	}
+	if name == "" {
 		return "", NameError("give the device a name")
-	case n > MaxNameLen:
-		return "", NameError(fmt.Sprintf("the name is too long (max %d characters)", MaxNameLen))
 	}
 	return name, nil
 }

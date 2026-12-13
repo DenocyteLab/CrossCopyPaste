@@ -11,6 +11,15 @@ const phoneQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 64
 export const phoneSized = signal(phoneQuery?.matches ?? false);
 phoneQuery?.addEventListener?.('change', (e) => phoneSized.set(e.matches));
 
+/** How long a device's name may be, in characters (code points, as the server counts them). */
+export const MAX_NAME = 24;
+
+/** A name cut to MAX_NAME, without the spaces a cut can leave at its end: never refused (the server cuts too). */
+export function cutName(s: string): string {
+  const points = [...s];
+  return points.length <= MAX_NAME ? s : points.slice(0, MAX_NAME).join('').trimEnd();
+}
+
 export function chars(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'character' : 'characters'}`;
 }

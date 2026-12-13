@@ -2,7 +2,7 @@
 #   docker build -f clients/windows/Dockerfile -o dist .
 # Produces dist/crosscopypaste.exe (portable), dist/CrossCopyPaste-Setup-<version>.exe
 # and dist/licenses.txt (the licenses of the crates in them).
-FROM rust:1-slim-trixie AS build
+FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 pkg-config libfontconfig-dev \
  && rm -rf /var/lib/apt/lists/* \
@@ -30,7 +30,7 @@ RUN cargo test --locked --quiet \
  && cargo run --locked --quiet --example load_config -- target/x86_64-pc-windows-gnu/release/crosscopypaste.exe \
  && cp "$(find target/x86_64-pc-windows-gnu/release/build -name setup.ico | head -1)" setup.ico
 
-FROM debian:trixie-slim AS installer
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS installer
 RUN apt-get update && apt-get install -y --no-install-recommends nsis && rm -rf /var/lib/apt/lists/*
 WORKDIR /work
 COPY --from=build /src/target/x86_64-pc-windows-gnu/release/crosscopypaste.exe /src/setup.ico /src/Cargo.toml /src/notices.txt ./
@@ -61,7 +61,7 @@ COPY --from=build /licenses/ /
 
 # Known vulnerabilities in the crates (RustSec's database), as a check:
 #   docker build -f clients/windows/Dockerfile --target audit .
-FROM rust:1-slim-trixie AS audit
+FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS audit
 RUN cargo install cargo-audit --locked --version 0.23.0 --quiet
 WORKDIR /src
 COPY clients/windows/Cargo.toml clients/windows/Cargo.lock ./

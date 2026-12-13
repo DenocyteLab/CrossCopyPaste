@@ -37,6 +37,13 @@ class SetupCodeTest {
         }
     }
 
+    /** A name over 24 characters is cut, as the server cuts it: the code still works. */
+    @Test
+    fun aLongName_isCut() {
+        assertEquals("Ana’s very long phone na", SetupCode.parse(encode(good().put("n", "Ana’s very long phone name, and more")))!!.name)
+        assertEquals("x".repeat(24), SetupCode.parse(encode(good().put("n", "x".repeat(41))))!!.name)
+    }
+
     @Test
     fun carriesTheServersOwnCertificate() {
         assertNull(SetupCode.parse(encode(good()))!!.caSha256)
@@ -93,7 +100,6 @@ class SetupCodeTest {
             encode(good().put("c", "c2hvcnQ")),
             encode(good().put("e", 1e30)),
             encode(good().put("e", -1)),
-            encode(good().put("n", "x".repeat(41))),
             encode(good().put("n", "a\u202eb")),
             encode(good().put("u", CloudApi.CLOUD_URL).put("c", key)), // the Cloud's certificate is a public one
             // Another spelling of the Cloud's address, with a certificate of its own or not.

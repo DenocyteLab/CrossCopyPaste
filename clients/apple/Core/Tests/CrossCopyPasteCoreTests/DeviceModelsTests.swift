@@ -22,10 +22,22 @@ final class DeviceModelsTests: XCTestCase {
             let kind = code.hasPrefix("iPhone") ? "iPhone" : "iPad"
             XCTAssertNotNil(code.range(of: #"^(iPhone|iPad)\d+,\d+$"#, options: .regularExpression), code)
             XCTAssertTrue(name.hasPrefix(kind), "\(code): \(name)")
-            // The server takes names of up to 40 characters.
-            XCTAssertLessThanOrEqual(name.count, 40, name)
+            // Short enough not to be cut (DeviceName).
+            XCTAssertLessThanOrEqual(name.unicodeScalars.count, DeviceName.maxLength, name)
             XCTAssertEqual(name.trimmingCharacters(in: .whitespaces), name)
             XCTAssertFalse(name.contains("generation") || name.contains("-inch"), name)
         }
+    }
+}
+
+/// Device names longer than 24 characters are cut, never split inside a
+/// character's code points beyond the limit, and without a space at the end.
+final class DeviceNameTests: XCTestCase {
+    func testCut() {
+        XCTAssertEqual(DeviceName.cut("Pixel 9"), "Pixel 9")
+        XCTAssertEqual(DeviceName.cut(String(repeating: "x", count: 24)), String(repeating: "x", count: 24))
+        XCTAssertEqual(DeviceName.cut("build-runner-eu-central-1-production-04"), "build-runner-eu-central-")
+        XCTAssertEqual(DeviceName.cut(String(repeating: "x", count: 23) + " tail"), String(repeating: "x", count: 23))
+        XCTAssertEqual(DeviceName.cut(String(repeating: "é", count: 30)).unicodeScalars.count, 24)
     }
 }

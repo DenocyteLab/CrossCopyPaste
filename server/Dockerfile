@@ -2,7 +2,7 @@
 # Build from the repository root:  docker build -f server/Dockerfile -t crosscopypaste .
 
 # The web UI (webui/), built once for every platform.
-FROM --platform=$BUILDPLATFORM node:26-alpine AS webui
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS webui
 ENV NG_CLI_ANALYTICS=false npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
 WORKDIR /webui
 COPY webui/package.json webui/package-lock.json ./
@@ -10,7 +10,7 @@ RUN npm ci
 COPY webui/ ./
 RUN npx ng build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 # The apps the release has ("windows,macos,android,cli"), for their update

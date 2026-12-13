@@ -687,10 +687,11 @@ class CloudActivity : Activity() {
         private const val RESEND_WAIT = 60_000L
         private val CODE_BOXES = listOf(R.id.code_0, R.id.code_1, R.id.code_2, R.id.code_3, R.id.code_4, R.id.code_5)
 
-        /** This phone's name for the device list: the name set in Android's settings, or its model. */
-        private fun deviceName(context: Context): String =
+        /** This phone's name for the device list: the name set in Android's settings, or its model, cut to a device name's length. */
+        private fun deviceName(context: Context): String = DeviceName.cut(
             SystemSettings.Global.getString(context.contentResolver, SystemSettings.Global.DEVICE_NAME)?.trim()?.takeIf { it.isNotEmpty() }
-                ?: Build.MODEL.ifEmpty { "Android phone" }
+                ?: Build.MODEL.ifEmpty { "Android phone" },
+        )
 
         private fun thisPhone(context: Context) = NewDevice(deviceName(context), phoneId(context, CloudApi.CLOUD_URL))
     }

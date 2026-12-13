@@ -161,13 +161,15 @@ final class SetupCodeTests: XCTestCase {
             "ccopy1-" + encode(good).dropFirst(7),
             with("v", 1), with("u", "http://insecure.example"), with("u", "https://h/path"),
             with("k", "c2hvcnQ"), with("e", "soon"), with("t", ""), with("n", nil), with("c", "c2hvcnQ"),
-            with("e", -1), with("n", String(repeating: "x", count: 41)), with("n", "a\u{202e}b"),
+            with("e", -1), with("n", "a\u{202e}b"),
             encode(good.merging(["u": "https://crosscopypaste.com", "c": good["k"]!]) { $1 }),
             // Not the Cloud's own address, but its name: refused, not taken for a server of your own.
             with("u", "https://www.crosscopypaste.com"), with("u", "https://crosscopypaste.com:8443"),
         ] {
             XCTAssertNil(SetupCode.parse(bad), bad ?? "nil")
         }
+        // A long name (from a server that allows one) is cut, not refused.
+        XCTAssertEqual(SetupCode.parse(with("n", String(repeating: "x", count: 41)))?.name, String(repeating: "x", count: 24))
     }
 }
 

@@ -1903,7 +1903,9 @@ impl App {
             }
             Command::JoinCancel => self.cancel_join(),
             Command::Rename(name) => {
-                if !name.trim().is_empty() && name.trim() != self.device_name {
+                // As the server keeps it: cut to a name's length.
+                let name = proto::clean_name(name.trim());
+                if !name.is_empty() && name != self.device_name {
                     self.start(Job::Rename(name));
                 } else {
                     window::rename_done();
@@ -2938,14 +2940,14 @@ fn this_pc(dir: &Path) -> NewDevice {
 }
 
 /// This PC's name in the account's device list: its computer name, unless
-/// Windows made that up ("DESKTOP-4F2K1Q8").
+/// Windows made that up ("DESKTOP-4F2K1Q8"), cut to a name's length.
 fn device_name() -> String {
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
     let upper = name.to_ascii_uppercase();
     if name.is_empty() || upper.starts_with("DESKTOP-") || upper.starts_with("LAPTOP-") || upper.starts_with("WIN-") {
         "Windows PC".into()
     } else {
-        name
+        proto::clean_name(&name)
     }
 }
 

@@ -84,9 +84,12 @@ fn decrypt(iv: &str, data: &str, key: &[u8]) -> Option<Opened> {
     Some(Opened { header, text: String::from_utf8(plain[end + 1..].to_vec()).ok()? })
 }
 
-/// A name without characters that don't show, at most 40 long.
+/// A device's name without characters that don't show, cut after
+/// `MAX_NAME` characters (whole ones: never in the middle of one), and
+/// without the spaces the cut leaves at its end.
 pub fn clean_name(name: &str) -> String {
-    name.chars().filter(|&c| !hidden(c)).take(MAX_NAME).collect()
+    let cut: String = name.chars().filter(|&c| !hidden(c)).take(MAX_NAME).collect();
+    cut.trim_end().to_string()
 }
 
 /// Characters as people count them (Unicode code points), as the other apps do.
@@ -174,14 +177,14 @@ impl SetupCode {
                     && !p.t.is_empty()
                     && p.e > 0.0
                     && p.e <= LATEST
-                    && p.n.chars().count() <= MAX_NAME
                     && !p.n.chars().any(hidden)
                     // The Cloud's certificate is a public one.
                     && (ca_sha256.is_none() || p.u != crate::cloud::CLOUD_URL)
                     // A link to one server with a code for another: somebody put it together.
                     && (!link.to_ascii_lowercase().starts_with("https:") || link == format!("{}/join", p.u)) =>
             {
-                Ok(SetupCode { url: p.u, token: p.t, secret, name: p.n, expires: time(p.e as u64), ca_sha256 })
+                // A longer name (from a server that still allows one) is cut, as the server does.
+                Ok(SetupCode { url: p.u, token: p.t, secret, name: clean_name(&p.n), expires: time(p.e as u64), ca_sha256 })
             }
             _ => Err(bad()),
         }
@@ -200,7 +203,9 @@ impl SetupCode {
 
 /// A setup code's last second: the year 9999.
 const LATEST: f64 = 253_402_300_799.0;
-const MAX_NAME: usize = 40;
+/// The most characters a device's name has: a longer one is cut, as the
+/// server cuts it, rather than refused.
+pub const MAX_NAME: usize = 24;
 
 /// Whether `s` is a server's address exactly as a browser writes it:
 /// `https://host[:port]`, in lower case, and nothing that could make it read as
@@ -379,7 +384,22 @@ mod tests {
             assert_eq!(try_open(bad), Err(ClipError::Decrypt), "{bad}");
         }
         let got = try_open(&format!("{{\"at\":1,\"from\":\"a\\u202eb\\u0007{}\",\"app\":\"Bad App\"}}\nline 1\nline 2", "c".repeat(60))).unwrap();
-        assert_eq!(got, Opened { header: Header { at: 1, from: format!("ab{}", "c".repeat(38)), app: String::new() }, text: "line 1\nline 2".into() });
+        assert_eq!(got, Opened { header: Header { at: 1, from: format!("ab{}", "c".repeat(22)), app: String::new() }, text: "line 1\nline 2".into() });
+    }
+
+    /// Names are cut after 24 characters, whole ones, without the spaces the
+    /// cut leaves at the end.
+    #[test]
+    fn names_are_cut() {
+        assert_eq!(clean_name("Work laptop"), "Work laptop");
+        assert_eq!(clean_name(&"x".repeat(24)), "x".repeat(24));
+        assert_eq!(clean_name(&"x".repeat(41)), "x".repeat(24));
+        assert_eq!(clean_name(&"é".repeat(30)), "é".repeat(24), "characters, not bytes");
+        assert_eq!(clean_name(&"🖥️".repeat(20)).chars().count(), 24);
+        assert_eq!(clean_name("Ana's very long laptop name here"), "Ana's very long laptop n");
+        assert_eq!(clean_name("The office desktop       by the window"), "The office desktop", "spaces before the cut");
+        assert_eq!(clean_name("Ana\u{202e}'s PC "), "Ana's PC");
+        assert_eq!(MAX_NAME, 24);
     }
 
     #[test]
@@ -438,6 +458,14 @@ mod tests {
         assert_eq!(time(u64::MAX), UNIX_EPOCH);
     }
 
+    /// A code with a longer name (from a server that still allows one) works:
+    /// the name is cut.
+    #[test]
+    fn long_names_in_setup_codes_are_cut() {
+        let s = SetupCode::parse(&code(|v| v["n"] = "The long name of this office desktop".into())).unwrap();
+        assert_eq!(s.name, "The long name of this of");
+    }
+
     #[test]
     fn carries_the_servers_own_certificate() {
         assert!(SetupCode::parse(&code(|_| {})).unwrap().ca_sha256.is_none());
@@ -460,7 +488,6 @@ mod tests {
             code(|v| v["t"] = "".into()),
             code(|v| v["c"] = "c2hvcnQ".into()),
             code(|v| v["e"] = 1e30.into()),
-            code(|v| v["n"] = "x".repeat(41).into()),
             code(|v| v["n"] = "a\u{202e}b".into()),
             code(|v| {
                 v["c"] = v["k"].clone();

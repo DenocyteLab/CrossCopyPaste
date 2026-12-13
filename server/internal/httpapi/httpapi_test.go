@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -41,6 +42,44 @@ func TestClientIP(t *testing.T) {
 		if got := ClientIP(r); got != want {
 			t.Errorf("%s: %q, want %q", addr, got, want)
 		}
+	}
+}
+
+// Rotating through the /64s of one /56 or /48 doesn't get past the limits:
+// each wider block has its own, larger one. IPv4 counts as before.
+func TestAllowFrom(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	l := NewLimiter(func() time.Time { return now })
+	from := func(addr string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = addr
+		return r
+	}
+	if got := ClientNetworks(from("[2001:db8:1:2:3:4:5:6]:1")); len(got) != 3 || got[1] != "2001:db8:1::/56" || got[2] != "2001:db8:1::/48" {
+		t.Fatalf("networks: %v", got)
+	}
+	if got := ClientNetworks(from("203.0.113.7:1")); len(got) != 1 || got[0] != "203.0.113.7" {
+		t.Fatalf("IPv4: %v", got)
+	}
+	// One request each from many /64s of one /56: 2 × 2 allowed, then not.
+	count := func(addr func(i int) string) (allowed int) {
+		for i := range 40 {
+			if l.AllowFrom("x", from(addr(i)), 2, time.Minute) {
+				allowed++
+			}
+		}
+		return allowed
+	}
+	if got := count(func(i int) string { return fmt.Sprintf("[2001:db8:5:%x::1]:1", i) }); got != 4 {
+		t.Errorf("from one /56: %d allowed, want 4", got)
+	}
+	// From many /56s of one /48: 5 × 2.
+	if got := count(func(i int) string { return fmt.Sprintf("[2001:db8:1:%x::1]:1", i<<8) }); got != 10 {
+		t.Errorf("from one /48: %d allowed, want 10", got)
+	}
+	// Another /48, and IPv4, are counted apart.
+	if !l.AllowFrom("x", from("[2001:db8:2::1]:1"), 2, time.Minute) || !l.AllowFrom("x", from("203.0.113.7:1"), 2, time.Minute) {
+		t.Error("another network was refused")
 	}
 }
 

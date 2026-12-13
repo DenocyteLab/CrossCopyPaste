@@ -461,7 +461,9 @@ func (s *Server) caCert(w http.ResponseWriter, r *http.Request) {
 // logPath is a path as it's logged: one that could pass for something else in
 // the log, such as a line of its own, is quoted.
 func logPath(p string) string {
-	if strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsGraphic(r) || r == utf8.RuneError }) {
+	// Quoted when it holds a space too: words of its own after the method
+	// could pass for more of the line (account=…, count=…).
+	if strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsGraphic(r) || unicode.IsSpace(r) || r == utf8.RuneError }) {
 		return strconv.QuoteToASCII(p)
 	}
 	return p
@@ -521,8 +523,20 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			// what a request was, not who sent it.
 			who = ""
 		}
-		s.logf("%s%s %s -> %d (%s%s)", who, r.Method, logPath(r.URL.Path), rec.status, time.Since(start).Round(time.Millisecond), more)
+		s.logf("%s%s %s -> %d (%s%s)", who, logMethod(r.Method), logPath(r.URL.Path), rec.status, time.Since(start).Round(time.Millisecond), more)
 	})
+}
+
+// logMethod is a request's method for the log: HTTP's own, or OTHER. Go
+// takes any word as a method, and on a shared server a request line starts
+// with it: "problem" would make the line read as a problem line (the Cloud's
+// Issues page).
+func logMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return m
+	}
+	return "OTHER"
 }
 
 func clientHost(r *http.Request) string {

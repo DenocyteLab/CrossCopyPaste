@@ -580,40 +580,38 @@ class MainActivity : Activity() {
 
     /** What went wrong, and a button to do something about it where there is one. */
     fun showProblem(outcome: Clips.Outcome) {
-        val e = outcome.error
-        // The messages start with the problem itself, which is already the title here.
-        val detail = outcome.message.substringAfter(". ", outcome.message)
-        when (e?.kind) {
+        val (title, detail) = Clips.problemWords(this, outcome)
+        when (outcome.error?.kind) {
             AppException.Kind.UNREACHABLE ->
-                status.show(getString(R.string.status_unreachable, settings.host), Tone.SETUP, detail, R.string.action_try_again, ::check)
+                status.show(title, Tone.SETUP, detail, R.string.action_try_again, ::check)
             AppException.Kind.REVOKED ->
                 if (settings.isCloud) {
-                    status.show(getString(R.string.status_signed_out), Tone.PROBLEM, detail, R.string.sign_in) {
+                    status.show(title, Tone.PROBLEM, detail, R.string.sign_in) {
                         forgetThisPhone()
                         openCloud(CloudActivity.MODE_SIGN_IN)
                     }
                 } else {
-                    status.show(getString(R.string.status_removed), Tone.PROBLEM, detail, R.string.action_set_up_again) {
+                    status.show(title, Tone.PROBLEM, detail, R.string.action_set_up_again) {
                         settingUpAgain = true
                         render()
                     }
                 }
             AppException.Kind.UNTRUSTED ->
-                status.show(getString(R.string.status_untrusted), Tone.PROBLEM, detail, R.string.action_set_up_again) {
+                status.show(title, Tone.PROBLEM, detail, R.string.action_set_up_again) {
                     settingUpAgain = true
                     render()
                 }
             AppException.Kind.DECRYPT ->
-                status.show(getString(R.string.status_decrypt), Tone.SETUP, detail)
+                status.show(title, Tone.SETUP, detail)
             AppException.Kind.TOO_OLD -> {
-                status.show(getString(R.string.status_too_old), Tone.PROBLEM, outcome.message, R.string.action_update, ::openUpdatePage)
+                status.show(title, Tone.PROBLEM, detail, R.string.action_update, ::openUpdatePage)
                 // Which version the server offers, for where Download update goes: asked at once, and once until it's no longer too old.
                 if (!tooOldAsked) {
                     tooOldAsked = true
                     checkForUpdate(now = true)
                 }
             }
-            else -> status.show(outcome.message, Tone.PROBLEM)
+            else -> status.show(title, Tone.PROBLEM)
         }
     }
 
@@ -675,7 +673,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveRename() {
-        val name = nameInput.text.toString().trim()
+        val name = DeviceName.cut(nameInput.text.toString().trim())
         if (name.isEmpty() || name == settings.deviceName) return endRename()
         renameSave.isEnabled = false
         withLocalNetwork {

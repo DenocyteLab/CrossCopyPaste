@@ -2,7 +2,7 @@
 # From the repo root:
 #   docker build -f clients/cli/Dockerfile -o dist .
 # Produces dist/ccopy-linux-amd64, ccopy-linux-arm64, ccopy-macos-arm64, ccopy-macos-amd64.
-FROM golang:1.27-alpine AS build
+FROM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 WORKDIR /src
 COPY clients/cli/ .
 ENV CGO_ENABLED=0 GOFLAGS=-buildvcs=false

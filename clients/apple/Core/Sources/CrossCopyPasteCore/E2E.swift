@@ -80,13 +80,13 @@ public enum E2E {
         return opened
     }
 
-    /// A name without characters that don't show, at most 40 long.
+    /// A name without characters that don't show, cut to DeviceName.maxLength.
     static func cleanName(_ name: String) -> String {
         var shown = String.UnicodeScalarView()
         shown.append(contentsOf: name.unicodeScalars.lazy.filter {
             $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
-        }.prefix(40))
-        return String(shown)
+        })
+        return DeviceName.cut(String(shown))
     }
 
     /// Characters as people count them (Unicode code points), as the other apps do.

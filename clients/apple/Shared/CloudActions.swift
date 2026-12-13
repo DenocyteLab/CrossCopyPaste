@@ -22,7 +22,8 @@ enum CloudActions {
         #else
         let name = Host.current().localizedName ?? ""
         #endif
-        return name.isEmpty ? ThisDevice.name : name
+        // A Mac's own name can be long: the server would cut it anyway.
+        return name.isEmpty ? ThisDevice.name : DeviceName.cut(name)
     }
 
     /// Signs this device in as one of the account's devices, and saves it.

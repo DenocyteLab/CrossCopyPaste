@@ -601,3 +601,31 @@ func TestEarlierBuildsDatabaseIsRefused(t *testing.T) {
 
 // claimA is the value one app claims setup codes with.
 var claimA = []byte("the app's own value, 32 bytes...")
+
+// A phone that claimed a setup code, and then (its app stopped before its
+// first request) signs in with the password, takes that place: and the key
+// the code wrapped goes, not stays for good (docs/protocol.md: ten minutes at
+// most).
+func TestSignedInAfterAClaimForgetsTheSetupKey(t *testing.T) {
+	db, _, _ := open(t)
+	a := account(t, db)
+	phone := []byte("phone")
+	d, setup, err := db.AddDevice(a.ID, "Pixel", []byte("wrapped with the code"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.ClaimDevice(setup, claimA, nil, func(string) []byte { return phone }); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := db.AddSignedInDevice(a.ID, "Pixel 9", phone, 100)
+	if err != nil || again.ID != d.ID {
+		t.Fatalf("signing in: %+v %v", again, err)
+	}
+	var key, claim []byte
+	if err := db.sql.QueryRow(`SELECT setup_key, claim_hash FROM devices WHERE id = ?`, d.ID).Scan(&key, &claim); err != nil {
+		t.Fatal(err)
+	}
+	if key != nil || claim != nil {
+		t.Errorf("left: setup_key %q, claim_hash %x", key, claim)
+	}
+}

@@ -276,7 +276,7 @@ describe('a clip', () => {
       `{"at":1,"from":"a\\u202eb\\u0007${'c'.repeat(60)}","app":"Bad App"}\nline 1\nline 2`,
     );
     const opened = await decryptClip(content, iv, data, Infinity);
-    expect(opened.from).toBe('ab' + 'c'.repeat(38));
+    expect(opened.from).toBe('ab' + 'c'.repeat(22));
     expect(opened.app).toBe('');
     expect(opened.text).toBe('line 1\nline 2');
   });

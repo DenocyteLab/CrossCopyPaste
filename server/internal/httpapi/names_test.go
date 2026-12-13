@@ -13,12 +13,18 @@ func TestCleanName(t *testing.T) {
 		"bell\x07":                      "bell",
 		"Küche 🍳":                       "Küche 🍳",
 		strings.Repeat("x", MaxNameLen): strings.Repeat("x", MaxNameLen),
+		// Longer: cut, without a space at the end.
+		strings.Repeat("x", MaxNameLen+5):           strings.Repeat("x", MaxNameLen),
+		"build-runner-eu-central-1-production-04":   "build-runner-eu-central-",
+		"Ana’s MacBook Pro 16-inch (2023) Work":     "Ana’s MacBook Pro 16-inc",
+		strings.Repeat("x", MaxNameLen-1) + " tail": strings.Repeat("x", MaxNameLen-1),
+		strings.Repeat("é", MaxNameLen) + "🍳":       strings.Repeat("é", MaxNameLen),
 	} {
 		if got, err := CleanName(in); err != nil || got != want {
 			t.Errorf("CleanName(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "   ", "\x00\x01", strings.Repeat("x", MaxNameLen+1)} {
+	for _, in := range []string{"", "   ", "\x00\x01"} {
 		if _, err := CleanName(in); err == nil {
 			t.Errorf("CleanName(%q) should fail", in)
 		}

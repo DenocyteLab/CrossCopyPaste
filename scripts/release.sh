@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Releases the apps in one go: sets the version everywhere, commits and tags
+# Releases the apps in one go: sets the version everywhere, pins the build
+# images to their newest (scripts/bump-images.sh), commits and tags
 # it, pushes, waits for GitHub's Release run, publishes it (with your release
 # token from ~/.config/ccopy/release-token, or asked for; signed with the
 # release key on this computer), and builds the next Google Play file.
@@ -67,6 +68,9 @@ fi
 CCOPY_PUBLIC_CHECK_REQUIRED=yes scripts/check-public.sh
 
 step "Set the version to $v" scripts/bump-version.sh "$v"
+# The build images, pinned to what their tags are now: the base images' own
+# fixes come in, and the release's commit says which images it was built on.
+step "Pin the build images to their newest" scripts/bump-images.sh
 step "Commit and tag it" sh -c "git commit -qam 'Release $tag' && git tag '$tag'"
 step "Push it" git push origin master "$tag"
 

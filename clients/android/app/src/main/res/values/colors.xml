@@ -24,6 +24,11 @@
     <color name="snackbar_bg">#2A2117</color>
     <color name="snackbar_text">#F8F2E7</color>
     <color name="snackbar_check">#18A058</color>
+    <!-- The send card (a snackbar over another app): the other theme's grey, spinner and red, as the card is. -->
+    <color name="snackbar_detail">#ADA291</color>
+    <color name="snackbar_spinner">#FFC04D</color>
+    <!-- The same in both: white reads on it, and it stands out on either card. -->
+    <color name="snackbar_alert">#D93A2B</color>
     <color name="ink_soft">#B3383838</color>
     <color name="chip_bg">#FFF1C9</color>
     <color name="ok">#18A058</color>

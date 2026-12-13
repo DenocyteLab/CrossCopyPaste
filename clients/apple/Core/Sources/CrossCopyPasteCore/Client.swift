@@ -20,6 +20,23 @@ public enum ThisDevice {
     #endif
 }
 
+/// Device names: at most 24 characters (Unicode code points, as the server
+/// counts them), so they fit every app's one-line rows. A longer one is cut,
+/// never refused: the server does the same.
+public enum DeviceName {
+    public static let maxLength = 24
+
+    /// `name` cut to maxLength, without the spaces a cut can leave at its end.
+    public static func cut(_ name: String) -> String {
+        guard name.unicodeScalars.count > maxLength else { return name }
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: name.unicodeScalars.prefix(maxLength))
+        var cut = String(kept)
+        while cut.last?.isWhitespace == true { cut.removeLast() }
+        return cut
+    }
+}
+
 /// A problem worth showing as-is. The kind decides what the app offers to do.
 public enum AppError: Error, Equatable, LocalizedError {
     /// No connection to the server.

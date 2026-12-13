@@ -127,10 +127,23 @@ func open(iv, data string, key []byte, now time.Time, maxAge time.Duration) (ope
 
 var clipApp = regexp.MustCompile(`^[a-z0-9./_+-]{0,32}$`)
 
-// cleanName is a name without characters that don't show, at most 40 long.
+// maxName is how long a device's name may be, in characters: a longer one
+// is cut, never refused (the server does the same).
+const maxName = 24
+
+// cleanName is a name without characters that don't show, cut to maxName.
 func cleanName(s string) string {
-	r := []rune(printable(s))
-	return string(r[:min(len(r), 40)])
+	return cutName(printable(s))
+}
+
+// cutName cuts a name to maxName characters, without the spaces a cut can
+// leave at its end.
+func cutName(s string) string {
+	r := []rune(s)
+	if len(r) <= maxName {
+		return s
+	}
+	return strings.TrimRight(string(r[:maxName]), " ")
 }
 
 // printable is text from a server without the characters that don't show:
@@ -188,7 +201,7 @@ func parseSetupCode(text string) (setupCode, error) {
 		C *string `json:"c"`
 	}
 	if json.Unmarshal(js, &p) != nil || p.V != 2 || !isServerURL(p.U) || p.T == "" || p.N == nil || !(p.E > 0 && p.E <= latestCode) ||
-		utf8.RuneCountInString(*p.N) > 40 || strings.ContainsFunc(*p.N, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		strings.ContainsFunc(*p.N, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		return setupCode{}, bad
 	}
 	secret, err := unb64(p.K)
@@ -202,7 +215,8 @@ func parseSetupCode(text string) (setupCode, error) {
 			return setupCode{}, bad
 		}
 	}
-	return setupCode{URL: p.U, Token: p.T, Secret: secret, Name: *p.N, Expires: time.Unix(int64(p.E), 0), CA: ca}, nil
+	// A longer name (from a server that allows one) is cut, not refused.
+	return setupCode{URL: p.U, Token: p.T, Secret: secret, Name: cutName(*p.N), Expires: time.Unix(int64(p.E), 0), CA: ca}, nil
 }
 
 // latestCode is a setup code's last second: the year 9999.

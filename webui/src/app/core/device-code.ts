@@ -1,4 +1,5 @@
 import { fromBase64Url, toBase64Url, utf8 } from './bytes';
+import { cutName } from './format';
 
 /**
  * What a new device needs to join: the server address, a one-time token, a
@@ -77,7 +78,6 @@ export function decodeDeviceCode(text: string): DeviceCode | null {
       typeof o.k !== 'string' ||
       fromBase64Url(o.k).length !== 32 ||
       typeof o.n !== 'string' ||
-      [...o.n].length > 40 ||
       /[\p{Cc}\p{Cf}]/u.test(o.n) ||
       typeof o.e !== 'number' ||
       !(o.e > 0 && o.e <= LATEST) ||
@@ -87,7 +87,8 @@ export function decodeDeviceCode(text: string): DeviceCode | null {
     ) {
       return null;
     }
-    const code: DeviceCode = { url: o.u, token: o.t, secret: o.k, name: o.n, expires: o.e * 1000 };
+    // A longer name (from a server that allows one) is cut, not refused.
+    const code: DeviceCode = { url: o.u, token: o.t, secret: o.k, name: cutName(o.n), expires: o.e * 1000 };
     if (o.c !== undefined) code.ca = o.c;
     return code;
   } catch {

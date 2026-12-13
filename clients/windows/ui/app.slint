@@ -1630,6 +1630,8 @@ export component AppWindow inherits Window {
     in-out property <bool> renaming;
     in-out property <string> name-draft;
     callback rename(string);
+    // Typed in the name box: a name longer than a name may be is cut.
+    callback name-edited(string);
     in property <bool> has-last;
     in property <bool> last-sent;
     in property <string> last-name;
@@ -2787,6 +2789,7 @@ export component AppWindow inherits Window {
                                             vertical-alignment: center;
                                             accessible-label: "Name";
                                             init => { self.focus(); self.select-all(); }
+                                            edited => { root.name-edited(self.text); }
                                             accepted => { root.rename(root.name-draft); }
                                             key-pressed(e) => {
                                                 if e.text == Key.Escape { root.renaming = false; return accept; }

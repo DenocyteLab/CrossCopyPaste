@@ -131,6 +131,26 @@ object Clips {
         }
     }
 
+    /**
+     * A problem as the app words it: a title, and a line of detail where there
+     * is one, as the home screen's status card and the send card show it. The
+     * messages start with the problem itself, which the title already says,
+     * so the detail is what follows. Others are a title alone.
+     */
+    fun problemWords(context: Context, outcome: Outcome): Pair<String, String?> {
+        val settings = Settings(context)
+        val title = when (outcome.error?.kind) {
+            AppException.Kind.UNREACHABLE -> context.getString(R.string.status_unreachable, settings.host)
+            AppException.Kind.REVOKED -> context.getString(if (settings.isCloud) R.string.status_signed_out else R.string.status_removed)
+            AppException.Kind.UNTRUSTED -> context.getString(R.string.status_untrusted)
+            AppException.Kind.DECRYPT -> context.getString(R.string.status_decrypt)
+            // "Update Cross Copy Paste", and why: the whole message.
+            AppException.Kind.TOO_OLD -> return context.getString(R.string.status_too_old) to outcome.message
+            else -> return outcome.message to null
+        }
+        return title to outcome.message.substringAfter(". ", outcome.message)
+    }
+
     fun toast(context: Context, msg: String) {
         Toast.makeText(context.applicationContext, msg, if (msg.length > 60) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }

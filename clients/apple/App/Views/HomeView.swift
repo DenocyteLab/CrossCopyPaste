@@ -354,7 +354,7 @@ private struct ThisIPhoneSection: View {
                         .onAppear { focused = true }
                         .onSubmit(save)
                         .onChange(of: draft) { _, new in
-                            if new.count > 40 { draft = String(new.prefix(40)) }
+                            if new.unicodeScalars.count > DeviceName.maxLength { draft = DeviceName.cut(new) }
                         }
                         .padding(.horizontal, 6)
                         .frame(height: 40)

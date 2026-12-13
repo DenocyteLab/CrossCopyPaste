@@ -182,7 +182,7 @@ func (s *Server) apiLoginStart(w http.ResponseWriter, r *http.Request) {
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
 	}
-	if !s.policy.Unguessable && !s.limits.Allow("login-ip:"+httpapi.ClientIP(r), 60, time.Minute) {
+	if !s.policy.Unguessable && !s.limits.AllowFrom("login-ip", r, 60, time.Minute) {
 		httpapi.TooManyRequests(w, time.Minute)
 		return
 	}
@@ -280,7 +280,14 @@ func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, who string,
 // once it proves the password: after a sign-in that didn't give it, with a
 // passkey that can't unlock. {"challenge", "signature"} → {"wrappedKey"}.
 func (s *Server) apiKey(w http.ResponseWriter, r *http.Request, acct string) {
-	s.wrappedKeyFor(w, r, acct)
+	if !s.wrappedKeyFor(w, r, acct) {
+		return
+	}
+	// The password, proved: the browser may now choose to stay signed in, as
+	// right after signing in with it (store.SignedInAgain).
+	if err := s.db.SignedInAgain(sessionToken(r)); err != nil {
+		s.logf("noting the unlock: %v", err)
+	}
 }
 
 // deviceKey is apiKey for an app (POST /device/key).
@@ -288,26 +295,29 @@ func (s *Server) deviceKey(w http.ResponseWriter, r *http.Request, d store.Devic
 	s.wrappedKeyFor(w, r, d.AccountID)
 }
 
-func (s *Server) wrappedKeyFor(w http.ResponseWriter, r *http.Request, account string) {
+// wrappedKeyFor answers with the wrapped content key once the password is
+// proved; false when it wasn't (and it answered why).
+func (s *Server) wrappedKeyFor(w http.ResponseWriter, r *http.Request, account string) bool {
 	var req SignedChallenge
 	if !httpapi.ReadJSON(w, r, &req) {
-		return
+		return false
 	}
 	if who, ok := s.auth.ChallengeAccount(req.Challenge); !ok || who != account {
 		s.AuthError(w, auth.ErrBadChallenge)
-		return
+		return false
 	}
 	acct, err := s.db.Account(account)
 	if err != nil {
 		s.InternalError(w, err)
-		return
+		return false
 	}
 	if err := s.auth.VerifySignature(auth.ProofKey, account, httpapi.ClientIP(r), acct.LoginKey, req.Challenge, req.Signature); err != nil {
 		s.AuthError(w, err)
-		return
+		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"wrappedKey": httpapi.B64(acct.WrappedKey)})
+	return true
 }
 
 // signedInAs finishes signing in: a browser gets a session cookie, an app

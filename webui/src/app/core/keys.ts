@@ -1,5 +1,6 @@
 import type { Kdf } from './api';
 import { Bytes, concat, fromBase64Url, toBase64Url, utf8 } from './bytes';
+import { cutName } from './format';
 import { lazy } from './lazy';
 
 /**
@@ -366,7 +367,7 @@ export async function decryptClip(
       throw new DecryptError();
     clip = {
       at: h.at,
-      from: [...h.from.replace(/[\p{Cc}\p{Cf}]/gu, '')].slice(0, 40).join(''),
+      from: cutName(h.from.replace(/[\p{Cc}\p{Cf}]/gu, '')),
       app: /^[a-z0-9./_+-]{0,32}$/.test(h.app) ? h.app : '',
       text: utf8Text.decode(plain.subarray(end + 1)),
     };

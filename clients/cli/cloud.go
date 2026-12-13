@@ -270,7 +270,7 @@ func deviceName() string {
 		}
 		return "Linux computer"
 	}
-	return h
+	return cutName(h) // a long host name would be cut by the server anyway
 }
 
 // logout removes this computer from its devices (on the Cloud, that frees its

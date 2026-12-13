@@ -73,7 +73,7 @@ final class E2ETests: XCTestCase {
             }
         }
         let got = try open(#"{"at":1,"from":"a\u202eb\u0007"# + String(repeating: "c", count: 60) + #"","app":"Bad App"}"# + "\nline 1\nline 2")
-        XCTAssertEqual(got, E2E.Opened(header: E2E.Header(at: 1, from: "ab" + String(repeating: "c", count: 38), app: ""), text: "line 1\nline 2"))
+        XCTAssertEqual(got, E2E.Opened(header: E2E.Header(at: 1, from: "ab" + String(repeating: "c", count: DeviceName.maxLength - 2), app: ""), text: "line 1\nline 2"))
     }
 
     func testBase64URL() {

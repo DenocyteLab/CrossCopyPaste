@@ -36,28 +36,26 @@ digest() {
 from='^FROM (--platform=[^ ]+ )?([a-z0-9._/-]+):([A-Za-z0-9._-]+)(@sha256:[0-9a-f]{64})?( .*)?$'
 known="" # "name:tag digest" lines, so each tag is asked once (bash 3 has no maps)
 stale=0
-exec 3>&1 # what it says, while each file's lines go to its new copy
 for f in "${files[@]}"; do
-	out=$(mktemp)
+	pinned_file=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		if [[ $line =~ $from ]]; then
 			platform=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} tag=${BASH_REMATCH[3]} pinned=${BASH_REMATCH[4]#@} rest=${BASH_REMATCH[5]}
 			now=$(printf '%s\n' "$known" | awk -v k="$name:$tag" '$1 == k { print $2 }')
 			if [ -z "$now" ]; then
-				now=$(digest "$name" "$tag") || { echo "Can't read $name:$tag's digest from Docker Hub." >&2; rm -f "$out"; exit 1; }
+				now=$(digest "$name" "$tag") || { echo "Can't read $name:$tag's digest from Docker Hub." >&2; exit 1; }
 				known=$(printf '%s\n%s %s' "$known" "$name:$tag" "$now")
 			fi
 			if [ "$pinned" != "$now" ]; then
-				echo "$f: $name:$tag ${pinned:-(not pinned)} → $now" >&3 # not into the file
+				echo "$f: $name:$tag ${pinned:-(not pinned)} → $now"
 				stale=$((stale + 1))
 			fi
 			line="FROM $platform$name:$tag@$now$rest"
 		fi
-		printf '%s\n' "$line"
-	done <"$f" >"$out"
-	# Written over in place, so the file keeps its mode.
-	[ -n "$check" ] || cat "$out" >"$f"
-	rm -f "$out"
+		pinned_file+="$line"$'\n'
+	done <"$f"
+	# Written over in place once read whole, so the file keeps its mode.
+	[ -n "$check" ] || printf '%s' "$pinned_file" >"$f"
 done
 if [ -n "$check" ] && [ "$stale" -gt 0 ]; then
 	echo "$stale out of date: run scripts/bump-images.sh, and commit what it changes." >&2

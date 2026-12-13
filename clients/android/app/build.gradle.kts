@@ -19,8 +19,8 @@ android {
         minSdk = 29
         targetSdk = 37
         // Room for 9,999 test builds of each version: Google Play takes each number once.
-        versionCode = 5090000 + (System.getenv("CCOPY_BUILD")?.toInt() ?: 0)
-        versionName = "0.5.9"
+        versionCode = 5100000 + (System.getenv("CCOPY_BUILD")?.toInt() ?: 0)
+        versionName = "0.5.10"
         // Google Play's copy (scripts/play-build.sh sets CCOPY_PLAY=1). Play updates it, and its
         // rules forbid pointing to another download: no update card, and "Download update" opens
         // its Play listing. Every other build is the copy from the website.

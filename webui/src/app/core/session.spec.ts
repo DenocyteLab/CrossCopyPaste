@@ -10,7 +10,6 @@ import {
   WrongKeyError,
   wrapContentKey,
 } from './keys';
-import { lazy } from './lazy';
 import { Session, tabAction } from './session';
 
 describe('the session', () => {
@@ -342,24 +341,6 @@ describe('the session, signed in', () => {
     await TestBed.inject(Session).ready();
     expect(api.logouts).toBe(logouts);
     expect(api.signedIn).toBe(true);
-  });
-
-  it('says the page is out of date when a part fails to load after a server update', async () => {
-    const secret = crypto.getRandomValues(new Uint8Array(15));
-    const api = await server(secret);
-    const session = TestBed.inject(Session);
-    await session.ready();
-    const gone = new Error('Failed to fetch dynamically imported module');
-    const fail = () => lazy(Promise.reject(gone));
-
-    // The same server: the connection, say. Not out of date.
-    await expect(fail()).rejects.toThrow();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(session.outdated()).toBe(false);
-
-    api.version = '2';
-    await expect(fail()).rejects.toThrow("Can't reach the server. Check your connection.");
-    await vi.waitFor(() => expect(session.outdated()).toBe(true));
   });
 
   it('tells the other tabs when the secret changes, so they don’t keep the old content key', async () => {

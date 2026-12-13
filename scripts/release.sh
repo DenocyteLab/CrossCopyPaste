@@ -85,10 +85,25 @@ if [ -z "$dry" ]; then
 		sleep 5
 	done
 	if [ -n "$run" ]; then
-		gh run watch "$run" --repo "$repo" --exit-status --interval 30 >/dev/null || {
-			echo "The Release run failed: https://github.com/$repo/actions/runs/$run" >&2
-			exit 1
-		}
+		# Asked every 30 seconds, not with gh run watch, which stops when a job
+		# waits for your approval (the release environment's required
+		# reviewers): this says so, with where to approve, and goes on waiting.
+		url="https://github.com/$repo/actions/runs/$run"
+		was=""
+		while :; do
+			state=$(gh run view "$run" --repo "$repo" --json status,conclusion --jq '.status + " " + .conclusion' 2>/dev/null) || state=""
+			case "$state" in
+			"completed success") break ;;
+			completed*)
+				echo "The Release run failed: $url" >&2
+				echo "If it's something passing (a download refused), see docs/setup.md in the Cloud repo: When GitHub's Release run fails." >&2
+				exit 1
+				;;
+			waiting*) [ "$was" = waiting ] || echo "   Waiting for your approval: $url (Review deployments, then Approve and deploy)" ;;
+			esac
+			was=${state%% *}
+			sleep 30
+		done
 	else
 		read -rp "Can't see the run from here. Press Enter once it's green on GitHub. "
 	fi

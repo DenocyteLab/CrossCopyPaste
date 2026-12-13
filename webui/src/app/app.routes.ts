@@ -1,14 +1,19 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, CanMatchFn, RedirectCommand, Router, Routes } from '@angular/router';
-import { lazy } from './core/lazy';
 import { Session } from './core/session';
+import { Approve } from './pages/approve/approve';
+import { Account } from './pages/cloud/account';
 import { CloudLogin } from './pages/cloud/cloud-login';
 import { CloudReset } from './pages/cloud/cloud-reset';
 import { CloudSignup } from './pages/cloud/cloud-signup';
+import { CloudUnlock } from './pages/cloud/cloud-unlock';
+import { ConfirmEmail } from './pages/cloud/confirm-email';
+import { Suspended } from './pages/cloud/suspended';
 import { Dashboard } from './pages/dashboard/dashboard';
 import { Guide } from './pages/guide/guide';
 import { Join } from './pages/join/join';
 import { Login } from './pages/login/login';
+import { NotFound } from './pages/not-found/not-found';
 import { Offline } from './pages/offline/offline';
 import { Setup } from './pages/setup/setup';
 
@@ -139,28 +144,27 @@ export const routes: Routes = [
       },
       {
         path: 'unlock',
-        loadComponent: () => lazy(import('./pages/cloud/cloud-unlock')).then((m) => m.CloudUnlock),
+        component: CloudUnlock,
         canMatch: [cloud],
         canActivate: [unlocking],
         title: 'Unlock your clips · Cross Copy Paste',
       },
       {
         path: 'account',
-        loadComponent: () => lazy(import('./pages/cloud/account')).then((m) => m.Account),
+        component: Account,
         canMatch: [cloud],
         canActivate: [signedIn],
         title: 'Account · Cross Copy Paste',
       },
       {
         path: 'confirm-email',
-        loadComponent: () =>
-          lazy(import('./pages/cloud/confirm-email')).then((m) => m.ConfirmEmail),
+        component: ConfirmEmail,
         canMatch: [cloud],
         title: 'Confirm your new email · Cross Copy Paste',
       },
       {
         path: 'suspended',
-        loadComponent: () => lazy(import('./pages/cloud/suspended')).then((m) => m.Suspended),
+        component: Suspended,
         canMatch: [cloud],
         canActivate: [suspended],
         title: 'Account suspended · Cross Copy Paste',
@@ -174,13 +178,13 @@ export const routes: Routes = [
       },
       {
         path: 'approve',
-        loadComponent: () => lazy(import('./pages/approve/approve')).then((m) => m.Approve),
+        component: Approve,
         canMatch: [cloud],
         title: 'Unlock a browser · Cross Copy Paste',
       },
       {
         path: '**',
-        loadComponent: () => lazy(import('./pages/not-found/not-found')).then((m) => m.NotFound),
+        component: NotFound,
         title: 'Page not found · Cross Copy Paste',
       },
     ],

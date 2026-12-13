@@ -9,10 +9,19 @@ import {
   signal,
 } from '@angular/core';
 import { Api, Device, Via } from '../../core/api';
-import { DeviceKind, ago, agoShort, appInfo, chars, duration, viaLabel, when } from '../../core/format';
-import { lazy } from '../../core/lazy';
+import {
+  DeviceKind,
+  ago,
+  agoShort,
+  appInfo,
+  chars,
+  duration,
+  viaLabel,
+  when,
+} from '../../core/format';
 import { poll, ticker } from '../../core/poll';
 import { Session } from '../../core/session';
+import { AddDeviceDialog } from '../../dialogs/add-device-dialog';
 import { ChangeSecretDialog } from '../../dialogs/change-secret-dialog';
 import { DeviceLimitDialog } from '../../dialogs/device-limit-dialog';
 import { unlocked } from '../../dialogs/open-unlock';
@@ -218,13 +227,12 @@ export class DevicesCard {
         ariaDescribedBy: 'limit-text',
       });
       full.closed.subscribe((next) => {
-        if (next === 'upgrade') void openUpgrade(this.dialog, this.injector);
+        if (next === 'upgrade') openUpgrade(this.dialog, this.injector);
       });
       return;
     }
     // Its setup code opens the key to the clips.
     if (!(await unlocked(this.session, this.dialog, this.injector))) return;
-    const { AddDeviceDialog } = await lazy(import('../../dialogs/add-device-dialog'));
     const ref = this.dialog.open(AddDeviceDialog, {
       ...dialogOptions,
       injector: this.injector,

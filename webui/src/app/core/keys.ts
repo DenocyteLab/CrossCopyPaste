@@ -1,7 +1,7 @@
+import { argon2id } from './argon2';
 import type { Kdf } from './api';
 import { Bytes, concat, fromBase64Url, toBase64Url, utf8 } from './bytes';
 import { cutName } from './format';
-import { lazy } from './lazy';
 
 /**
  * The cryptography, all done here with the browser's Web Crypto. See
@@ -420,8 +420,6 @@ export async function passwordUnlock(password: string, kdf: Kdf): Promise<Bytes>
   }
   const salt = fromBase64Url(kdf.salt);
   if (salt.length !== 16) throw new UnsafeKdfError();
-  // Loaded when needed: only Cloud accounts have passwords.
-  const { argon2id } = await lazy(import('./argon2'));
   const key = await argon2id({
     password: utf8(password.normalize('NFC')),
     salt,

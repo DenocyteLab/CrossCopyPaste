@@ -19,6 +19,7 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_snackbar"
         android:elevation="8dp"
+        android:foreground="@drawable/fg_snackbar_press"
         android:gravity="center_vertical"
         android:minHeight="52dp"
         android:orientation="horizontal"

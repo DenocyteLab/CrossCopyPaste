@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Settings' Account tab, on the Cloud, as designed on the canvas's "Apps
 /// (Cloud)" page: the address, the plan with Go Premium, the password,
-/// passkeys, and deleting the account. Each change takes the password again,
-/// or a passkey, in a sheet. A server of your own has no account, and no tab.
+/// passkeys, and deleting the account, then the same footer as General. Each
+/// change takes the password again, or a passkey, in a sheet. A server of your own has no account, and no tab.
 struct AccountSettingsView: View {
     @Environment(MacModel.self) private var model
     @State private var passkeys: [Passkey] = []
@@ -40,6 +40,7 @@ struct AccountSettingsView: View {
                     passkeysSection
                 }
                 deleteSection
+                SettingsFooter()
             }
             .padding(EdgeInsets(top: 20, leading: 24, bottom: 22, trailing: 24))
         }

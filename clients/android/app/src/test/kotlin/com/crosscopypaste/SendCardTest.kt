@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.After
@@ -137,6 +138,35 @@ class SendCardTest {
             waitFor { ShadowToast.getTextOfLatestToast() != null }
             assertEquals("Sent 5 characters", ShadowToast.getTextOfLatestToast())
             assertEquals(listOf("/clip"), server.requests.map { it.path })
+        }
+    }
+
+    /**
+     * A tap on the card opens the app in its own task and closes the card at
+     * once; the send goes on, and how it went shows as a toast. TalkBack says
+     * what the tap does.
+     */
+    @Test
+    fun aTap_opensTheApp() {
+        val answer = CountDownLatch(1)
+        FakeServer {
+            answer.await(10, TimeUnit.SECONDS)
+            200 to JSONObject()
+        }.use { server ->
+            setUpWith(server)
+            val send = share("Hello")
+            val card = send.findViewById<View>(R.id.send_card)
+            val tap = card.createAccessibilityNodeInfo().actionList.single { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+            assertEquals("Open Cross Copy Paste", tap.label)
+            assertEquals("Sending…", send.cardTitle)
+            card.performClick()
+            assertTrue(send.isFinishing)
+            val opened = shadowOf(send).nextStartedActivity
+            assertEquals(MainActivity::class.java.name, opened.component?.className)
+            assertTrue(opened.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+            answer.countDown()
+            waitFor { ShadowToast.getTextOfLatestToast() != null }
+            assertEquals("Sent 5 characters", ShadowToast.getTextOfLatestToast())
         }
     }
 

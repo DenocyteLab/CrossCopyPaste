@@ -957,6 +957,43 @@
                         android:singleLine="true"
                         android:text="@string/action_set_up_again" />
                 </LinearLayout>
+
+                <View
+                    android:id="@+id/cloud_instead_divider"
+                    style="@style/CardDivider" />
+
+                <!-- Your own server: or sign in to the Cloud, which replaces this setup. -->
+                <LinearLayout
+                    android:id="@+id/cloud_instead_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingVertical="14dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/ShortcutTitle"
+                            android:text="@string/cloud_instead" />
+
+                        <TextView
+                            style="@style/ShortcutText"
+                            android:text="@string/cloud_instead_detail" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/cloud_sign_in"
+                        style="@style/OutlineButton"
+                        android:layout_marginStart="12dp"
+                        android:minHeight="44dp"
+                        android:singleLine="true"
+                        android:text="@string/sign_in" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Cross Copy Paste Cloud's free plan: Premium. -->

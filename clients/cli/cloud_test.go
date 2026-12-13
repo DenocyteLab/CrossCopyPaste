@@ -137,8 +137,27 @@ func TestLiveCloud(t *testing.T) {
 		t.Errorf("pull = %q", got)
 	}
 
+	// Signing in again, typed: it says where it's signed in, and asks to log
+	// out first. No changes nothing; yes logs out, then asks for the password
+	// (none here: the pipe has only the answer, as a terminal gives a line at a time).
+	a.stdinTTY = true
+	run(1, "no\n", "login", email)
+	if want := "This computer is signed in to Cross Copy Paste Cloud as " + email + ".\nLog out first? (yes/no) ccopy: nothing changed\n"; errOut.String() != want {
+		t.Errorf("signing in again, no:\n%q\nwant\n%q", errOut.String(), want)
+	}
+	if _, err := os.Stat(a.config); err != nil {
+		t.Error("no logged out")
+	}
+	if got := run(1, "yes\n", "login", email); got != "Signed out, and removed this computer from your devices.\n" ||
+		!strings.Contains(errOut.String(), "Password: ccopy: no password given") {
+		t.Errorf("signing in again, yes: %q %q", got, errOut.String())
+	}
+	if _, err := os.Stat(a.config); err == nil {
+		t.Error("yes didn't log out")
+	}
+	a.stdinTTY = false
+
 	// Fill the free plan from elsewhere; then there's no room for this one.
-	run(0, "", "logout")
 	for i := range 3 {
 		other := &app{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, config: filepath.Join(dir, "other", string(rune('a'+i))), now: time.Now}
 		r, w, _ := os.Pipe()

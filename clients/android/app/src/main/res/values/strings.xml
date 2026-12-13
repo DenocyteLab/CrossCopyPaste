@@ -91,6 +91,9 @@
     <string name="hide_previews">Hide clip previews</string>
     <string name="hide_previews_detail">Marks received clips as sensitive, so Android doesn\'t show them.</string>
     <string name="remove_in_web">To remove this phone, use the web UI.</string>
+    <!-- Set up with your own server: Sign in (the button) to the Cloud instead. -->
+    <string name="cloud_instead">Cross Copy Paste Cloud</string>
+    <string name="cloud_instead_detail">Signing in replaces this setup, and your server is told.</string>
 
     <string name="section_shortcuts">Shortcuts</string>
     <string name="shortcuts_intro">Choose where Cross Copy Paste shows up on this phone. Changes apply right away.</string>
@@ -175,6 +178,8 @@
     <string name="signup_email_detail">A 6-digit code is sent there, to check it\'s yours.</string>
     <string name="continue_">Continue</string>
     <string name="sending">Sending…</string>
+    <!-- The send card's tap, as TalkBack says it: "Double-tap to open Cross Copy Paste". -->
+    <string name="open_app">Open Cross Copy Paste</string>
     <string name="have_account">Have an account?</string>
     <!-- %1$s (the address) is shown in bold. -->
     <string name="code_sent_to">Enter the 6-digit code sent to %1$s.</string>

@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,11 +23,11 @@ import android.widget.TextView
 /**
  * Sends text, and says how it went on a card at the bottom, over the app the
  * text came from: "Sending…", then "Sent 87 characters" or what went wrong.
- * Then it closes by itself, and the user is back in that app. Every send
- * shows, so one the user didn't start (another app starting this one) is
- * seen. Not exported itself: the share sheet (ACTION_SEND) and the
- * text-selection menu (ACTION_PROCESS_TEXT) reach it through
- * activity-aliases that [Integration] can switch off.
+ * Then it closes by itself, and the user is back in that app; a tap on it
+ * opens Cross Copy Paste instead. Every send shows, so one the user didn't
+ * start (another app starting this one) is seen. Not exported itself: the
+ * share sheet (ACTION_SEND) and the text-selection menu (ACTION_PROCESS_TEXT)
+ * reach it through activity-aliases that [Integration] can switch off.
  */
 open class SendActivity : Activity() {
     /** Send the clipboard instead of shared text. Only [ClipboardSendActivity] does. */
@@ -109,13 +110,36 @@ open class SendActivity : Activity() {
             v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottom + under)
             insets
         }
+        val card = findViewById<View>(R.id.send_card)
+        // A tap on the card opens the app; the send goes on, and how it went shows as a toast.
+        card.setOnClickListener { openApp() }
+        card.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                // TalkBack: "Double-tap to open Cross Copy Paste".
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, getString(R.string.open_app)))
+            }
+        }
         if (animate) {
             // In as the snackbar comes in.
-            val card = findViewById<View>(R.id.send_card)
             card.alpha = 0f
             card.translationY = 16 * density
             card.animate().alpha(1f).translationY(0f).setDuration(180).start()
         }
+    }
+
+    /**
+     * The app, in its own task, as its icon opens it: the home screen, or the
+     * screen it was left on. The card closes at once.
+     */
+    private fun openApp() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        finish()
     }
 
     /**

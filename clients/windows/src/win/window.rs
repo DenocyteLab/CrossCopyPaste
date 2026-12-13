@@ -25,6 +25,8 @@ pub enum Command {
     SetUpAgain,
     /// The button on a problem: set up (or sign in) again, or download an update.
     ProblemAction,
+    /// Set up with a server of one's own: "Sign in" to the Cloud instead.
+    SignInToCloud,
     /// A setting changed: its config.ini key and new value.
     Setting(&'static str, String),
     Autostart(bool),
@@ -270,6 +272,7 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
     });
     w.on_retry(move || on_command(Command::Retry));
     w.on_set_up_again(move || on_command(Command::SetUpAgain));
+    w.on_sign_in_to_cloud(move || on_command(Command::SignInToCloud));
     w.on_problem_clicked(move || on_command(Command::ProblemAction));
     let opts = weak.clone();
     w.on_option_changed(move |key| {

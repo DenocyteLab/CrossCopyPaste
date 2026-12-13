@@ -257,6 +257,21 @@
                         android:text="@string/use_own_server"
                         android:textSize="14sp" />
                 </LinearLayout>
+
+                <!-- In its place, on a phone set up with its own server: signing in leaves it. -->
+                <TextView
+                    android:id="@+id/leaves_server"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:drawableStart="@drawable/ic_info"
+                    android:drawablePadding="8dp"
+                    android:drawableTint="@color/text_secondary"
+                    android:gravity="center_vertical"
+                    android:minHeight="48dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- ===== Signed in with a passkey that can't unlock: the password does ===== -->

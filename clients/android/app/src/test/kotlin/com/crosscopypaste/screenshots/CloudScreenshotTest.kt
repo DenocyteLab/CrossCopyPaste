@@ -86,6 +86,21 @@ class CloudScreenshotTest {
         it.findViewById<EditText>(R.id.signin_password).setText("Correct horse 7")
     }
 
+    /** From the home screen of a phone set up with its own server: what signing in leaves, in place of "Use your own server". */
+    @Test
+    fun signInFromOwnServer_dark() {
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+            .putString("server_url", "https://clips.example.com")
+            .putString("device_token", "placeholder")
+            .putString("content_key", "placeholder")
+            .commit()
+        captureCloud("cloud_sign_in_from_own_dark", CloudActivity.MODE_SIGN_IN) {
+            it.findViewById<EditText>(R.id.signin_email).setText("ana@example.com")
+            it.findViewById<EditText>(R.id.signin_password).setText("Correct horse 7")
+            it.showPasskeyButton()
+        }
+    }
+
     /** A phone that can use passkeys in apps (the button is hidden on others, like Robolectric's). */
     @Test
     fun signInPasskey_dark() = captureCloud("cloud_sign_in_passkey_dark", CloudActivity.MODE_SIGN_IN) { it.showPasskeyButton() }

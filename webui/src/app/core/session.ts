@@ -31,7 +31,6 @@ import {
   saveBrowserKey,
   saveKeys,
 } from './key-store';
-import { whenLoadFails } from './lazy';
 import { createPasskey, signalAccepted, signalUnknown, usePasskey } from './passkeys';
 
 const LOCKED = 'ccopy-locked';
@@ -150,7 +149,6 @@ export class Session implements OnDestroy {
 
   constructor() {
     this.api.onSuspended = () => void this.suspendedNow();
-    whenLoadFails(() => void this.loadFailed());
     if (this.tabs)
       this.tabs.onmessage = (e) => {
         const holding = !!this.keys || !!this.pendingUnlock || this.locked();
@@ -872,24 +870,13 @@ export class Session implements OnDestroy {
     this.status.set(s);
     this.version.set(s.version);
     this.loadedVersion ??= s.version;
-    // The server was updated since this page loaded: the parts it loads on
-    // demand are gone, so say so before one is needed.
+    // The server was updated since this page loaded: say so (a reload gets the new page).
     if (s.version !== this.loadedVersion) this.stale.set(true);
     if (s.email && s.signedIn && s.email !== this.email) {
       this.email = s.email;
       // The address changed: this browser signs in again by itself with the new one.
       await this.saveKept();
     }
-  }
-
-  /**
-   * A part of the page that loads on demand couldn't. If the server was
-   * updated since this page loaded, that part is gone: the status says so
-   * ("out of date"). (If it can't be reached, it's the connection, not the
-   * page.)
-   */
-  private async loadFailed(): Promise<void> {
-    await this.refreshStatus().catch(() => undefined);
   }
 
   private async start(): Promise<void> {

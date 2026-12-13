@@ -103,6 +103,6 @@ export class Dashboard {
   }
 
   protected upgrade(): void {
-    void openUpgrade(this.dialog, this.injector);
+    openUpgrade(this.dialog, this.injector);
   }
 }

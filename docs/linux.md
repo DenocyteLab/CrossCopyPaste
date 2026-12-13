@@ -56,6 +56,10 @@ opens your clips, right here. On a full plan it says so: remove a device at
 `ccopy logout` signs out and removes this machine from your devices, which frees
 its place on your plan.
 
+If this machine is already signed in, or set up with your own server, `ccopy login`
+says where and asks whether to log out first. Piped, it doesn't ask: run
+`ccopy logout` first.
+
 In a script, pipe the email and password in, a line each:
 `printf '%s\n%s\n' "$EMAIL" "$PASSWORD" | ccopy login`.
 

@@ -12,7 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings as SystemSettings
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.TypefaceSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -32,7 +36,9 @@ import java.time.Instant
 /**
  * Cross Copy Paste Cloud: signing in, or creating an account in three steps
  * (email, the emailed code, a password), as on the web. Either way this phone
- * becomes one of the account's devices, then the home screen takes over.
+ * becomes one of the account's devices, then the home screen takes over. A
+ * phone set up with its own server keeps that setup until then: saving the
+ * Cloud's tells that server it left ([Settings.saveCloud]).
  */
 class CloudActivity : Activity() {
     internal enum class Step { SIGN_IN, UNLOCK, EMAIL, CODE, PASSWORD }
@@ -49,8 +55,16 @@ class CloudActivity : Activity() {
      */
     internal var attempt = ""
 
-    /** Signed in with a passkey that can't unlock: the password is still wanted. */
+    /**
+     * Signed in with a passkey that can't unlock: the password is still wanted.
+     * Its token is kept outside this screen too ([Settings.pendingUnlock]), so
+     * that its place is given up if the app is closed before it's unlocked.
+     */
     internal var unlocking: PasskeySignIn.Unlock? = null
+        set(v) {
+            field = v
+            if (::settings.isInitialized) settings.pendingUnlock = v?.token
+        }
     private val ticker = Handler(Looper.getMainLooper())
     private var resendAt = 0L
     private val tick = object : Runnable {
@@ -87,6 +101,7 @@ class CloudActivity : Activity() {
         }
 
         if (Passkeys.available(this)) showPasskeyButton()
+        showLeaving()
         passwordToggle(R.id.unlock_password, R.id.unlock_password_show)
         onDone(R.id.unlock_password) { unlock() }
         findViewById<View>(R.id.unlock_go).setOnClickListener { unlock() }
@@ -151,7 +166,12 @@ class CloudActivity : Activity() {
         ticker.removeCallbacks(tick)
         if (live === this) live = null
         // Left for good before unlocking: this phone's place on the account is free again.
-        if (isFinishing) unlocking?.let { Clips.run({}) { it.signOut(); "" } }
+        if (isFinishing) {
+            unlocking?.let { pending ->
+                unlocking = null
+                Clips.run({}) { pending.signOut(); "" }
+            }
+        }
         super.onDestroy()
     }
 
@@ -219,6 +239,24 @@ class CloudActivity : Activity() {
             }
         }
         findViewById<View>(R.id.root).scrollTo(0, 0)
+    }
+
+    /**
+     * Set up with its own server, "This phone leaves clips.example.com.", with
+     * the server in medium, in place of "Self-hosting? Use your own server".
+     */
+    private fun showLeaving() {
+        val leaving = settings.isSetUp && !settings.isCloud
+        findViewById<View>(R.id.own_server).visibility = if (leaving) View.GONE else View.VISIBLE
+        val line = findViewById<TextView>(R.id.leaves_server)
+        line.visibility = if (leaving) View.VISIBLE else View.GONE
+        if (!leaving) return
+        val host = settings.host
+        val text = SpannableStringBuilder(getString(R.string.join_leaves, host))
+        val at = text.indexOf(host)
+        text.setSpan(TypefaceSpan("sans-serif-medium"), at, at + host.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(ForegroundColorSpan(getColor(R.color.text_primary)), at, at + host.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        line.text = text
     }
 
     // ---- Signing in ----
@@ -680,6 +718,22 @@ class CloudActivity : Activity() {
         /** The screen that's there now. */
         @SuppressLint("StaticFieldLeak")
         private var live: CloudActivity? = null
+
+        /**
+         * When the app starts afresh: a passkey's sign-in left waiting for the
+         * password when the app was closed gives its place on the account up,
+         * as leaving the screen would have. Not while a screen still asks for it.
+         */
+        fun releaseLeftOver(context: Context, api: CloudApi = CloudApi()) {
+            val settings = Settings(context.applicationContext)
+            val token = settings.pendingUnlock ?: return
+            if (live?.unlocking?.token == token) return
+            settings.pendingUnlock = null
+            Clips.run({}) {
+                api.signOut(token)
+                ""
+            }
+        }
 
         const val EXTRA_MODE = "mode"
         const val MODE_SIGN_IN = "sign_in"

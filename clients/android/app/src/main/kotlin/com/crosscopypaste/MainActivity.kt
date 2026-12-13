@@ -111,8 +111,12 @@ class MainActivity : Activity() {
             ownServer = false
             render()
         }
-        // The app starts afresh: a join that Android closed it in the middle of gives its place up.
-        if (savedInstanceState == null) JoinActivity.releaseLeftOver(this)
+        // The app starts afresh: a join, or a passkey's sign-in waiting for the password, that Android
+        // closed it in the middle of gives its place up.
+        if (savedInstanceState == null) {
+            JoinActivity.releaseLeftOver(this)
+            CloudActivity.releaseLeftOver(this)
+        }
         ownServer = savedInstanceState?.getBoolean("ownServer") ?: intent.getBooleanExtra(EXTRA_OWN_SERVER, false)
         settingUpAgain = savedInstanceState?.getBoolean("settingUpAgain") ?: false
 
@@ -139,6 +143,8 @@ class MainActivity : Activity() {
             settingUpAgain = true
             render()
         }
+        // Set up with your own server: the Cloud's sign-in, which leaves it only once signed in.
+        findViewById<View>(R.id.cloud_sign_in).setOnClickListener { openCloud(CloudActivity.MODE_SIGN_IN) }
 
         findViewById<View>(R.id.send).setOnClickListener { send() }
         findViewById<View>(R.id.receive).setOnClickListener { receive() }
@@ -229,8 +235,9 @@ class MainActivity : Activity() {
         if (showSetup) return
         findViewById<TextView>(R.id.device_name).text = settings.deviceName
         findViewById<TextView>(R.id.device_host).setText(R.string.encrypted)
-        findViewById<View>(R.id.own_server_divider).visibility = if (cloud) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.own_server_row).visibility = if (cloud) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.own_server_divider, R.id.own_server_row, R.id.cloud_instead_divider, R.id.cloud_instead_row)) {
+            findViewById<View>(id).visibility = if (cloud) View.GONE else View.VISIBLE
+        }
         findViewById<TextView>(R.id.footer).text = getString(if (cloud) R.string.footer_cloud else R.string.footer, versionName())
         showAccount()
         showVia()

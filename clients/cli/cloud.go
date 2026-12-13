@@ -142,7 +142,9 @@ func (a *app) login(args []string) error {
 		email = arg
 	}
 	if cfg, err := loadConfig(a.config); err == nil {
-		return fmt.Errorf("this computer is already set up, on %s. To sign in again, first: ccopy logout (or, if that server is gone, use a setup code from the Cloud's Add device: ccopy setup)", strings.TrimPrefix(cfg.URL, "https://"))
+		if err := a.logOutFirst(cfg); err != nil {
+			return err
+		}
 	}
 	base := cloudURL()
 	c, err := newClient(base, "", nil, nil)
@@ -271,6 +273,34 @@ func deviceName() string {
 		return "Linux computer"
 	}
 	return cutName(h) // a long host name would be cut by the server anyway
+}
+
+// logOutFirst, for ccopy login on a computer that's set up already: it says
+// where, and asks whether to log out first; yes logs out, and the sign-in
+// goes on. Only a person is asked: piped, it stops, saying what to do.
+func (a *app) logOutFirst(cfg config) error {
+	if !a.stdinTTY {
+		return fmt.Errorf("this computer is already set up, on %s. To sign in again, first: ccopy logout (or, if that server is gone, use a setup code from the Cloud's Add device: ccopy setup)", strings.TrimPrefix(cfg.URL, "https://"))
+	}
+	fmt.Fprintf(a.stderr, "This computer is %s.\n", a.where(cfg))
+	answer, _ := a.ask("Log out first? (yes/no) ", false)
+	if yes := strings.ToLower(answer); yes != "y" && yes != "yes" {
+		return errors.New("nothing changed")
+	}
+	return a.logout()
+}
+
+// where: "signed in to Cross Copy Paste Cloud as ana@example.com", or "set
+// up on your own server, ccp.example.com".
+func (a *app) where(cfg config) string {
+	if cfg.URL != cloudURL() {
+		return "set up on your own server, " + strings.TrimPrefix(cfg.URL, "https://")
+	}
+	var self cloudSelf
+	if c, err := cfg.client(); err == nil && c.callJSON(http.MethodGet, "/device", nil, &self) == nil && printable(self.Email) != "" {
+		return "signed in to Cross Copy Paste Cloud as " + printable(self.Email)
+	}
+	return "signed in to Cross Copy Paste Cloud"
 }
 
 // logout removes this computer from its devices (on the Cloud, that frees its

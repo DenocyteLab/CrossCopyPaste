@@ -1929,6 +1929,19 @@ impl App {
                 self.own_server = true;
                 self.setup_hint = None;
             }
+            // Set up with a server of one's own: the Cloud's sign-in, with
+            // Cancel. As after "Set up again" and "Use Cross Copy Paste
+            // Cloud", this setup stays until a sign-in works; then it's
+            // replaced, and the server is told (`Outcome::SignedIn`).
+            Command::SignInToCloud if self.client.is_some() && !self.is_cloud() => {
+                self.setting_up_again = true;
+                self.own_server = false;
+                self.setup_hint = None;
+                self.cloud_step = 0;
+                self.cloud_error = None;
+                self.plan_full = None;
+            }
+            Command::SignInToCloud => {}
             Command::CancelSetup => {
                 self.setting_up_again = false;
                 self.own_server = false;

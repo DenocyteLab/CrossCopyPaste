@@ -164,6 +164,23 @@ class Settings(private val context: Context) {
             prefs.edit().apply { if (v == null) remove(KEY_PENDING) else putString(KEY_PENDING, Sealer.encrypt(v)) }.commit()
         }
 
+    /**
+     * The token of a passkey's sign-in to the Cloud that's waiting for the
+     * password ([CloudActivity.unlocking]): this phone is one of the account's
+     * devices already. Kept, sealed, until it's unlocked or left, so that its
+     * place is given up if the app is closed meanwhile
+     * ([CloudActivity.releaseLeftOver]). The setup this phone has stays as it
+     * is until then. Best effort; written at once, as the app may be closed
+     * right after.
+     */
+    @set:android.annotation.SuppressLint("ApplySharedPref")
+    var pendingUnlock: String?
+        get() = prefs.getString(KEY_UNLOCK, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() }
+        set(v) {
+            val sealed = v?.let { runCatching { Sealer.encrypt(it) }.getOrNull() }
+            prefs.edit().apply { if (sealed == null) remove(KEY_UNLOCK) else putString(KEY_UNLOCK, sealed) }.commit()
+        }
+
     /** What this phone is about to leave for the device [next] is, if it's set up: not that device itself, saved twice. */
     private fun leaving(next: String): ServerClient? {
         if (!isSetUp) return null
@@ -320,6 +337,7 @@ class Settings(private val context: Context) {
         const val KEY_CLAIM = "claim_key"
         const val KEY_CLIP_LIMIT = "clip_bytes"
         const val KEY_PENDING = "pending_join"
+        const val KEY_UNLOCK = "pending_unlock"
         const val KEY_EMAIL = "cloud_email"
         const val KEY_PLAN = "cloud_plan"
         const val KEY_CLIP_BYTES = "cloud_clip_bytes"

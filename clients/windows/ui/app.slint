@@ -1638,6 +1638,8 @@ export component AppWindow inherits Window {
     in property <string> last-app;
     in property <string> last-detail;
     callback set-up-again();
+    // Set up with a server of one's own: the Cloud's sign-in instead.
+    callback sign-in-to-cloud();
 
     // The Cloud account.
     in property <bool> cloud;
@@ -2899,6 +2901,16 @@ export component AppWindow inherits Window {
                                         current <=> root.clear-after;
                                         label: "Clear the clipboard after receiving";
                                         selected => { root.option-changed("clear_clipboard_after"); }
+                                    }
+                                }
+                                if !root.cloud: Divider { }
+                                if !root.cloud: OptionRow {
+                                    title: "Cross Copy Paste Cloud";
+                                    detail: "Signing in replaces this setup, and your server is told.";
+                                    OutlineButton {
+                                        text: "Sign in";
+                                        accessible-label: "Sign in to Cross Copy Paste Cloud";
+                                        clicked => { root.sign-in-to-cloud(); }
                                     }
                                 }
                             }

@@ -10,7 +10,6 @@ struct SettingsView: View {
     /// Shorter under the tabs' toolbar, so the window stays as tall as before.
     var height: CGFloat = 760
     @Environment(MacModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @State private var renaming = false
 
     var body: some View {
@@ -87,26 +86,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
                     .padding(.top, -8)
-                HStack(spacing: 4) {
-                    Text("\(model.isCloud ? "Cloud" : "Self-hosted") · v\(Self.version) ·")
-                    if case .available(let newer) = model.updater.state {
-                        Button("Update to \(newer)") { model.updater.install() }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.brandAccentText)
-                            .accessibilityAddTraits(.isLink)
-                        Text("·").accessibilityHidden(true)
-                    }
-                    Button("Credits") { openURL(CloudActions.page("/credits")) }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(.isLink)
-                    Text("·").accessibilityHidden(true)
-                    Button("Privacy") { openURL(CloudActions.page("/privacy")) }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(.isLink)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
+                SettingsFooter()
             }
             .padding(EdgeInsets(top: 20, leading: 24, bottom: 18, trailing: 24))
         }
@@ -183,6 +163,37 @@ struct SettingsView: View {
 
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+}
+
+/// The line at the end of each Settings tab (General, and Account on the
+/// Cloud): Cloud or self-hosted, the version, an update when there's one,
+/// Credits and Privacy.
+struct SettingsFooter: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("\(model.isCloud ? "Cloud" : "Self-hosted") · v\(SettingsView.version) ·")
+            if case .available(let newer) = model.updater.state {
+                Button("Update to \(newer)") { model.updater.install() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.brandAccentText)
+                    .accessibilityAddTraits(.isLink)
+                Text("·").accessibilityHidden(true)
+            }
+            Button("Credits") { openURL(CloudActions.page("/credits")) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isLink)
+            Text("·").accessibilityHidden(true)
+            Button("Privacy") { openURL(CloudActions.page("/privacy")) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isLink)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
     }
 }
 

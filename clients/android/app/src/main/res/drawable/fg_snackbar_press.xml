@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The send card's press: a ripple in its own rounded shape (the card opens the app). -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/snackbar_ripple">
+    <item android:id="@android:id/mask">
+        <shape>
+            <corners android:radius="14dp" />
+            <solid android:color="#FFFFFFFF" />
+        </shape>
+    </item>
+</ripple>

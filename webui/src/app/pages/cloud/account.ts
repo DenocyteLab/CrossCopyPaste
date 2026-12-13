@@ -573,7 +573,7 @@ export class Account {
   }
 
   protected upgrade(): void {
-    void openUpgrade(this.dialog, this.injector);
+    openUpgrade(this.dialog, this.injector);
   }
 
   protected async changePassword(): Promise<void> {

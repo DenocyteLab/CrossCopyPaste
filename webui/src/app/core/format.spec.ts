@@ -1,4 +1,4 @@
-import { ago, appInfo, chars, countdown, duration, serverVersion, viaLabel, when } from './format';
+import { ago, agoShort, appInfo, phoneSized, chars, countdown, duration, serverVersion, viaLabel, when } from './format';
 
 const now = new Date(2026, 10, 30, 14, 32, 0).getTime();
 const min = 60_000;
@@ -17,6 +17,27 @@ describe('format', () => {
     expect(ago(new Date(2026, 10, 29, 21, 14).getTime(), now)).toBe('Yesterday');
     expect(ago(new Date(2026, 10, 27, 9, 5).getTime(), now)).toBe('3 days ago');
     expect(ago(new Date(2026, 9, 1).getTime(), now)).not.toMatch(/ago|Yesterday/);
+  });
+
+  it('says how long ago, short, on a phone', () => {
+    expect(agoShort(now - 20_000, now)).toBe('Now');
+    expect(agoShort(now - 12 * min, now)).toBe('12m ago');
+    expect(agoShort(now - 3 * 60 * min, now)).toBe('3h ago');
+    expect(agoShort(new Date(2026, 10, 29, 21, 14).getTime(), now)).toBe('1d ago');
+    expect(agoShort(new Date(2026, 10, 27, 9, 5).getTime(), now)).toBe('3d ago');
+    expect(agoShort(new Date(2026, 9, 1).getTime(), now)).not.toMatch(/ago|Now/);
+  });
+
+  it('says how long ago in the short form on a phone', () => {
+    phoneSized.set(true);
+    try {
+      expect(ago(now - 20_000, now)).toBe('Now');
+      expect(ago(now - 2 * min, now)).toBe('2m ago');
+      expect(ago(new Date(2026, 10, 29, 21, 14).getTime(), now)).toBe('1d ago');
+    } finally {
+      phoneSized.set(false);
+    }
+    expect(ago(now - 2 * min, now)).toBe('2 min ago');
   });
 
   it('says when', () => {

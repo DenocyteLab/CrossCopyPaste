@@ -9,7 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { Api, Device, Via } from '../../core/api';
-import { DeviceKind, ago, appInfo, chars, duration, viaLabel, when } from '../../core/format';
+import { DeviceKind, ago, agoShort, appInfo, chars, duration, viaLabel, when } from '../../core/format';
 import { lazy } from '../../core/lazy';
 import { poll, ticker } from '../../core/poll';
 import { Session } from '../../core/session';
@@ -31,6 +31,8 @@ interface Row {
   kind: DeviceKind;
   app: string;
   seen: string;
+  /** seen, short, beside the name on a phone: "12m ago". */
+  seenShort: string;
   when: string;
   action: string;
   actionIcon: 'arrow-up-right' | 'arrow-down-left' | 'x' | null;
@@ -81,6 +83,7 @@ export class DevicesCard {
           kind: info.kind,
           app: 'Not set up yet',
           seen: 'Waiting for setup',
+          seenShort: 'Waiting for setup',
           when: `Code expires in ${duration(left)}`,
           action: '—',
           actionIcon: null,
@@ -98,6 +101,7 @@ export class DevicesCard {
         kind: info.kind,
         app: info.label,
         seen: seen ? ago(seen, now) : 'Never',
+        seenShort: seen ? agoShort(seen, now) : 'Never',
         when: seen ? when(seen, now) : '',
         ...action(d),
         dot: seen && now - seen < ACTIVE_FOR ? 'ok' : 'idle',

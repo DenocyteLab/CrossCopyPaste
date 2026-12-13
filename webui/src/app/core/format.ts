@@ -1,5 +1,16 @@
 /** Wording for numbers and times, as in the design. */
 
+import { signal } from '@angular/core';
+
+const phoneQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 640px)') : null;
+/**
+ * Phone-sized, as the layouts are from 640px down: times then take their
+ * short form ("12m ago"). A signal, so they change with the screen (a tablet
+ * turned).
+ */
+export const phoneSized = signal(phoneQuery?.matches ?? false);
+phoneQuery?.addEventListener?.('change', (e) => phoneSized.set(e.matches));
+
 export function chars(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'character' : 'characters'}`;
 }
@@ -14,8 +25,12 @@ function startOfDay(t: number): number {
   return d.getTime();
 }
 
-/** "Just now", "2 min ago", "3 h ago", "Yesterday", "3 days ago", "29 Nov". */
+/**
+ * "Just now", "2 min ago", "3 h ago", "Yesterday", "3 days ago", "29 Nov"; on
+ * a phone the short form (agoShort).
+ */
 export function ago(then: number, now: number): string {
+  if (phoneSized()) return agoShort(then, now);
   const d = Math.max(0, now - then);
   if (d < MINUTE) return 'Just now';
   if (d < HOUR) return `${Math.floor(d / MINUTE)} min ago`;
@@ -23,6 +38,20 @@ export function ago(then: number, now: number): string {
   if (days === 0) return `${Math.floor(d / HOUR)} h ago`;
   if (days === 1) return 'Yesterday';
   if (days < 7) return `${days} days ago`;
+  return new Date(then).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/**
+ * ago(), short, on a phone: "Now", "12m ago", "3h ago", "2d ago", "29 Nov".
+ * Beside a device's name it's always this, as that line is short anywhere.
+ */
+export function agoShort(then: number, now: number): string {
+  const d = Math.max(0, now - then);
+  if (d < MINUTE) return 'Now';
+  if (d < HOUR) return `${Math.floor(d / MINUTE)}m ago`;
+  const days = Math.round((startOfDay(now) - startOfDay(then)) / DAY);
+  if (days === 0) return `${Math.floor(d / HOUR)}h ago`;
+  if (days < 7) return `${days}d ago`;
   return new Date(then).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 

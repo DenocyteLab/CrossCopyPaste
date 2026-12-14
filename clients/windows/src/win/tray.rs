@@ -17,6 +17,7 @@ use crate::cloud::{self, Account, CLOUD_URL, CloudApi, CloudError, Keys, NewDevi
 use crate::config::{self, RightClickMenu, Settings};
 use crate::hotkey;
 use crate::icon::{self, Badge};
+use crate::menu;
 use crate::proto::{self, SetupCode};
 use crate::text;
 use crate::ui::{Dialog as DialogKind, Screen, UpdateState};
@@ -30,10 +31,11 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{fs, mem, ptr, thread};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_BITFIELDS, BITMAPINFO, BITMAPV5HEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, ReleaseDC,
+    BI_BITFIELDS, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BITMAPV5HEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, HBITMAP, ReleaseDC,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD, NIM_DELETE,
@@ -42,10 +44,11 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowW, GetCursorPos,
-    GetSystemMetrics, HICON, ICONINFO, KillTimer, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PostMessageW,
-    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPED,
+    GetSystemMetrics, HICON, ICONINFO, InsertMenuItemW, KillTimer, MENUINFO, MENUITEMINFOW, MF_SEPARATOR, MF_STRING, MFS_CHECKED, MFS_DEFAULT, MFS_GRAYED,
+    MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIM_STYLE, MNS_CHECKORBMP, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMRESUMESUSPEND, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuInfo, SetTimer, TPM_BOTTOMALIGN,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_NULL, WM_POWERBROADCAST,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -74,9 +77,9 @@ const TIMER_REFRESH: usize = 6;
 /// trusted: look again each minute, so the tray icon's dot or ! goes as soon as
 /// it's back.
 const TIMER_RECHECK: usize = 7;
-/// Every 15 minutes, and a minute after waking from sleep: if it's time to
-/// ask the server for the newest version, a connection check first, which
-/// asks once it reaches the server (`App::ask_if_due`).
+/// When it's time to ask the server for the newest version again (6 hours
+/// after its last answer, an hour after a failed ask), and a minute after
+/// waking from sleep: it asks if it's due (`update::Asking`).
 const TIMER_UPDATES: usize = 8;
 /// Two minutes after the update's installer started: by then it has closed
 /// this app, so if it's still running, the installer didn't finish.
@@ -103,6 +106,7 @@ const CMD_SEND_SELECTION: usize = 109;
 const CMD_RECEIVE_PASTE: usize = 110;
 const CMD_RIGHT_CLICK_MENU: usize = 111;
 const CMD_UPDATE: usize = 112;
+const CMD_CHECK_UPDATES: usize = 113;
 
 /// The hotkeys in the window's order, with their config.ini keys and ids.
 const HOTKEYS: [(&str, i32); 4] =
@@ -479,6 +483,7 @@ struct Icons {
     sending: HICON,
     receiving: HICON,
     offline: HICON,
+    update: HICON,
 }
 
 struct App {
@@ -577,6 +582,12 @@ struct App {
     /// Where toasts aren't available: whether the balloon on screen is the
     /// update notice, which updates when it's clicked.
     update_balloon: update::UpdateBalloon,
+    /// "Check for updates" was chosen: a notification says what the server answers.
+    update_check: bool,
+    /// The update under way was started outside the window (the tray menu,
+    /// the notice), which nothing else shows: its version, for the
+    /// notification if it fails.
+    update_outside: Option<String>,
 }
 
 thread_local! {
@@ -618,6 +629,9 @@ pub fn run() {
     }
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 256) as u32;
     let (tx, rx) = mpsc::channel();
+    // The server's last answer, if the app ran in the last 6 hours: it's
+    // asked again only after that, and the update it named stays known.
+    let (answered, known_newest) = setup::update_answer(&dir);
     let app = App {
         hwnd,
         icons: Icons {
@@ -627,6 +641,7 @@ pub fn run() {
             sending: make_icon(size, Badge::Sending),
             receiving: make_icon(size, Badge::Receiving),
             offline: make_icon(size, Badge::Offline),
+            update: make_icon(size, Badge::Update),
         },
         toasts: Toasts::new(&dir),
         last: setup::load_last(&dir),
@@ -677,14 +692,16 @@ pub fn run() {
         premium_done: false,
         fast_refresh: false,
         unlocking: None,
-        newest: None,
+        newest: Some(known_newest).filter(|v| update::newer(v, env!("CARGO_PKG_VERSION"))),
         installed: install::is_installed(),
         updating: Updating::No,
-        asking: update::Asking::default(),
+        asking: update::Asking::new(answered),
         leftovers_checked: false,
         status_busy: None,
         update_busy: None,
         update_balloon: update::UpdateBalloon::default(),
+        update_check: false,
+        update_outside: None,
     };
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 
@@ -698,9 +715,13 @@ pub fn run() {
         open_window();
     }
     unsafe { SetTimer(hwnd, TIMER_WATCH, 2000, None) };
-    // The first ask for the newest version follows the first connection
-    // check, just above; this looks again later.
-    unsafe { SetTimer(hwnd, TIMER_UPDATES, 15 * 60_000, None) };
+    // The newest version is asked for after the first connection check, just
+    // above, if it's due; if not, when it is.
+    with_app(|a| {
+        if !a.asking.due(SystemTime::now()) {
+            a.arm_updates();
+        }
+    });
 
     if let Err(e) = slint::run_event_loop_until_quit() {
         message_box(&format!("Cross Copy Paste stopped: {e}"), true);
@@ -773,7 +794,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_UPDATE_CLICKED => {
             if wp == toast::CLICKED_UPDATE {
-                if with_app(App::start_update).is_none() {
+                if with_app(|a| a.start_update(true)).is_none() {
                     unsafe { PostMessageW(hwnd, WM_UPDATE_CLICKED, wp, lp) }; // state busy: try again shortly
                 }
             } else {
@@ -787,7 +808,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_POWERBROADCAST => {
             // Back from sleep: in a minute (the network may not be back yet),
-            // check the connection and ask for the newest version, if it's due.
+            // ask for the newest version if it's due.
             if matches!(wp as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
                 unsafe { SetTimer(hwnd, TIMER_UPDATES, 60_000, None) };
             }
@@ -869,62 +890,133 @@ fn on_command(cmd: Command) {
     }
 }
 
-/// Shown outside any borrow of the app state: TrackPopupMenu runs its own message loop.
+/// Shown outside any borrow of the app state: TrackPopupMenu runs its own
+/// message loop. Each item has its icon (crate::menu), drawn for the menu's
+/// light or dark look at the screen's scale; a ticked item shows Windows'
+/// tick in its place.
 fn show_menu(hwnd: HWND) {
-    let Some((ready, send_key, receive_key, right_click, update)) =
-        with_app(|a| (a.client.is_some(), a.hotkeys[0].clone(), a.hotkeys[1].clone(), a.settings.as_ref().map(|s| s.right_click_menu), a.update_item()))
-    else {
+    let autostart_on = autostart::is_enabled();
+    let Some(entries) = with_app(|a| {
+        menu::tray_menu(&menu::State {
+            ready: a.client.is_some(),
+            send_key: a.hotkeys[0].as_deref(),
+            receive_key: a.hotkeys[1].as_deref(),
+            autostart: autostart_on,
+            right_click: a.settings.as_ref().map(|s| s.right_click_menu),
+            update: a.update_item(),
+            version: env!("CARGO_PKG_VERSION"),
+        })
+    }) else {
         return;
     };
-    let autostart_on = autostart::is_enabled();
-    let label = |text: &str, key: &Option<String>| match key {
-        Some(k) => format!("{text}\t{k}"),
-        None => text.to_string(),
-    };
+    let dark = theme::apps_use_dark();
+    // 16 pixels at 100%.
+    let size = unsafe {
+        match GetDpiForWindow(hwnd) {
+            0 => GetSystemMetrics(SM_CXSMICON),
+            dpi => GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+        }
+    }
+    .clamp(16, 64) as u32;
     unsafe {
-        let menu = CreatePopupMenu();
-        let item = |id: usize, text: &str, flags: u32| {
-            AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
-        };
-        let needs_client = if ready { 0 } else { MF_GRAYED };
-        if let Some((text, installing)) = &update {
-            item(CMD_UPDATE, text, if *installing { MF_GRAYED } else { 0 });
-            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        let popup = CreatePopupMenu();
+        let style = MENUINFO { cbSize: mem::size_of::<MENUINFO>() as u32, fMask: MIM_STYLE, dwStyle: MNS_CHECKORBMP, ..mem::zeroed() };
+        SetMenuInfo(popup, &style);
+        let mut bitmaps = Vec::new();
+        for (position, entry) in entries.iter().enumerate() {
+            let mut info: MENUITEMINFOW = mem::zeroed();
+            info.cbSize = mem::size_of::<MENUITEMINFOW>() as u32;
+            // Copied by InsertMenuItemW.
+            let mut text = match entry {
+                menu::Entry::Item(item) => wide(&item.text),
+                menu::Entry::Separator => Vec::new(),
+            };
+            match entry {
+                menu::Entry::Separator => {
+                    info.fMask = MIIM_FTYPE;
+                    info.fType = MFT_SEPARATOR;
+                }
+                menu::Entry::Item(item) => {
+                    let bitmap = glyph_bitmap(item.glyph, size, menu::ink(item, dark));
+                    if !bitmap.is_null() {
+                        bitmaps.push(bitmap);
+                    }
+                    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_STATE | MIIM_BITMAP;
+                    info.fType = MFT_STRING;
+                    // Bold is Windows' default item: only the update to install.
+                    for (on, state) in [(item.greyed, MFS_GRAYED), (item.ticked, MFS_CHECKED), (item.bold, MFS_DEFAULT)] {
+                        if on {
+                            info.fState |= state;
+                        }
+                    }
+                    info.wID = command(item.action) as u32;
+                    info.dwTypeData = text.as_mut_ptr();
+                    info.hbmpItem = bitmap;
+                }
+            }
+            InsertMenuItemW(popup, position as u32, 1, &info);
         }
-        if !ready {
-            item(CMD_OPEN, "Set up this PC…", 0);
-            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        }
-        item(CMD_SEND, &label("Send clipboard", &send_key), needs_client);
-        item(CMD_RECEIVE, &label("Receive clip", &receive_key), needs_client);
-        item(CMD_CLEAR, "Delete clip from server", needs_client);
-        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        if ready {
-            item(CMD_OPEN, "Open Cross Copy Paste", 0);
-        }
-        item(CMD_CHECK, "Check connection", needs_client);
-        item(CMD_FOLDER, "Open settings folder", 0);
-        item(CMD_AUTOSTART, "Start with Windows", if autostart_on { MF_CHECKED } else { 0 });
-        let (menu_label, menu_flags) = match right_click {
-            Some(RightClickMenu::AltRightClick) => ("Alt+right-click menu", MF_CHECKED),
-            Some(RightClickMenu::CtrlRightClick) => ("Ctrl+right-click menu", MF_CHECKED),
-            Some(RightClickMenu::Off) => ("Ctrl+right-click menu", 0),
-            None => ("Ctrl+right-click menu", MF_GRAYED),
-        };
-        item(CMD_RIGHT_CLICK_MENU, menu_label, menu_flags);
-        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        item(CMD_ABOUT, &format!("About {DISPLAY_NAME} {}", env!("CARGO_PKG_VERSION")), 0);
-        item(CMD_QUIT, "Quit", 0);
 
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, ptr::null());
+        let cmd = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, ptr::null());
         PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(menu);
+        DestroyMenu(popup);
+        for bitmap in bitmaps {
+            DeleteObject(bitmap);
+        }
         if cmd > 0 {
             run_command(hwnd, cmd as usize, autostart_on);
         }
+    }
+}
+
+/// The command a tray menu item gives.
+fn command(action: menu::Action) -> usize {
+    use menu::Action as A;
+    match action {
+        A::SetUp | A::Open => CMD_OPEN,
+        A::Send => CMD_SEND,
+        A::Receive => CMD_RECEIVE,
+        A::Clear => CMD_CLEAR,
+        A::Check => CMD_CHECK,
+        A::Folder => CMD_FOLDER,
+        A::Autostart => CMD_AUTOSTART,
+        A::RightClickMenu => CMD_RIGHT_CLICK_MENU,
+        A::Update => CMD_UPDATE,
+        A::CheckForUpdates => CMD_CHECK_UPDATES,
+        A::About => CMD_ABOUT,
+        A::Quit => CMD_QUIT,
+    }
+}
+
+/// A menu item's icon: a 32-bit bitmap with premultiplied alpha, which
+/// MENUITEMINFO's hbmpItem draws as it is; null for none. The caller frees it
+/// once the menu is gone.
+unsafe fn glyph_bitmap(glyph: menu::Glyph, size: u32, rgb: [u8; 3]) -> HBITMAP {
+    if glyph == menu::Glyph::None {
+        return ptr::null_mut();
+    }
+    let px = menu::bgra(glyph, size, rgb);
+    unsafe {
+        let mut info: BITMAPINFO = mem::zeroed();
+        info.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = size as i32;
+        info.bmiHeader.biHeight = -(size as i32); // top-down
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut c_void = ptr::null_mut();
+        let bitmap = CreateDIBSection(ptr::null_mut(), &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        if bitmap.is_null() || bits.is_null() {
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            return ptr::null_mut();
+        }
+        ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u8>(), px.len());
+        bitmap
     }
 }
 
@@ -990,7 +1082,8 @@ fn run_command(hwnd: HWND, cmd: usize, autostart_on: bool) {
             with_app(App::refresh_window);
         }
         CMD_RIGHT_CLICK_MENU => drop(with_app(App::toggle_right_click_menu)),
-        CMD_UPDATE => drop(with_app(App::start_update)),
+        CMD_UPDATE => drop(with_app(|a| a.start_update(true))),
+        CMD_CHECK_UPDATES => drop(with_app(App::check_for_updates)),
         CMD_ABOUT => shell_open(REPO_URL),
         CMD_QUIT => unsafe {
             DestroyWindow(hwnd);
@@ -1552,7 +1645,13 @@ impl App {
                 }
             }
             Outcome::Newest(newest) => {
-                self.asking.answered(SystemTime::now());
+                // Asked again 6 hours from now, even if the app restarts meanwhile.
+                let now = SystemTime::now();
+                self.asking.answered(now);
+                setup::save_update_answer(&self.dir, now, newest.as_deref().unwrap_or(""));
+                self.arm_updates();
+                // "Check for updates" was chosen: it says how it went.
+                let asked = mem::take(&mut self.update_check);
                 match newest {
                     Some(version) if update::newer(&version, env!("CARGO_PKG_VERSION")) => {
                         // A newer one than the one that didn't install: a fresh start.
@@ -1560,14 +1659,21 @@ impl App {
                             self.updating = Updating::No;
                         }
                         self.newest = Some(version.clone());
-                        if setup::update_notified(&self.dir) != version {
+                        if asked || setup::update_notified(&self.dir) != version {
                             setup::save_update_notified(&self.dir, &version);
                             self.notify_update(&version);
                         }
                     }
                     // This is the newest version.
-                    Some(_) => self.newest = None,
-                    // The server says none: nothing is known.
+                    Some(_) => {
+                        self.newest = None;
+                        if asked {
+                            let body = format!("You have the newest version, {}.", env!("CARGO_PKG_VERSION"));
+                            self.notify(&format!("{DISPLAY_NAME} is up to date"), &body, Kind::Info, true);
+                        }
+                    }
+                    // The server says none (a server built from source): nothing is known.
+                    None if asked => self.notify("Couldn't check for updates", "The server doesn't say which version is the newest.", Kind::Warning, true),
                     None => {}
                 }
             }
@@ -1762,14 +1868,21 @@ impl App {
 
     fn fail(&mut self, job: JobKind, e: Error) {
         match job {
-            // No answer: nothing changes, and it's still due.
+            // No answer: nothing changes, and it's asked again in an hour.
             JobKind::Status => {
-                self.asking.unanswered();
+                self.asking.unanswered(SystemTime::now());
+                self.arm_updates();
+                if mem::take(&mut self.update_check) {
+                    self.notify("Couldn't check for updates", &e.message, Kind::Error, true);
+                }
                 return;
             }
+            // In the window, its version line says so; else a notification.
             JobKind::Update => {
                 self.updating = Updating::Failed;
-                self.notify("The update couldn't be installed", &format!("{} Nothing was changed.", e.message), Kind::Error, true);
+                if let Some(version) = self.update_outside.take() {
+                    self.notify(&format!("Couldn't update to {version}"), &format!("{} Try again from the tray menu.", e.message), Kind::Error, true);
+                }
                 return;
             }
             _ => {}
@@ -1915,7 +2028,7 @@ impl App {
             // Too old for the server: the update, if this copy can install it.
             Command::ProblemAction if matches!(self.status, Status::TooOld(_)) => {
                 if self.installed && self.newest.is_some() {
-                    self.start_update();
+                    self.start_update(false);
                 } else {
                     shell_open(client::DOWNLOAD_PAGE);
                 }
@@ -2092,7 +2205,13 @@ impl App {
                 self.reload(Reason::OwnChange);
             }
             Command::HotkeyKey { index, text, ctrl, alt, shift, win } => self.capture_hotkey(index, &text, ctrl, alt, shift, win),
-            Command::Update => self.start_update(),
+            Command::Update => self.start_update(false),
+            // It couldn't be installed: its installer, to run by hand.
+            Command::UpdateDownload => {
+                if let Some(version) = &self.newest {
+                    shell_open(&update::file_url(version, &update::installer_name(version)));
+                }
+            }
             Command::EditConfig | Command::OpenLink(_) => {}
         }
         self.refresh_window();
@@ -2316,6 +2435,7 @@ impl App {
             Badge::Sending => self.icons.sending,
             Badge::Receiving => self.icons.receiving,
             Badge::Offline => self.icons.offline,
+            Badge::Update => self.icons.update,
         };
         self.set_icon(icon);
         self.flashing = true;
@@ -2325,12 +2445,16 @@ impl App {
     /// The badge that stays on the tray icon: a red ! while something needs
     /// you (this PC was removed or signed out, the server's certificate isn't
     /// trusted, the account is suspended, config.ini can't be read), an orange
-    /// dot while the server can't be reached, else none.
+    /// dot while the server can't be reached, a small orange dot at the top
+    /// right while a newer version is known (downloading or installing
+    /// included), else none.
     fn lasting_icon(&self) -> HICON {
         if self.problem.is_some() || self.suspended || matches!(self.status, Status::Problem(..) | Status::TooOld(_) | Status::Untrusted) {
             self.icons.error
         } else if matches!(self.status, Status::Unreachable) {
             self.icons.offline
+        } else if self.newest.is_some() {
+            self.icons.update
         } else {
             self.icons.normal
         }
@@ -2394,18 +2518,24 @@ impl App {
                 }
             }
             TIMER_UPDATES => {
-                // A fresh connection check, not the status shown (after sleep,
-                // it's from before): it asks once it reaches the server.
-                if self.client.is_some() && self.asking.due(SystemTime::now()) {
-                    self.start(Job::Check { quiet: true });
+                // Once: the answer (or its failure) arms it again; so does
+                // this, if it isn't due yet (after a wake, say).
+                unsafe { KillTimer(self.hwnd, TIMER_UPDATES) };
+                if self.client.is_none() {
+                    // Nothing to ask; once set up, the first check asks.
+                } else if self.asking.due(SystemTime::now()) {
+                    self.ask_for_update();
+                } else {
+                    self.arm_updates();
                 }
-                unsafe { SetTimer(self.hwnd, TIMER_UPDATES, 15 * 60_000, None) };
             }
             TIMER_INSTALLING => {
                 unsafe { KillTimer(self.hwnd, TIMER_INSTALLING) };
                 if self.updating == Updating::Started {
                     self.updating = Updating::Failed;
-                    self.notify("The update couldn't be installed", "The installer didn't finish. Try again in a moment.", Kind::Error, true);
+                    if let Some(version) = self.update_outside.take() {
+                        self.notify(&format!("Couldn't update to {version}"), "The installer didn't finish. Try again from the tray menu.", Kind::Error, true);
+                    }
                     self.refresh_window();
                 }
             }
@@ -2530,21 +2660,28 @@ impl App {
     }
 
     /// The hover text: the app's name, then what it's doing or how it's
-    /// connected ("Sending…", "Ready · crosscopypaste.com").
+    /// connected ("Sending…", "Ready · crosscopypaste.com"), then, while a
+    /// newer version is known, "Update to 0.5.11 is available".
     fn tooltip(&self) -> String {
+        let update = match self.update_item() {
+            menu::UpdateItem::Check => String::new(),
+            menu::UpdateItem::Update(v) | menu::UpdateItem::Download(v) => format!("\nUpdate to {v} is available"),
+            menu::UpdateItem::Updating(v) => format!("\nUpdating to {v}…"),
+        };
+        let tip = |before: &str, host: &str, after: &str| text::tray_tip(DISPLAY_NAME, before, host, &format!("{after}{update}"));
         if self.client.is_none() {
-            return text::tray_tip(DISPLAY_NAME, "Click to set this PC up", "", "");
+            return tip("Click to set this PC up", "", "");
         }
         let host = self.host();
         match (self.busy, &self.status) {
-            (Some(JobKind::Send), _) => text::tray_tip(DISPLAY_NAME, "Sending…", "", ""),
-            (Some(JobKind::Receive), _) => text::tray_tip(DISPLAY_NAME, "Receiving…", "", ""),
-            (_, Status::Problem(title, _)) => text::tray_tip(DISPLAY_NAME, title, "", ""),
-            (_, Status::TooOld(_)) => text::tray_tip(DISPLAY_NAME, "Update Cross Copy Paste", "", ""),
-            (_, Status::Unreachable) => text::tray_tip(DISPLAY_NAME, "Can't reach ", &host, ""),
-            (_, Status::Untrusted) => text::tray_tip(DISPLAY_NAME, "Can’t connect · ", &host, ""),
-            (_, Status::Unknown) => text::tray_tip(DISPLAY_NAME, "Connecting to ", &host, "…"),
-            (_, Status::Ready) => text::tray_tip(DISPLAY_NAME, "Ready · ", &host, ""),
+            (Some(JobKind::Send), _) => tip("Sending…", "", ""),
+            (Some(JobKind::Receive), _) => tip("Receiving…", "", ""),
+            (_, Status::Problem(title, _)) => tip(title, "", ""),
+            (_, Status::TooOld(_)) => tip("Update Cross Copy Paste", "", ""),
+            (_, Status::Unreachable) => tip("Can't reach ", &host, ""),
+            (_, Status::Untrusted) => tip("Can’t connect · ", &host, ""),
+            (_, Status::Unknown) => tip("Connecting to ", &host, "…"),
+            (_, Status::Ready) => tip("Ready · ", &host, ""),
         }
     }
 
@@ -2590,7 +2727,7 @@ impl App {
     }
 
     /// The connection check just reached the server: ask for this app's
-    /// newest version if it's due (6 hours after the last answer).
+    /// newest version if it's due (`update::Asking`).
     fn ask_if_due(&mut self) {
         if self.asking.due(SystemTime::now()) {
             self.ask_for_update();
@@ -2605,6 +2742,12 @@ impl App {
         }
         let first = !mem::replace(&mut self.leftovers_checked, true);
         self.start(Job::Status { first });
+    }
+
+    /// Wakes the app when the newest version is next due to be asked for.
+    fn arm_updates(&mut self) {
+        let left = self.asking.due_in(SystemTime::now()).max(Duration::from_secs(60));
+        unsafe { SetTimer(self.hwnd, TIMER_UPDATES, left.as_millis().min(u32::MAX as u128) as u32, None) };
     }
 
     /// The update notice, once per version: a notification with Update and
@@ -2622,14 +2765,22 @@ impl App {
         }
     }
 
-    /// The tray menu's first item while there's an update: what it says, and
-    /// whether it's greyed out (it's being installed).
-    fn update_item(&self) -> Option<(String, bool)> {
-        let version = self.newest.as_ref()?;
-        if !self.installed {
-            return Some((format!("Download {version}"), false));
+    /// The tray menu's item above About: checking for updates, the update
+    /// to install (or download, for a portable copy), or the one under way.
+    fn update_item(&self) -> menu::UpdateItem {
+        match &self.newest {
+            None => menu::UpdateItem::Check,
+            Some(v) if !self.installed => menu::UpdateItem::Download(v.clone()),
+            Some(v) if self.update_running() => menu::UpdateItem::Updating(v.clone()),
+            Some(v) => menu::UpdateItem::Update(v.clone()),
         }
-        Some((format!("Update to {version}"), self.update_running()))
+    }
+
+    /// "Check for updates" in the tray menu: asks the server now, without
+    /// waiting for the 6 hours, and says how it went.
+    fn check_for_updates(&mut self) {
+        self.update_check = true;
+        self.ask_for_update();
     }
 
     /// The update is downloading, or its installer is running.
@@ -2640,8 +2791,9 @@ impl App {
     /// Update, from the notice, the tray menu or the window: the installed
     /// copy downloads the new version, checks it, and has its installer put
     /// it in place, which restarts the app with its settings. A portable copy
-    /// opens the new file's download instead.
-    fn start_update(&mut self) {
+    /// opens the new file's download instead. `outside`: not from the window,
+    /// whose version line shows how it goes, so notifications say instead.
+    fn start_update(&mut self, outside: bool) {
         let Some(version) = self.newest.clone() else { return };
         if !self.installed {
             return shell_open(&update::file_url(&version, update::PORTABLE));
@@ -2651,6 +2803,10 @@ impl App {
         }
         self.toasts.hide_update();
         self.updating = Updating::Downloading(0);
+        self.update_outside = outside.then(|| version.clone());
+        if outside {
+            self.notify(&format!("Updating to {version}"), "Cross Copy Paste restarts by itself in a moment, with your settings.", Kind::Info, true);
+        }
         self.start(Job::Update { version });
     }
 
@@ -2666,7 +2822,7 @@ impl App {
     /// A click on a balloon: the update notice's updates.
     fn balloon_clicked(&mut self) {
         if self.update_balloon.clicked() {
-            self.start_update();
+            self.start_update(true);
         }
     }
 
@@ -2691,7 +2847,7 @@ impl App {
             for t in [TIMER_ICON, TIMER_WATCH, TIMER_CLEAR, TIMER_KEYS, TIMER_TOAST, TIMER_REFRESH, TIMER_RECHECK, TIMER_UPDATES, TIMER_INSTALLING] {
                 KillTimer(self.hwnd, t);
             }
-            for icon in [self.icons.normal, self.icons.ok, self.icons.error, self.icons.sending, self.icons.receiving, self.icons.offline] {
+            for icon in [self.icons.normal, self.icons.ok, self.icons.error, self.icons.sending, self.icons.receiving, self.icons.offline, self.icons.update] {
                 DestroyIcon(icon);
             }
         }

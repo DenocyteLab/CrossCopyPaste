@@ -31,6 +31,13 @@ struct MenuPanel: View {
             VStack(spacing: 0) {
                 MenuRow(title: "Settings…", keys: "⌘S") { model.openSettings() }
                     .keyboardShortcut("s", modifiers: .command)
+                // While no update is known: once one is, the card above offers it.
+                // (The App Store updates its own copy.)
+                if model.isSetUp, !Updater.fromAppStore, model.updater.state == .upToDate {
+                    MenuRow(title: model.updater.asked.title, keys: "", disabled: model.updater.asked != .idle) {
+                        Task { await model.checkForUpdates() }
+                    }
+                }
                 MenuRow(title: "Quit Cross Copy Paste", keys: "⌘Q") { Quit.now() }
                     .keyboardShortcut("q", modifiers: .command)
             }
@@ -421,22 +428,24 @@ private struct RowGroup<Content: View>: View {
 private struct MenuRow: View {
     let title: String
     let keys: String
+    var disabled = false
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack {
-                Text(title)
+                Text(title).foregroundStyle(disabled ? .secondary : .primary)
                 Spacer()
                 Text(keys).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.macHover : .clear))
+            .background(RoundedRectangle(cornerRadius: 7).fill(hovering && !disabled ? Color.macHover : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
         .onHover { hovering = $0 }
     }
 }

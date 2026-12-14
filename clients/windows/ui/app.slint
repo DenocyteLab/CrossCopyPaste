@@ -78,6 +78,9 @@ export global Icons {
     out property <string> plus: "M12 5v14M5 12h14";
     out property <string> back: "M19 12H5M11 18l-6-6 6-6";
     out property <string> error: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18ZM12 8v5M11.75 16.5a.25.25 0 1 0 .5 0a.25.25 0 1 0-.5 0Z";
+    // The update card's chip: a new version to get, or one that couldn't be installed.
+    out property <string> arrow-down: "M12 5v14M6 13l6 6 6-6";
+    out property <string> exclamation: "M12 6v8M11.75 18.5a.25.25 0 1 0 .5 0a.25.25 0 1 0-.5 0Z";
 }
 
 component Icon inherits Path {
@@ -1461,12 +1464,11 @@ export enum Screen { setup, join, home, account }
 // deleting the account, and Go Premium.
 export enum Dialog { none, confirm, password, email, remove, delete, premium }
 
-// An update, in the window's version line: one to install, one to download
-// (the portable copy), its download, its installer running, or one that
-// couldn't be installed.
+// An update: one to install, one to download (the portable copy), its
+// download, its installer running, or one that couldn't be installed.
 export enum UpdateState { none, available, portable, downloading, installing, failed }
 
-// The version line's update: "Update to 0.5.9" (the portable copy: "Download
+// The Account page's version line's update: "Update to 0.5.9" (the portable copy: "Download
 // 0.5.9"), "Downloading 0.5.9… 42%" with a bar, "Installing 0.5.9… it
 // restarts in a moment", or "The update couldn’t be installed · Try again".
 component UpdateNote inherits HorizontalLayout {
@@ -1528,12 +1530,138 @@ component UpdateNote inherits HorizontalLayout {
     }
 }
 
+// The update, across the top of the home screen (the Mac panel's card): a
+// new version to install (the portable copy: to download), its download, its
+// installer running, or one that couldn't be installed. Blue, as the web
+// badge; red when it failed.
+component UpdateCard inherits Rectangle {
+    in property <UpdateState> state;
+    in property <string> version;
+    // This app's version.
+    in property <string> current;
+    in property <int> percent;
+    callback clicked();
+    callback download-instead();
+    property <bool> failed: root.state == UpdateState.failed;
+    property <color> tint: root.failed ? (Theme.dark ? #FF8A8A : #B42318) : (Theme.dark ? #9CC6FF : #2563C9);
+    border-radius: 18px;
+    background: root.failed ? (Theme.dark ? #FF6B6B14 : #B423180D) : (Theme.dark ? #7DB4FF12 : #2563C90D);
+    border-width: 1px;
+    border-color: root.failed ? (Theme.dark ? #FF6B6B59 : #B4231847) : (Theme.dark ? #7DB4FF42 : #2563C93D);
+    accessible-role: groupbox;
+    accessible-label: title.text;
+    HorizontalLayout {
+        padding-top: 14px;
+        padding-bottom: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: root.failed ? (Theme.dark ? #FF6B6B29 : #B423181F) : (Theme.dark ? #7DB4FF29 : #2563C91F);
+                Icon {
+                    d: root.failed ? Icons.exclamation : Icons.arrow-down;
+                    size: 18px;
+                    stroke: root.tint;
+                    stroke-width: 2.2px;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            title := Text {
+                text: root.state == UpdateState.downloading ? "Downloading " + root.version + "… " + root.percent + "%"
+                    : root.state == UpdateState.installing ? "Installing…"
+                    : root.failed ? "The update couldn’t be installed."
+                    : "Version " + root.version + " is available";
+                color: Theme.text;
+                font-size: 14.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.state != UpdateState.downloading: Text {
+                text: root.state == UpdateState.installing ? "Cross Copy Paste restarts in a moment."
+                    : root.failed ? "Nothing was changed."
+                    : root.state == UpdateState.portable ? "You have " + root.current + ". Quit Cross Copy Paste and put the new file in place of this one."
+                    : "You have " + root.current + ". It restarts by itself, with your settings.";
+                color: Theme.text2;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if root.state == UpdateState.downloading: HorizontalLayout {
+                padding-top: 5px;
+                Rectangle {
+                    max-width: 360px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.dark ? #FFFFFF1F : #231E171A;
+                    accessible-role: progress-indicator;
+                    accessible-label: "Downloading " + root.version;
+                    accessible-value: root.percent;
+                    accessible-value-minimum: 0;
+                    accessible-value-maximum: 100;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * min(max(root.percent, 0), 100) / 100;
+                        height: parent.height;
+                        border-radius: 2.5px;
+                        background: root.tint;
+                    }
+                }
+                Rectangle { }
+            }
+        }
+        if root.state == UpdateState.available || root.state == UpdateState.portable: VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            PrimaryButton {
+                height: 36px;
+                side: 18px;
+                text: root.state == UpdateState.portable ? "Download " + root.version : "Update";
+                clicked => { root.clicked(); }
+            }
+        }
+        if root.failed: VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                PrimaryButton {
+                    height: 36px;
+                    side: 18px;
+                    text: "Try again";
+                    clicked => { root.clicked(); }
+                }
+                OutlineButton {
+                    text: "Download instead";
+                    clicked => { root.download-instead(); }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Cross Copy Paste";
     icon: root.logo;
     default-font-family: Theme.font;
     preferred-width: 920px;
-    preferred-height: 800px;
+    // The window fits its content (window.rs, `fit`): it opens as tall as the
+    // page, up to `fit-limit`, and is fitted again each time the page's
+    // height changes. Past the screen's work area, the page scrolls.
+    preferred-height: min(page.preferred-height, root.fit-limit);
+    in property <length> fit-limit: 100000px;
+    out property <length> content-height: page.preferred-height;
+    callback fit();
+    changed content-height => { root.fit(); }
+    // The user resizing it: `fit` leaves the height they chose.
+    changed width => { root.fit(); }
     // Narrower, and the Send and Receive tiles would run into the options.
     min-width: 880px;
     min-height: 480px;
@@ -1542,11 +1670,14 @@ export component AppWindow inherits Window {
     in property <image> logo;
     in property <Screen> screen: Screen.setup;
     in property <string> version;
-    // An update, in the version line (`UpdateNote`).
+    // An update: the card atop the home screen (`UpdateCard`), and the
+    // Account page's version line (`UpdateNote`).
     in property <UpdateState> update-state;
     in property <string> update-version;
     in property <int> update-percent;
     callback update-clicked();
+    // It couldn't be installed: the installer's download, to run by hand.
+    callback update-download();
 
     // Setting up.
     in-out property <string> setup-code;
@@ -2480,6 +2611,16 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // A newer version: the one place to update from on this screen.
+                if root.update-state != UpdateState.none: UpdateCard {
+                    state: root.update-state;
+                    version: root.update-version;
+                    current: root.version;
+                    percent: root.update-percent;
+                    clicked => { root.update-clicked(); }
+                    download-instead => { root.update-download(); }
+                }
+
                 // On the Cloud, a certificate that isn't trusted: the sign-in
                 // is kept, and Send and Receive stay.
                 if root.cert-warning: Rectangle {
@@ -2967,19 +3108,9 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 8px;
+                    // The version only: an update is offered by the card above.
                     Text {
                         text: (root.cloud ? "Cloud" : "Self-hosted") + " · v" + root.version + " ·";
-                        color: Theme.text2;
-                        font-size: 12px;
-                    }
-                    if root.update-state != UpdateState.none: UpdateNote {
-                        state: root.update-state;
-                        version: root.update-version;
-                        percent: root.update-percent;
-                        clicked => { root.update-clicked(); }
-                    }
-                    if root.update-state != UpdateState.none: Text {
-                        text: "·";
                         color: Theme.text2;
                         font-size: 12px;
                     }

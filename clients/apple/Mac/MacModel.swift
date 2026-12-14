@@ -373,6 +373,12 @@ final class MacModel {
 
     // MARK: - This Mac
 
+    /// Check for Updates… in the panel: asks the server now.
+    func checkForUpdates() async {
+        guard let client = try? ClipActions.client(state) else { return }
+        await updater.checkNow(client)
+    }
+
     /// Checks the connection, and picks up a rename made in the web UI.
     /// Quietly: the status stays as it is until there's an answer (the
     /// minute's look while the server can't be reached).
@@ -404,9 +410,9 @@ final class MacModel {
         } catch {
             status = .problem(.message(error.localizedDescription))
         }
-        // A newer version (every six hours at most), only once the server has
-        // answered: also while this one is too old for it, as the status still
-        // answers then (and asks at once).
+        // A newer version, every six hours at most (across restarts and
+        // wakes too), only once the server has answered: also while this one
+        // is too old for it, as the status still answers then (and asks at once).
         var tooOld = false
         if case .problem(let error) = status { tooOld = error.isTooOld }
         if status == .ready || tooOld, let client = try? ClipActions.client(state) {

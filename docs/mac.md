@@ -25,8 +25,12 @@ while the disk image is still open, it offers to eject it and to move the
 downloaded `.dmg` to the Trash (macOS then asks once whether it may use your
 Downloads folder).
 
-- **Updating:** when a new version is out, a notification says so (once per
-  version), and the panel and Settings offer **Update**. It downloads the new
+- **Updating:** the app asks its server for the newest version at most every
+  six hours, restarts and wakes included; **Check for Updates…** in the
+  panel, below Settings, asks at once.
+  When a new version is out, a notification says so (once per version), an
+  orange dot shows on the menu bar icon, and the panel and Settings offer
+  **Update**. It downloads the new
   disk image from the release, checks it against the release's signed
   checksums and Apple's signature, puts the new app in the old one's place
   (the old one goes to the Trash) and restarts it. Your settings stay. If it

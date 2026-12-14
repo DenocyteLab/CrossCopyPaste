@@ -7,9 +7,18 @@ use crate::config::HIDE_AFTER_CHOICES;
 use crate::ui::{self, AppWindow, Dialog, PasskeyRow, Screen, Theme, UpdateState};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use windows_sys::Win32::Foundation::HWND;
+use std::{mem, ptr};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+};
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_OVERLAPPEDWINDOW,
+};
 
 /// What the window asks the app to do.
 pub enum Command {
@@ -82,9 +91,10 @@ pub enum Command {
     Unlock(String),
     /// Giving up on unlocking: sign this PC out again.
     UnlockSignOut,
-    /// The version line's update: update (or try again), or download the
-    /// portable file.
+    /// The update: update (or try again), or download the portable file.
     Update,
+    /// It couldn't be installed: "Download instead" (its installer).
+    UpdateDownload,
 }
 
 /// What a dialog's fields hold when its button is clicked.
@@ -206,6 +216,9 @@ pub struct View {
 
 thread_local! {
     static WINDOW: RefCell<Option<AppWindow>> = const { RefCell::new(None) };
+    /// The window's width (logical pixels, so the same on screens of other
+    /// scales) when `fit` last looked: 0 when it has just opened.
+    static FIT_WIDTH: Cell<u32> = const { Cell::new(0) };
 }
 
 fn with_window<R>(f: impl FnOnce(&AppWindow) -> R) -> Option<R> {
@@ -226,8 +239,13 @@ pub fn open(view: &View, on_command: fn(Command)) {
         refresh(view);
         with_window(|w| {
             w.set_setup_code(SharedString::new());
+            if let Some(limit) = opening_limit() {
+                w.set_fit_limit(limit);
+            }
             let _ = w.show();
         });
+        FIT_WIDTH.set(0);
+        slint::Timer::single_shot(std::time::Duration::ZERO, fit);
     } else {
         refresh(view);
     }
@@ -380,12 +398,88 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
     });
     w.on_unlock_sign_out(move || on_command(Command::UnlockSignOut));
     w.on_update_clicked(move || on_command(Command::Update));
+    w.on_update_download(move || on_command(Command::UpdateDownload));
+    // Not while Slint is working out the change: once it's done.
+    w.on_fit(|| slint::Timer::single_shot(std::time::Duration::ZERO, fit));
     w.window().on_close_requested(|| {
         // Drop the window once Slint is done with it: its memory goes too.
         slint::Timer::single_shot(std::time::Duration::ZERO, || WINDOW.with(|cell| drop(cell.borrow_mut().take())));
         CloseRequestResponse::HideWindow
     });
     Ok(w)
+}
+
+/// The tallest the window opens (logical pixels): the work area of the main
+/// screen, where Windows usually puts a new window, less a title bar and
+/// borders. `fit` then fits it to the screen it's on.
+fn opening_limit() -> Option<f32> {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFO = mem::zeroed();
+        info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        let (mut dpi, mut dpi_y) = (96u32, 96u32);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        let mut frame = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi);
+        let room = (info.rcWork.bottom - info.rcWork.top) - (frame.bottom - frame.top);
+        (room > 0).then(|| room as f32 * 96.0 / dpi.max(1) as f32)
+    }
+}
+
+/// Fits the window's height to its content: as tall as the page wants
+/// (Slint's layout), up to the work area of the screen it's on (above the
+/// taskbar, at that screen's scale), past which the page scrolls. Its top
+/// edge stays where it is, unless its bottom would go below the work area:
+/// then it moves up. Its width is left alone, and so is a height the user
+/// chose, until the content changes: a width the user changed reflows the
+/// page, which isn't fitted. Not while it's maximized or minimized.
+fn fit() {
+    let Some((hwnd, content, scale, width)) = with_window(|w| {
+        let scale = w.window().scale_factor();
+        Some((hwnd()?, w.get_content_height(), scale, w.window().size().to_logical(scale).width.round() as u32))
+    })
+    .flatten() else {
+        return;
+    };
+    // A new width: the user is resizing it (the page reflows). Their size
+    // stays until the content itself changes.
+    let last = FIT_WIDTH.replace(width);
+    if last != 0 && last != width {
+        return;
+    }
+    unsafe {
+        if IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 {
+            return;
+        }
+        let zero = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let (mut outer, mut client, mut seen) = (zero, zero, zero);
+        if GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+            return;
+        }
+        // The window as it's seen: without the invisible borders it's resized by.
+        let size = mem::size_of::<RECT>() as u32;
+        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&mut seen as *mut RECT).cast(), size) != 0 {
+            seen = outer;
+        }
+        let mut info: MONITORINFO = mem::zeroed();
+        info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return;
+        }
+        let work = info.rcWork;
+        // The title bar and borders, around the page.
+        let frame = (seen.bottom - seen.top) - (client.bottom - client.top);
+        let height = ((content * scale).ceil() as i32 + frame).min(work.bottom - work.top);
+        let top = if seen.top + height > work.bottom { (work.bottom - height).max(work.top) } else { seen.top };
+        let (above, below) = (seen.top - outer.top, outer.bottom - seen.bottom);
+        let (y, h) = (top - above, height + above + below);
+        if (y, h) != (outer.top, outer.bottom - outer.top) {
+            SetWindowPos(hwnd, ptr::null_mut(), outer.left, y, outer.right - outer.left, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
 }
 
 /// Shows `view` in the window, if it's open. The text being typed (the setup

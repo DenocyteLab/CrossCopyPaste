@@ -138,11 +138,11 @@ func (a *app) hints(cmd string) bool {
 
 // updateHintEvery is how often ccopy, used in a terminal, looks for a newer
 // version of itself.
-const updateHintEvery = 24 * time.Hour
+const updateHintEvery = 6 * time.Hour
 
 // hintUpdate says, after a command that went well, when the server knows a
 // newer ccopy: "ccopy 0.5.9 is out: run ccopy update". Only to a person (in a
-// terminal; scripts never get it), and at most once a day: when it last
+// terminal; scripts never get it), and at most every six hours: when it last
 // looked is kept next to the settings, in config-update.
 func (a *app) hintUpdate() {
 	if !a.stderrTTY || a.config == "" {

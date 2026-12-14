@@ -75,5 +75,9 @@ mod tests {
         let t = tray_tip("Cross Copy Paste", "Connecting to ", &long, "…");
         assert_eq!(t.encode_utf16().count(), 127);
         assert!(t.starts_with("Cross Copy Paste\nConnecting to clips.clips.") && t.ends_with("……"), "{t}");
+        // With an update known, its line stays whole: only the address is cut.
+        let t = tray_tip("Cross Copy Paste", "Ready · ", &long, "\nUpdate to 0.5.11 is available");
+        assert_eq!(t.encode_utf16().count(), 127);
+        assert!(t.starts_with("Cross Copy Paste\nReady · clips.") && t.ends_with("…\nUpdate to 0.5.11 is available"), "{t}");
     }
 }

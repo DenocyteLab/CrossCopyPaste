@@ -372,6 +372,8 @@ final class StatusItemController: NSObject {
     private let popover = NSPopover()
     /// The badge on the icon: what's happening, or what's wrong.
     private let badge = MenuBarBadge()
+    /// The orange dot at its top corner while an update is out.
+    private let updateDot = UpdateDot()
     private let model: MacModel
 
     init(model: MacModel) {
@@ -390,6 +392,15 @@ final class StatusItemController: NSObject {
                 badge.heightAnchor.constraint(equalToConstant: 10),
                 badge.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -2),
                 badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -1),
+            ])
+            updateDot.isHidden = true
+            updateDot.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(updateDot)
+            NSLayoutConstraint.activate([
+                updateDot.widthAnchor.constraint(equalToConstant: 7),
+                updateDot.heightAnchor.constraint(equalToConstant: 7),
+                updateDot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
+                updateDot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3),
             ])
         }
         popover.behavior = .transient
@@ -447,9 +458,23 @@ final class StatusItemController: NSObject {
     private func watchBadge() {
         withObservationTracking {
             badge.kind = model.badge
+            // An update out (and while it's installing): the dot, and the tooltip says why.
+            let version = model.updater.version
+            updateDot.isHidden = version == nil
+            item.button?.toolTip = version.map { "Cross Copy Paste: Update to \($0) is available" }
+            item.button?.setAccessibilityLabel(version == nil ? "Cross Copy Paste" : "Cross Copy Paste, update available")
         } onChange: { [weak self] in
             Task { @MainActor in self?.watchBadge() }
         }
+    }
+}
+
+/// The dot on the menu bar icon while an update is out: the app's orange, as
+/// on the Windows tray icon.
+final class UpdateDot: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0xFE / 255, green: 0xA0 / 255, blue: 0x01 / 255, alpha: 1).setFill()
+        NSBezierPath(ovalIn: bounds).fill()
     }
 }
 

@@ -13,6 +13,7 @@ mod config;
 mod hotkey;
 mod icon;
 mod load_config;
+mod menu;
 mod proto;
 mod reports;
 mod targets;

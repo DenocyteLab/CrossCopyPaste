@@ -24,7 +24,15 @@ final class Updater {
         case failed(String)
     }
 
-    private(set) var state: State = .upToDate
+    private(set) var state: State = Updater.restored()
+    /// The newest version the server named, kept: a restart within the six
+    /// hours doesn't ask again, and still offers it.
+    private static let newestKey = "updateNewest"
+    private static func restored() -> State {
+        guard !fromAppStore, let newest = UserDefaults.standard.string(forKey: newestKey),
+              Releases.isNewer(newest, than: current) else { return .upToDate }
+        return .available(newest)
+    }
 
     /// The newer version on offer, in whatever state.
     var version: String? {
@@ -47,8 +55,12 @@ final class Updater {
 
     /// Asked at most this often: the server's answer changes only with a release.
     private static let every: TimeInterval = 6 * 60 * 60
-    /// When the server last answered: a question that got no answer doesn't count.
-    @ObservationIgnored private var answered: Date?
+    /// When the server last answered: a question that got no answer doesn't
+    /// count. Kept, so a restart within the six hours doesn't ask again.
+    @ObservationIgnored private var answered: Date? = UserDefaults.standard.object(forKey: Updater.answeredKey) as? Date {
+        didSet { UserDefaults.standard.set(answered, forKey: Self.answeredKey) }
+    }
+    private static let answeredKey = "updateAnswered"
     @ObservationIgnored private var asking = false
     /// Too old for the server, and asked since without waiting the six hours:
     /// once each time it becomes too old.
@@ -61,17 +73,19 @@ final class Updater {
     /// connection check (MacModel.check). `tooOld`: the server turns this
     /// version away; with no newer one known yet, it asks at once, as the
     /// server has likely just moved on to one.
-    func check(_ client: Client, tooOld: Bool = false) async {
+    func check(_ client: Client, tooOld: Bool = false, force: Bool = false) async {
         guard !Self.fromAppStore, !asking else { return }
-        let now = tooOld && !askedWhileTooOld && state == .upToDate
+        let now = force || (tooOld && !askedWhileTooOld && state == .upToDate)
         if !tooOld { askedWhileTooOld = false }
-        if !now, let answered, Date().timeIntervalSince(answered) < Self.every { return }
+        // (A time ahead of now, from a clock put right since, counts as due.)
+        if !now, let answered, (0..<Self.every).contains(Date().timeIntervalSince(answered)) { return }
         asking = true
         defer { asking = false }
         guard let apps = await client.newestApps() else { return }
         answered = Date()
         if now { askedWhileTooOld = true }
         guard let newest = apps["macos"] else { return }
+        UserDefaults.standard.set(newest, forKey: Self.newestKey)
         switch state {
         case .downloading, .installing: return
         case .failed(let v) where v == newest: return
@@ -85,6 +99,47 @@ final class Updater {
         if UserDefaults.standard.string(forKey: Self.notifiedKey) != newest {
             UserDefaults.standard.set(newest, forKey: Self.notifiedKey)
             Notifier.shared.showUpdate(newest)
+        }
+    }
+
+    /// Check for Updates… in the panel, while no update is known: what it
+    /// says while it asks, and for a moment after.
+    enum Asked: Equatable {
+        case idle, checking, upToDate, failed
+
+        var title: String {
+            switch self {
+            case .idle: "Check for Updates…"
+            case .checking: "Checking…"
+            case .upToDate: "Up to Date ✓"
+            case .failed: "Couldn’t Check for Updates"
+            }
+        }
+    }
+
+    private(set) var asked: Asked = .idle
+    @ObservationIgnored private var askedReset: Task<Void, Never>?
+
+    /// Check for Updates…: asks the server now, without the six hours' wait.
+    /// A newer version shows as the update card (with its notification, once
+    /// per version); none, or no answer, says so for 3 seconds.
+    func checkNow(_ client: Client) async {
+        guard !Self.fromAppStore, asked != .checking, !asking else { return }
+        askedReset?.cancel()
+        asked = .checking
+        let before = answered
+        await check(client, force: true)
+        if answered == nil || answered == before {
+            asked = .failed
+        } else if state == .upToDate {
+            asked = .upToDate
+        } else {
+            asked = .idle // the card shows instead
+            return
+        }
+        askedReset = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.asked = .idle }
         }
     }
 

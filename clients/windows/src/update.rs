@@ -77,30 +77,48 @@ pub fn newest_in_status(body: &[u8], app: &str) -> Option<Option<String>> {
 }
 
 /// How often the server is asked for the newest version, at most: 6 hours
-/// after it last answered.
+/// after it last answered, even across restarts.
 pub const ASK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// After an ask that was due failed (no network), the next is an hour later.
+pub const RETRY_AFTER: Duration = Duration::from_secs(3600);
 
-/// When to ask the server for this app's newest version. Only an answer
-/// counts: an ask that fails (no network) leaves it due. And it's asked only
-/// once the server has just been reached, by the connection check, or by an
-/// answer that this app is too old.
+/// When to ask the server for this app's newest version: 6 hours after its
+/// last answer (kept with the app's state, so a restart doesn't ask again
+/// sooner). A failed ask isn't an answer: it's tried again an hour later.
+/// "Check for updates" and an answer that this app is too old ask at once,
+/// whatever the time.
 #[derive(Default)]
 pub struct Asking {
     /// When the server last answered, by the clock, so time asleep counts.
     answered: Option<SystemTime>,
+    /// An ask failed: not before this, again.
+    retry: Option<SystemTime>,
     /// This app is too old for the server, and the newest version was asked
     /// for at once.
     too_old_asked: bool,
 }
 
 impl Asking {
-    /// Whether to ask now that the server has been reached: 6 hours after its
-    /// last answer, or at once if the clock was put back since.
+    /// As the last run left it: when the server last answered.
+    pub fn new(answered: Option<SystemTime>) -> Asking {
+        Asking { answered, ..Asking::default() }
+    }
+
+    /// How long until it's due: 6 hours after the last answer (at once if
+    /// there's none, or it's ahead of the clock, which was put right since),
+    /// and no sooner than an hour after a failed ask.
+    pub fn due_in(&self, now: SystemTime) -> Duration {
+        let answer = match self.answered.map(|t| now.duration_since(t)) {
+            Some(Ok(since)) => ASK_EVERY.saturating_sub(since),
+            None | Some(Err(_)) => Duration::ZERO,
+        };
+        // At most an hour away, if the clock was put back since.
+        let failure = self.retry.and_then(|t| t.duration_since(now).ok()).unwrap_or_default().min(RETRY_AFTER);
+        answer.max(failure)
+    }
+
     pub fn due(&self, now: SystemTime) -> bool {
-        match self.answered.map(|t| now.duration_since(t)) {
-            None | Some(Err(_)) => true,
-            Some(Ok(since)) => since >= ASK_EVERY,
-        }
+        self.due_in(now).is_zero()
     }
 
     /// The server says this app is too old: whether to ask at once, without
@@ -124,11 +142,13 @@ impl Asking {
     /// The server answered.
     pub fn answered(&mut self, now: SystemTime) {
         self.answered = Some(now);
+        self.retry = None;
     }
 
-    /// The ask failed: nothing counts as asked, so the next answer that this
-    /// app is too old asks again.
-    pub fn unanswered(&mut self) {
+    /// The ask failed: it's tried again an hour later (or when it's due, if
+    /// that's later), and the next answer that this app is too old asks again.
+    pub fn unanswered(&mut self, now: SystemTime) {
+        self.retry = Some(now + RETRY_AFTER);
         self.too_old_asked = false;
     }
 }
@@ -277,7 +297,7 @@ fn get(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body
         if !from_github(&url) {
             return Err("The download was sent somewhere other than GitHub.".into());
         }
-        let resp = agent.get(&url).call().map_err(|e| format!("Couldn't reach GitHub: {e}."))?;
+        let resp = agent.get(&url).call().map_err(unreachable)?;
         match resp.status().as_u16() {
             200 => return Ok(resp),
             301 | 302 | 303 | 307 | 308 => match resp.headers().get("location").and_then(|l| l.to_str().ok()) {
@@ -291,31 +311,49 @@ fn get(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body
     Err("GitHub redirected too many times.".into())
 }
 
+/// Why GitHub couldn't be reached, as the app says it for its server.
+fn unreachable(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::HostNotFound => "Can't find github.com. Check this PC's internet connection.".into(),
+        ureq::Error::Timeout(_) => "GitHub didn't answer in time.".into(),
+        ureq::Error::ConnectionFailed => "Can't connect to GitHub. Check this PC's internet connection.".into(),
+        e => format!("Couldn't talk to GitHub: {e}."),
+    }
+}
+
+/// A download cut short, or longer than it may be.
+fn unfinished(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::BodyExceedsLimit(_) => "The download is larger than this app accepts.".into(),
+        _ => "The download didn't finish.".into(),
+    }
+}
+
 /// A small release file, whole.
 fn fetch(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    get(agent, url)?.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| format!("Couldn't download it: {e}."))
+    get(agent, url)?.body_mut().with_config().limit(limit).read_to_vec().map_err(unfinished)
 }
 
 /// Downloads the installer to `path`, a file that mustn't exist yet, saying
 /// how far it's got (in percent) as it goes; then checks it's `want`.
 fn save(agent: &ureq::Agent, url: &str, path: &Path, want: &[u8; 32], progress: &mut dyn FnMut(u8)) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("Couldn't download it: {e}.");
+    let unsaved = |e: std::io::Error| format!("Couldn't save the download: {e}.");
     let mut resp = get(agent, url)?;
     let total = resp.body().content_length().filter(|&n| n > 0);
     if total.is_some_and(|n| n > MAX_INSTALLER) {
-        return Err("The installer is larger than this app accepts.".into());
+        return Err("The download is larger than this app accepts.".into());
     }
     let mut body = resp.body_mut().with_config().limit(MAX_INSTALLER).reader();
-    let mut file = File::create_new(path).map_err(|e| format!("Couldn't save it: {e}."))?;
+    let mut file = File::create_new(path).map_err(unsaved)?;
     let mut sha = Context::new(&SHA256);
     let mut buf = vec![0; 64 * 1024];
     let (mut done, mut shown) = (0u64, 0u8);
     loop {
-        let n = body.read(&mut buf).map_err(failed)?;
+        let n = body.read(&mut buf).map_err(|_| "The download didn't finish.".to_string())?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("Couldn't save it: {e}."))?;
+        file.write_all(&buf[..n]).map_err(unsaved)?;
         sha.update(&buf[..n]);
         done += n as u64;
         if let Some(total) = total {
@@ -326,7 +364,7 @@ fn save(agent: &ureq::Agent, url: &str, path: &Path, want: &[u8; 32], progress: 
             }
         }
     }
-    file.sync_all().map_err(|e| format!("Couldn't save it: {e}."))?;
+    file.sync_all().map_err(unsaved)?;
     if sha.finish().as_ref() != want {
         return Err("The download doesn't match the release's checksum.".into());
     }
@@ -394,29 +432,51 @@ mod tests {
         assert_eq!(newest_in_status(b"", "windows"), None);
     }
 
-    /// Every 6 hours after an answer, not after an ask; too old asks at once,
-    /// once each time, unless a newer version is known.
+    /// 6 hours after an answer, across restarts; an hour after a failed ask;
+    /// too old asks at once, once each time, unless a newer version is known.
     #[test]
     fn when_to_ask() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        let hours = |h: u64| start + Duration::from_secs(h * 3600);
+        let at = |h: u64, m: u64| start + Duration::from_secs(h * 3600 + m * 60);
+        let hours = |h: u64| Duration::from_secs(h * 3600);
+
         let mut asking = Asking::default();
         assert!(asking.due(start), "never answered");
-        asking.unanswered();
-        assert!(asking.due(hours(1)), "a failed ask isn't an answer");
-        asking.answered(hours(1));
-        assert!(!asking.due(hours(1)));
-        assert!(!asking.due(hours(6) + Duration::from_secs(3599)));
-        assert!(asking.due(hours(7)));
-        assert!(asking.due(start), "the clock was put back");
+        asking.answered(at(1, 0));
+        assert_eq!(asking.due_in(at(1, 0)), hours(6));
+        assert!(!asking.due(at(6, 59)));
+        assert!(asking.due(at(7, 0)));
+
+        // Started again 2 hours after the answer: 4 hours left.
+        let restarted = Asking::new(Some(start));
+        assert_eq!(restarted.due_in(at(2, 0)), hours(4));
+        assert!(restarted.due(at(6, 0)));
+        assert!(Asking::new(Some(at(5, 0))).due(start), "an answer ahead of the clock: it was put right since");
+
+        // A failed ask that was due: an hour later.
+        let mut asking = Asking::new(Some(start));
+        asking.unanswered(at(7, 0));
+        assert_eq!(asking.due_in(at(7, 0)), hours(1));
+        assert!(!asking.due(at(7, 59)));
+        assert!(asking.due(at(8, 0)));
+        asking.answered(at(8, 0));
+        assert_eq!(asking.due_in(at(8, 0)), hours(6), "answered: the hour is forgotten");
+        // A failed "Check for updates" an hour after an answer: still 5 hours left.
+        asking.unanswered(at(9, 0));
+        assert_eq!(asking.due_in(at(9, 0)), hours(5));
+        // The clock put back a day after a failure: never more than the hour.
+        let mut asking = Asking::default();
+        asking.unanswered(at(30, 0));
+        assert_eq!(asking.due_in(at(6, 0)), hours(1));
 
         // Too old just after an "up to date": asked at once, once.
+        let mut asking = Asking::new(Some(start));
         assert!(asking.too_old(false));
         assert!(!asking.too_old(false), "once each time it's too old");
         asking.not_too_old();
         assert!(asking.too_old(false), "too old again, later");
         // That ask failed: the next 426 asks again.
-        asking.unanswered();
+        asking.unanswered(start);
         assert!(asking.too_old(false));
         asking.not_too_old();
         assert!(!asking.too_old(true), "the update is known already");

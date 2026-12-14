@@ -15,6 +15,9 @@ pub enum Badge {
     Receiving,
     /// The server can't be reached: an orange dot, until it can.
     Offline,
+    /// A newer version is known: a small orange dot at the top right, until
+    /// it's installed.
+    Update,
 }
 
 type Rgba = [f32; 4]; // premultiplied
@@ -85,6 +88,20 @@ fn render(size: u32, shade: impl Fn(f32, f32) -> Rgba) -> Vec<u8> {
 fn shade(u: f32, v: f32, badge: Badge) -> Rgba {
     let mut c = [0.0; 4];
     pages(&mut c, u * 512.0, v * 512.0);
+    // The update dot: about a quarter of the icon, in its top right corner,
+    // in the app's orange, with a thin transparent ring (the taskbar shows
+    // through) to set it apart from the pages.
+    if badge == Badge::Update {
+        let (cx, cy, r) = (0.86, 0.14, 0.14);
+        let d = ((u - cx).powi(2) + (v - cy).powi(2)).sqrt();
+        if d < r + 0.06 {
+            c = [0.0; 4];
+        }
+        if d < r {
+            over(&mut c, ORANGE, 1.0);
+        }
+        return c;
+    }
     // The badge: about 60% of the icon, so its glyph reads even at 16 px.
     let (cx, cy, r) = (0.69, 0.69, 0.31);
     if badge != Badge::None {
@@ -102,7 +119,7 @@ fn shade(u: f32, v: f32, badge: Badge) -> Rgba {
                 Badge::Error => near(&[(0.0, -0.479, 0.0, 0.104)], 0.175) || (gu.powi(2) + (gv - 0.479).powi(2)).sqrt() < 0.1875,
                 Badge::Sending => near(&[(-0.36, 0.36, 0.34, -0.34), (-0.22, -0.36, 0.36, -0.36), (0.36, -0.36, 0.36, 0.22)], 0.15),
                 Badge::Receiving => near(&[(0.36, -0.36, -0.34, 0.34), (0.22, 0.36, -0.36, 0.36), (-0.36, 0.36, -0.36, -0.22)], 0.15),
-                Badge::Offline | Badge::None => false,
+                Badge::Offline | Badge::Update | Badge::None => false,
             };
             if glyph {
                 over(&mut c, WHITE, 1.0);
@@ -237,7 +254,8 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
-fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+/// How far (px, py) is from the line from (ax, ay) to (bx, by); the menu's icons use it too.
+pub(crate) fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let (dx, dy) = (bx - ax, by - ay);
     let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
     ((px - ax - t * dx).powi(2) + (py - ay - t * dy).powi(2)).sqrt()
@@ -386,6 +404,31 @@ mod tests {
         assert!(off[0] > off[1] && off[1] > off[2], "offline badge should be orange: {off:?}");
     }
 
+    /// The update dot: the app's orange in the top right corner, a clear ring
+    /// around it, and the rest of the icon as it is.
+    #[test]
+    fn update_dot() {
+        for n in [16u32, 24, 32] {
+            let (plain, dot) = (rgba(n, Badge::None), rgba(n, Badge::Update));
+            let at = |px: &[u8], u: f32, v: f32| {
+                let i = (((v * n as f32) as u32 * n + (u * n as f32) as u32) * 4) as usize;
+                [px[i], px[i + 1], px[i + 2], px[i + 3]]
+            };
+            assert_eq!(at(&dot, 0.86, 0.14), [254, 160, 1, 255], "at {n} px");
+            if n >= 24 {
+                // At 16 px the ring is about a pixel: none of it is wholly clear.
+                assert_eq!(at(&dot, 0.86, 0.14 + 0.14 + 0.03)[3], 0, "the ring at {n} px");
+            }
+            assert_eq!(at(&dot, 0.5, 0.6), at(&plain, 0.5, 0.6));
+            assert_eq!(at(&dot, 0.8, 0.8), at(&plain, 0.8, 0.8), "nothing at the bottom right, where the other badges go");
+            // About a quarter of the icon wide: its pixels at least half orange, across its middle.
+            let row = (0.14 * n as f32) as u32;
+            let wide = (0..n).filter(|&x| dot[((row * n + x) * 4) as usize..][..4].starts_with(&[254, 160, 1]) && dot[((row * n + x) * 4 + 3) as usize] >= 128);
+            let wide = wide.count() as f32;
+            assert!(wide >= 0.2 * n as f32 && wide <= 0.32 * n as f32, "{wide} of {n} px");
+        }
+    }
+
     #[test]
     fn setup_icon_is_a_box_with_the_pages() {
         let n = 64u32;
@@ -431,9 +474,14 @@ fn export_icon() {
     for size in [16u32, 32, 256] {
         std::fs::write(dir.join(format!("setup-{size}.rgba")), setup_rgba(size)).unwrap();
     }
-    for (name, badge) in
-        [("ok", Badge::Ok), ("error", Badge::Error), ("sending", Badge::Sending), ("receiving", Badge::Receiving), ("offline", Badge::Offline)]
-    {
+    for (name, badge) in [
+        ("ok", Badge::Ok),
+        ("error", Badge::Error),
+        ("sending", Badge::Sending),
+        ("receiving", Badge::Receiving),
+        ("offline", Badge::Offline),
+        ("update", Badge::Update),
+    ] {
         for size in [16u32, 24, 32] {
             std::fs::write(dir.join(format!("badge-{name}-{size}.rgba")), rgba(size, badge)).unwrap();
         }

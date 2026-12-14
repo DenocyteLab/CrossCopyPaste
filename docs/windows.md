@@ -20,11 +20,13 @@ The installer isn't code-signed yet, so SmartScreen may warn: click **More info 
 - You choose whether to add a **Start menu entry** and **Start with Windows**.
 - Cross Copy Paste shows up in **Settings → Apps**, with an uninstaller.
 - **Updating:** when a new version is out, Cross Copy Paste says so once, in a
-  notification, and offers it at the bottom of its window and first in the tray menu.
-  **Update** downloads it, checks that it's signed by Cross Copy Paste, and runs its
-  installer, which closes Cross Copy Paste, replaces it, keeps your choices and settings,
-  and starts it again. (It learns of new versions from the server it's set up with, every
-  6 hours at most.) Or run the newer installer yourself.
+  notification, and offers it at the top of its window and in the tray menu, above
+  About. **Update** downloads it, checks that it's signed by Cross Copy Paste, and runs
+  its installer, which closes Cross Copy Paste, replaces it, keeps your choices and
+  settings, and starts it again. Started from the tray menu or the notification, a
+  notification says it's updating (or why it couldn't). (It learns of new versions from
+  the server it's set up with, every 6 hours at most; **Check for updates** in the tray
+  menu asks at once.) Or run the newer installer yourself.
 - **Uninstalling** asks whether to delete your settings too. A silent uninstall keeps them.
 - Silent install and uninstall: add `/S`.
 
@@ -112,7 +114,7 @@ while it's open.
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Send the clipboard as it is (what you last copied) |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Receive onto the clipboard; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> |
 | The window (click the tray icon) | **Send** and **Receive**, the last clip, this PC's name (rename it there), options and hotkeys |
-| Tray icon menu (right-click) | Update (when a new version is out), Send clipboard, Receive clip, Delete clip from server, Open Cross Copy Paste, Check connection, Open settings folder, Start with Windows, Ctrl+right-click menu, About, Quit |
+| Tray icon menu (right-click) | Send clipboard, Receive clip, Delete clip from server, Open Cross Copy Paste, Check connection, Open settings folder, Start with Windows, Ctrl+right-click menu, Check for updates (or **Update to** the new version, in bold), About, Quit |
 
 The icon's badge says what's happening:
 
@@ -121,8 +123,9 @@ The icon's badge says what's happening:
 | Blue ↗ or ↙ | A clip is on its way out, or in |
 | Green ✓, for 2 seconds | It worked |
 | Red !, for 3 seconds | That didn't work. A notification says why |
-| Orange dot, until it's back | The server can't be reached. It looks again each minute |
+| Orange dot at the bottom right, until it's back | The server can't be reached. It looks again each minute |
 | Red !, until it's fixed | Something needs you: this PC was removed or signed out, the server's certificate isn't trusted, or the account is suspended, or config.ini can't be read. The window says which |
+| Small orange dot at the top right, until you update | A new version is out: **Update to** it in the tray menu. Hover over the icon to see which |
 
 A notification also says what happened. **Hide notifications after** (2, 3, 5 or 10
 seconds) sets how long they stay up; warnings and errors stay at least 10

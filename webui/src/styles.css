@@ -91,10 +91,11 @@
   box-sizing: border-box;
 }
 
-html,
-/* No pinch zoom: Safari ignores the viewport tag for it. */
+/* Pinch zoom works (and Safari's pinch out to all its tabs), but not a
+   double tap's zoom. Fields on a phone have 16px text, so a tap on one
+   doesn't zoom in either (Phones, below). */
 html {
-  touch-action: pan-x pan-y;
+  touch-action: manipulation;
 }
 
 body {

@@ -679,9 +679,9 @@ jobs:
               "Publish it on your computer: scripts/release.sh is waiting for it, or run scripts/publish-release.sh $GITHUB_REF_NAME." \
               package "Open the draft" "$RELEASES_URL"
           elif [ "$FAILED" = true ]; then
-            bash .github/scripts/ntfy.sh 5 "Release failed: $GITHUB_REF_NAME" "A step of the release run failed." \
+            bash .github/scripts/ntfy.sh 4 "Release failed: $GITHUB_REF_NAME" "A step of the release run failed." \
               rotating_light "Open the run" "$RUN_URL"
           else
-            bash .github/scripts/ntfy.sh 5 "Release not made: $GITHUB_REF_NAME" "Nothing failed, but the release step didn't run ($MADE)." \
+            bash .github/scripts/ntfy.sh 4 "Release not made: $GITHUB_REF_NAME" "Nothing failed, but the release step didn't run ($MADE)." \
               rotating_light "Open the run" "$RUN_URL"
           fi

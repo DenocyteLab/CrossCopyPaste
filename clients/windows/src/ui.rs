@@ -87,6 +87,22 @@ mod snapshots {
         png.write_header().unwrap().write_image_data(&bytes).unwrap();
     }
 
+    /// Renders the window at `w` wide and as tall as it fits its content, as
+    /// on Windows on a screen with room for it (win/window.rs, `fit`).
+    fn render_fitted(window: &MinimalSoftwareWindow, app: &AppWindow, path: &std::path::Path, w: u32) {
+        window.set_size(PhysicalSize::new(w, 800));
+        // A frame first: Slint builds the screen's parts (its `if`s) then, as
+        // on Windows before the window is fitted.
+        app.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        let mut scratch = vec![Rgb8Pixel::default(); (w * 800) as usize];
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut scratch, w as usize);
+        });
+        render(window, app, path, w, app.get_content_height().ceil() as u32);
+    }
+
     #[test]
     #[ignore = "writes pictures of the window: cargo test snapshots -- --ignored"]
     fn snapshots() {
@@ -151,7 +167,7 @@ mod snapshots {
         app.set_own_server(true);
         app.set_setup_code("ccopy2-eyJ2IjoxLCJ1IjoiaHR0cHM6Ly9jbGlwcy5leGFtcGxlLmNvbSIsInQiOiJleGFtcGxlIn0".into());
         app.set_setup_hint("For Windows desktop on clips.example.com · 8 min left".into());
-        render(&window, &app, &dir.join("setup.png"), 920, 700);
+        render_fitted(&window, &app, &dir.join("setup.png"), 920);
         app.set_setup_notice("Its saved sign-in is damaged. Set this PC up again.".into());
         render(&window, &app, &dir.join("settings-problem-own.png"), 920, 820);
         app.set_setup_notice("".into());
@@ -185,13 +201,13 @@ mod snapshots {
         app.set_last_name("Pixel 9".into());
         app.set_last_app("Android app".into());
         app.set_last_detail("2 min ago · 87 characters".into());
-        render(&window, &app, &dir.join("home-dark.png"), 920, 800);
+        render_fitted(&window, &app, &dir.join("home-dark.png"), 920);
 
         // Set up at the server's home address.
         app.global::<Theme>().set_dark(false);
         app.set_host("192.168.1.10:8443".into());
         app.set_via("local".into());
-        render(&window, &app, &dir.join("home-light.png"), 920, 800);
+        render_fitted(&window, &app, &dir.join("home-light.png"), 920);
 
         app.global::<Theme>().set_dark(true);
         app.set_host("clips.example.com".into());
@@ -199,7 +215,7 @@ mod snapshots {
         app.set_problem_title("This PC was removed".into());
         app.set_problem_detail("It was revoked in the web UI, or the secret was changed. Set it up again to keep using it.".into());
         app.set_problem_action("Set up again".into());
-        render(&window, &app, &dir.join("removed.png"), 920, 800);
+        render_fitted(&window, &app, &dir.join("removed.png"), 920);
 
         app.set_problem_title("".into());
         app.set_ready(false);
@@ -223,34 +239,37 @@ mod snapshots {
         app.set_premium_offer(true);
         render(&window, &app, &dir.join("home-cloud-dark.png"), 920, 860);
 
-        // An update in the version line (UpdWinHome, UpdWinStates): out,
-        // downloading, installing, failed, and the portable copy's link to
-        // the new file.
-        app.set_update_version("0.5.9".into());
+        // The update card atop the home screen (WinUpdateCardTop,
+        // WinUpdateCardStates): out, downloading, installing, failed, and the
+        // portable copy's download; dark and light, the window fitted to it.
+        app.set_version("0.5.10".into());
+        app.set_update_version("0.5.11".into());
         app.set_update_percent(42);
-        for (state, name) in [
-            (UpdateState::Available, "update"),
-            (UpdateState::Downloading, "update-downloading"),
-            (UpdateState::Installing, "update-installing"),
-            (UpdateState::Failed, "update-failed"),
-            (UpdateState::Portable, "update-portable"),
-        ] {
-            app.set_update_state(state);
-            render(&window, &app, &dir.join(format!("home-cloud-{name}.png")), 920, 860);
+        for dark in [true, false] {
+            app.global::<Theme>().set_dark(dark);
+            for (state, name) in [
+                (UpdateState::Available, "update"),
+                (UpdateState::Downloading, "update-downloading"),
+                (UpdateState::Installing, "update-installing"),
+                (UpdateState::Failed, "update-failed"),
+                (UpdateState::Portable, "update-portable"),
+            ] {
+                app.set_update_state(state);
+                let theme = if dark { "dark" } else { "light" };
+                render_fitted(&window, &app, &dir.join(format!("home-cloud-{name}-{theme}.png")), 920);
+            }
         }
-        app.global::<Theme>().set_dark(false);
-        app.set_update_state(UpdateState::Downloading);
-        render(&window, &app, &dir.join("home-cloud-update-downloading-light.png"), 920, 860);
         app.global::<Theme>().set_dark(true);
         app.set_update_state(UpdateState::Failed);
-        render(&window, &app, &dir.join("home-cloud-update-failed-narrow.png"), 880, 860);
+        render_fitted(&window, &app, &dir.join("home-cloud-update-failed-narrow.png"), 880);
+        app.set_version("0.3.0".into());
         // Too old for the server, while the update it offers downloads.
         app.set_problem_title("Update Cross Copy Paste".into());
         app.set_problem_detail("This version is too old for the server, which needs 0.5.9 or newer. Update it to keep sending and receiving.".into());
         app.set_problem_action("Updating…".into());
         app.set_problem_busy(true);
         app.set_update_state(UpdateState::Downloading);
-        render(&window, &app, &dir.join("too-old-updating.png"), 920, 860);
+        render_fitted(&window, &app, &dir.join("too-old-updating.png"), 920);
         app.set_problem_title("".into());
         app.set_problem_detail("".into());
         app.set_problem_action("".into());
@@ -301,7 +320,7 @@ mod snapshots {
         let row = |name: &str, detail: &str, unlocks: bool| PasskeyRow { name: name.into(), detail: detail.into(), unlocks };
         let rows = vec![row("iCloud Keychain", "Added 1 Dec 2026 · Used today", true), row("Bitwarden", "Added 9 Dec 2026 · Used today", false)];
         app.set_passkey_rows(ModelRc::new(VecModel::from(rows.clone())));
-        render(&window, &app, &dir.join("account.png"), 920, 880);
+        render_fitted(&window, &app, &dir.join("account.png"), 920);
         app.set_update_state(UpdateState::Available);
         render(&window, &app, &dir.join("account-update.png"), 920, 880);
         app.set_update_state(UpdateState::None);

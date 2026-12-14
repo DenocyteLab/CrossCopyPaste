@@ -10,7 +10,7 @@ use super::toast::{self, Toasts};
 use super::update as install;
 use super::util::{APP_NAME, DISPLAY_NAME, REPO_URL, copy_wide, edit_in_notepad, message_box, shell_open, wide};
 use super::window::{self, Command, DialogFields, View};
-use super::{autostart, clipboard, pointer, theme, webauthn};
+use super::{autostart, clipboard, owner_menu, pointer, theme, webauthn};
 use crate::account::{self, PasskeyList, Promo, Proof, Purpose};
 use crate::client::{self, Client, Device, Error, ErrorKind, Received};
 use crate::cloud::{self, Account, CLOUD_URL, CloudApi, CloudError, Keys, NewDevice, NewKeys, PasskeySignIn, PendingUnlock, Session};
@@ -29,13 +29,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, mem, ptr, thread};
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_BITFIELDS, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BITMAPV5HEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, HBITMAP, ReleaseDC,
+    BI_BITFIELDS, BITMAPINFO, BITMAPV5HEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, ReleaseDC,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD, NIM_DELETE,
@@ -43,12 +42,10 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowW, GetCursorPos,
-    GetSystemMetrics, HICON, ICONINFO, InsertMenuItemW, KillTimer, MENUINFO, MENUITEMINFOW, MF_SEPARATOR, MF_STRING, MFS_CHECKED, MFS_DEFAULT, MFS_GRAYED,
-    MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIM_STYLE, MNS_CHECKORBMP, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuInfo, SetTimer, TPM_BOTTOMALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_NULL, WM_POWERBROADCAST,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowW, GetSystemMetrics,
+    HICON, ICONINFO, KillTimer, MF_SEPARATOR, MF_STRING, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+    SM_CXSMICON, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION,
+    WM_HOTKEY, WM_MEASUREITEM, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -814,6 +811,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             1
         }
+        // The tray menu's rows (owner_menu).
+        WM_MEASUREITEM if owner_menu::measure(hwnd, lp) => 1,
+        WM_DRAWITEM if owner_menu::draw(lp) => 1,
         pointer::WM_POINTER_MENU => {
             show_pointer_menu(hwnd, wp as isize as i32, lp as i32);
             0
@@ -891,9 +891,8 @@ fn on_command(cmd: Command) {
 }
 
 /// Shown outside any borrow of the app state: TrackPopupMenu runs its own
-/// message loop. Each item has its icon (crate::menu), drawn for the menu's
-/// light or dark look at the screen's scale; a ticked item shows Windows'
-/// tick in its place.
+/// message loop. Its rows are drawn by owner_menu, for Windows' light or
+/// dark mode.
 fn show_menu(hwnd: HWND) {
     let autostart_on = autostart::is_enabled();
     let Some(entries) = with_app(|a| {
@@ -909,66 +908,9 @@ fn show_menu(hwnd: HWND) {
     }) else {
         return;
     };
-    let dark = theme::apps_use_dark();
-    // 16 pixels at 100%.
-    let size = unsafe {
-        match GetDpiForWindow(hwnd) {
-            0 => GetSystemMetrics(SM_CXSMICON),
-            dpi => GetSystemMetricsForDpi(SM_CXSMICON, dpi),
-        }
-    }
-    .clamp(16, 64) as u32;
-    unsafe {
-        let popup = CreatePopupMenu();
-        let style = MENUINFO { cbSize: mem::size_of::<MENUINFO>() as u32, fMask: MIM_STYLE, dwStyle: MNS_CHECKORBMP, ..mem::zeroed() };
-        SetMenuInfo(popup, &style);
-        let mut bitmaps = Vec::new();
-        for (position, entry) in entries.iter().enumerate() {
-            let mut info: MENUITEMINFOW = mem::zeroed();
-            info.cbSize = mem::size_of::<MENUITEMINFOW>() as u32;
-            // Copied by InsertMenuItemW.
-            let mut text = match entry {
-                menu::Entry::Item(item) => wide(&item.text),
-                menu::Entry::Separator => Vec::new(),
-            };
-            match entry {
-                menu::Entry::Separator => {
-                    info.fMask = MIIM_FTYPE;
-                    info.fType = MFT_SEPARATOR;
-                }
-                menu::Entry::Item(item) => {
-                    let bitmap = glyph_bitmap(item.glyph, size, menu::ink(item, dark));
-                    if !bitmap.is_null() {
-                        bitmaps.push(bitmap);
-                    }
-                    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_STATE | MIIM_BITMAP;
-                    info.fType = MFT_STRING;
-                    // Bold is Windows' default item: only the update to install.
-                    for (on, state) in [(item.greyed, MFS_GRAYED), (item.ticked, MFS_CHECKED), (item.bold, MFS_DEFAULT)] {
-                        if on {
-                            info.fState |= state;
-                        }
-                    }
-                    info.wID = command(item.action) as u32;
-                    info.dwTypeData = text.as_mut_ptr();
-                    info.hbmpItem = bitmap;
-                }
-            }
-            InsertMenuItemW(popup, position as u32, 1, &info);
-        }
-
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, ptr::null());
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(popup);
-        for bitmap in bitmaps {
-            DeleteObject(bitmap);
-        }
-        if cmd > 0 {
-            run_command(hwnd, cmd as usize, autostart_on);
-        }
+    let cmd = owner_menu::track(hwnd, entries, theme::apps_use_dark(), |item| command(item.action));
+    if cmd > 0 {
+        run_command(hwnd, cmd, autostart_on);
     }
 }
 
@@ -988,35 +930,6 @@ fn command(action: menu::Action) -> usize {
         A::CheckForUpdates => CMD_CHECK_UPDATES,
         A::About => CMD_ABOUT,
         A::Quit => CMD_QUIT,
-    }
-}
-
-/// A menu item's icon: a 32-bit bitmap with premultiplied alpha, which
-/// MENUITEMINFO's hbmpItem draws as it is; null for none. The caller frees it
-/// once the menu is gone.
-unsafe fn glyph_bitmap(glyph: menu::Glyph, size: u32, rgb: [u8; 3]) -> HBITMAP {
-    if glyph == menu::Glyph::None {
-        return ptr::null_mut();
-    }
-    let px = menu::bgra(glyph, size, rgb);
-    unsafe {
-        let mut info: BITMAPINFO = mem::zeroed();
-        info.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = size as i32;
-        info.bmiHeader.biHeight = -(size as i32); // top-down
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        let mut bits: *mut c_void = ptr::null_mut();
-        let bitmap = CreateDIBSection(ptr::null_mut(), &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
-        if bitmap.is_null() || bits.is_null() {
-            if !bitmap.is_null() {
-                DeleteObject(bitmap);
-            }
-            return ptr::null_mut();
-        }
-        ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u8>(), px.len());
-        bitmap
     }
 }
 

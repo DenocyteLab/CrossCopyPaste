@@ -4,6 +4,7 @@ mod autostart;
 mod clipboard;
 mod dpapi;
 mod keys;
+mod owner_menu;
 mod pointer;
 mod selftest;
 mod setup;

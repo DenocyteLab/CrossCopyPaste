@@ -1,7 +1,10 @@
-//! The tray icon's menu: its items in order, with their words, their state
-//! and their icons, which win/tray.rs turns into the menu Windows shows. The
-//! icons are line drawings in the menu's text colour, drawn here at the
-//! screen's scale from 24×24 paths (round ends and corners, 1.7 wide).
+//! The tray icon's menu: its items in order, with their words and state, and
+//! how its rows look. win/owner_menu.rs shows it as Windows' own menu with
+//! rows it draws itself (owner-drawn), so they can be 36 px tall at 100%,
+//! for touch. Here, with no Windows APIs: the rows' sizes at a screen's
+//! scale, their colours in light and dark mode, and their painting (the
+//! background, the highlight, a separator's line, and the mark before an
+//! item). Windows draws the words, in the menu's font.
 
 use crate::config::RightClickMenu;
 
@@ -24,35 +27,36 @@ pub enum Action {
     Quit,
 }
 
-/// An item's icon.
+/// What's drawn before an item's words, where it says something; most items
+/// have nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Glyph {
+pub enum Mark {
     None,
-    SetUp,
-    Send,
-    Receive,
-    Delete,
-    Window,
-    Signal,
-    Folder,
-    Pointer,
-    Refresh,
-    Info,
-    Power,
-    /// The update to install: in the app's orange, unless it's greyed out.
+    /// A setting that's on.
+    Tick,
+    /// The update to install: the app's orange, grey while it's under way.
     Update,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub action: Action,
+    /// The words, then a tab and the shortcut, if it has one.
     pub text: String,
-    pub glyph: Glyph,
+    pub mark: Mark,
     pub greyed: bool,
-    /// Windows' own tick shows in place of the icon.
-    pub ticked: bool,
-    /// Bold: Windows' default item. Only the update to install stands out.
+    /// Only the update to install stands out.
     pub bold: bool,
+}
+
+impl Item {
+    /// The words, and the shortcut after them.
+    pub fn words(&self) -> (&str, Option<&str>) {
+        match self.text.split_once('\t') {
+            Some((words, shortcut)) => (words, Some(shortcut)),
+            None => (&self.text, None),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -90,266 +94,224 @@ pub struct State<'a> {
 
 /// The tray icon's menu, top to bottom.
 pub fn tray_menu(s: &State) -> Vec<Entry> {
-    let item = |action, text: String, glyph, greyed| Entry::Item(Item { action, text, glyph, greyed, ticked: false, bold: false });
+    let item = |action, text: String, greyed| Entry::Item(Item { action, text, mark: Mark::None, greyed, bold: false });
     let keyed = |text: &str, key: Option<&str>| match key {
         Some(k) => format!("{text}\t{k}"),
         None => text.to_string(),
     };
+    let tick = |on: bool| if on { Mark::Tick } else { Mark::None };
     let mut menu = Vec::new();
     if !s.ready {
-        menu.push(item(Action::SetUp, "Set up this PC…".into(), Glyph::SetUp, false));
+        menu.push(item(Action::SetUp, "Set up this PC…".into(), false));
         menu.push(Entry::Separator);
     }
-    menu.push(item(Action::Send, keyed("Send clipboard", s.send_key), Glyph::Send, !s.ready));
-    menu.push(item(Action::Receive, keyed("Receive clip", s.receive_key), Glyph::Receive, !s.ready));
-    menu.push(item(Action::Clear, "Delete clip from server".into(), Glyph::Delete, !s.ready));
+    menu.push(item(Action::Send, keyed("Send clipboard", s.send_key), !s.ready));
+    menu.push(item(Action::Receive, keyed("Receive clip", s.receive_key), !s.ready));
+    menu.push(item(Action::Clear, "Delete clip from server".into(), !s.ready));
     menu.push(Entry::Separator);
     if s.ready {
-        menu.push(item(Action::Open, "Open Cross Copy Paste".into(), Glyph::Window, false));
+        menu.push(item(Action::Open, "Open Cross Copy Paste".into(), false));
     }
-    menu.push(item(Action::Check, "Check connection".into(), Glyph::Signal, !s.ready));
-    menu.push(item(Action::Folder, "Open settings folder".into(), Glyph::Folder, false));
-    menu.push(Entry::Item(Item {
-        action: Action::Autostart,
-        text: "Start with Windows".into(),
-        glyph: Glyph::None,
-        greyed: false,
-        ticked: s.autostart,
-        bold: false,
-    }));
-    let (text, ticked) = match s.right_click {
+    menu.push(item(Action::Check, "Check connection".into(), !s.ready));
+    menu.push(item(Action::Folder, "Open settings folder".into(), false));
+    menu.push(Entry::Item(Item { action: Action::Autostart, text: "Start with Windows".into(), mark: tick(s.autostart), greyed: false, bold: false }));
+    let (text, on) = match s.right_click {
         Some(RightClickMenu::AltRightClick) => ("Alt+right-click menu", true),
         Some(RightClickMenu::CtrlRightClick) => ("Ctrl+right-click menu", true),
         _ => ("Ctrl+right-click menu", false),
     };
-    menu.push(Entry::Item(Item {
-        action: Action::RightClickMenu,
-        text: text.into(),
-        glyph: Glyph::Pointer,
-        greyed: s.right_click.is_none(),
-        ticked,
-        bold: false,
-    }));
+    menu.push(Entry::Item(Item { action: Action::RightClickMenu, text: text.into(), mark: tick(on), greyed: s.right_click.is_none(), bold: false }));
     menu.push(Entry::Separator);
+    let update = |text: String, greyed: bool| Item { action: Action::Update, text, mark: Mark::Update, greyed, bold: !greyed };
     menu.push(Entry::Item(match &s.update {
         // The server it's set up with says which version is the newest.
-        UpdateItem::Check => {
-            Item { action: Action::CheckForUpdates, text: "Check for updates".into(), glyph: Glyph::Refresh, greyed: !s.ready, ticked: false, bold: false }
-        }
-        UpdateItem::Update(v) => {
-            Item { action: Action::Update, text: format!("Update to {v}"), glyph: Glyph::Update, greyed: false, ticked: false, bold: true }
-        }
-        UpdateItem::Download(v) => {
-            Item { action: Action::Update, text: format!("Download {v}"), glyph: Glyph::Update, greyed: false, ticked: false, bold: true }
-        }
-        UpdateItem::Updating(v) => {
-            Item { action: Action::Update, text: format!("Updating to {v}…"), glyph: Glyph::Update, greyed: true, ticked: false, bold: false }
-        }
+        UpdateItem::Check => Item { action: Action::CheckForUpdates, text: "Check for updates".into(), mark: Mark::None, greyed: !s.ready, bold: false },
+        UpdateItem::Update(v) => update(format!("Update to {v}"), false),
+        UpdateItem::Download(v) => update(format!("Download {v}"), false),
+        UpdateItem::Updating(v) => update(format!("Updating to {v}…"), true),
     }));
-    menu.push(item(Action::About, format!("About Cross Copy Paste {}", s.version), Glyph::Info, false));
-    menu.push(item(Action::Quit, "Quit".into(), Glyph::Power, false));
+    menu.push(item(Action::About, format!("About Cross Copy Paste {}", s.version), false));
+    menu.push(item(Action::Quit, "Quit".into(), false));
     menu
 }
 
-/// The colour of an item's icon on the dark or light menu: its text's, grey
-/// when it's greyed out, and the app's orange for the update to install
-/// (darker on the light menu, to stay readable).
-pub fn ink(item: &Item, dark: bool) -> [u8; 3] {
-    match (item.greyed, item.glyph, dark) {
-        (true, _, true) => [0x7A, 0x7A, 0x7A],
-        (true, _, false) => [0xA0, 0xA0, 0xA0],
-        (false, Glyph::Update, true) => [0xFE, 0xA0, 0x01],
-        (false, Glyph::Update, false) => [0xB8, 0x6E, 0x00],
-        (false, _, true) => [0xF2, 0xF2, 0xF2],
-        (false, _, false) => [0x1F, 0x1F, 0x1F],
+/// A row's sizes, in pixels on a screen of `dpi` (96 is 100%).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Metrics {
+    /// An item's height.
+    pub row: i32,
+    /// A separator's height: its line, with room above and below.
+    pub separator: i32,
+    pub line: i32,
+    /// Before the mark, the mark's column, and between it and the words.
+    pub before: i32,
+    pub mark: i32,
+    pub gap: i32,
+    /// Between the words and the shortcut, and after the shortcut (or words).
+    pub shortcut_gap: i32,
+    pub after: i32,
+    /// The font sizes: the words, and the shortcut.
+    pub text: i32,
+    pub shortcut: i32,
+    /// The highlight under the pointer: its corners, and how far it's in from
+    /// the row's sides and from its top and bottom.
+    pub radius: i32,
+    pub inset_x: i32,
+    pub inset_y: i32,
+}
+
+impl Metrics {
+    pub fn at(dpi: u32) -> Metrics {
+        let px = |v: i32| (v * dpi.max(1) as i32 + 48) / 96;
+        Metrics {
+            row: px(36),
+            separator: px(5) + px(1) + px(5),
+            line: px(1),
+            before: px(12),
+            mark: px(16),
+            gap: px(12),
+            shortcut_gap: px(32),
+            after: px(14),
+            text: px(14),
+            shortcut: px(13),
+            radius: px(4),
+            inset_x: px(4),
+            inset_y: px(2),
+        }
+    }
+
+    /// Where the words start.
+    pub fn words_x(&self) -> i32 {
+        self.before + self.mark + self.gap
+    }
+
+    /// An item's width, from how wide its words and shortcut are.
+    pub fn width(&self, words: i32, shortcut: Option<i32>) -> i32 {
+        self.words_x() + words + shortcut.map_or(0, |s| self.shortcut_gap + s) + self.after
     }
 }
 
-/// A glyph's lines (SVG path data on a 24×24 grid) and dots (centres).
-fn drawing(glyph: Glyph) -> (&'static str, &'static [(f32, f32)]) {
-    // A circle is two half arcs: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0".
-    match glyph {
-        Glyph::None => ("", &[]),
-        // A gear: its hub, its rim, and eight teeth.
-        Glyph::SetUp => (
-            concat!(
-                "M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0",
-                "M18.5 12h3M5.5 12h-3M12 5.5v-3M12 18.5v3M16.6 16.6l2.1 2.1M7.4 7.4L5.3 5.3M16.6 7.4l2.1-2.1M7.4 16.6l-2.1 2.1"
-            ),
-            &[],
-        ),
-        Glyph::Send => ("M12 15V3M7 8l5-5 5 5M5 21h14", &[]),
-        Glyph::Receive => ("M12 3v12M7 10l5 5 5-5M5 21h14", &[]),
-        Glyph::Delete => ("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", &[]),
-        Glyph::Window => ("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 9h18", &[]),
-        Glyph::Signal => ("M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0", &[(12.0, 19.5)]),
-        Glyph::Folder => ("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", &[]),
-        Glyph::Pointer => ("M5 3l13 7-6 1.5L9 18z", &[]),
-        Glyph::Refresh => ("M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5", &[]),
-        Glyph::Info => (concat!("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M12 11v5"), &[(12.0, 8.0)]),
-        Glyph::Power => ("M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0", &[]),
-        Glyph::Update => (concat!("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M12 7.5v8M8.5 12.5L12 16l3.5-3.5"), &[]),
-    }
+/// The menu's colours, as RGB, following Windows' light or dark mode.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Palette {
+    /// The menu's own background, which every row paints.
+    pub back: [u8; 3],
+    pub text: [u8; 3],
+    pub shortcut: [u8; 3],
+    /// A greyed-out item: its words, shortcut and mark.
+    pub grey: [u8; 3],
+    pub highlight: [u8; 3],
+    pub line: [u8; 3],
+    pub update: [u8; 3],
 }
 
-/// How wide the lines are, and how big the dots, on the 24×24 grid.
-const STROKE: f32 = 1.7;
-const DOT: f32 = 1.3;
-
-/// A glyph, `size`×`size`, as premultiplied BGRA (a 32-bit menu bitmap's
-/// pixels, top row first), in `rgb`.
-pub fn bgra(glyph: Glyph, size: u32, rgb: [u8; 3]) -> Vec<u8> {
-    let (d, dots) = drawing(glyph);
-    let lines = segments(d);
-    let scale = size as f32 / 24.0;
-    let mut out = vec![0u8; (size * size * 4) as usize];
-    for y in 0..size {
-        for x in 0..size {
-            // The pixel's centre, on the grid; coverage from how far the
-            // nearest line or dot is, in pixels (half a pixel of smoothing).
-            let (u, v) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
-            let line = lines.iter().map(|s| crate::icon::seg_dist(u, v, s[0], s[1], s[2], s[3]) - STROKE / 2.0).fold(f32::MAX, f32::min);
-            let dot = dots.iter().map(|&(cx, cy)| ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() - DOT).fold(f32::MAX, f32::min);
-            let cover = (0.5 - line.min(dot) * scale).clamp(0.0, 1.0);
-            let a = (cover * 255.0).round() as u32;
-            let i = ((y * size + x) * 4) as usize;
-            out[i..i + 4].copy_from_slice(&[(rgb[2] as u32 * a / 255) as u8, (rgb[1] as u32 * a / 255) as u8, (rgb[0] as u32 * a / 255) as u8, a as u8]);
-        }
-    }
-    out
-}
-
-/// The straight lines of SVG path data (M, L, H, V, A and Z, and their
-/// relative forms: all the glyphs use), arcs as short lines.
-fn segments(d: &str) -> Vec<[f32; 4]> {
-    let mut out = Vec::new();
-    let tokens = tokens(d);
-    let mut i = 0;
-    let (mut cur, mut start) = ((0f32, 0f32), (0f32, 0f32));
-    let mut cmd = 'M';
-    let line = |out: &mut Vec<[f32; 4]>, a: (f32, f32), b: (f32, f32)| out.push([a.0, a.1, b.0, b.1]);
-    while i < tokens.len() {
-        if let Token::Command(c) = tokens[i] {
-            cmd = c;
-            i += 1;
-            if c.eq_ignore_ascii_case(&'z') {
-                line(&mut out, cur, start);
-                cur = start;
-            }
-            continue;
-        }
-        let rel = cmd.is_ascii_lowercase();
-        let base = if rel { cur } else { (0.0, 0.0) };
-        let wanted = match cmd.to_ascii_uppercase() {
-            'M' | 'L' => 2,
-            'H' | 'V' => 1,
-            'A' => 7,
-            _ => return out, // not used by any glyph
-        };
-        let mut n = [0f32; 7];
-        for slot in n.iter_mut().take(wanted) {
-            match tokens.get(i) {
-                Some(Token::Number(v)) => *slot = *v,
-                _ => return out,
-            }
-            i += 1;
-        }
-        match cmd.to_ascii_uppercase() {
-            'M' => {
-                cur = (base.0 + n[0], base.1 + n[1]);
-                start = cur;
-                // More pairs after a move are lines.
-                cmd = if rel { 'l' } else { 'L' };
-            }
-            'L' => {
-                let next = (base.0 + n[0], base.1 + n[1]);
-                line(&mut out, cur, next);
-                cur = next;
-            }
-            'H' => {
-                let next = (if rel { cur.0 + n[0] } else { n[0] }, cur.1);
-                line(&mut out, cur, next);
-                cur = next;
-            }
-            'V' => {
-                let next = (cur.0, if rel { cur.1 + n[0] } else { n[0] });
-                line(&mut out, cur, next);
-                cur = next;
-            }
-            _ => {
-                let next = (base.0 + n[5], base.1 + n[6]);
-                let points = arc(cur, n[0], n[3] != 0.0, n[4] != 0.0, next);
-                let mut from = cur;
-                for p in points {
-                    line(&mut out, from, p);
-                    from = p;
-                }
-                cur = next;
-            }
-        }
-    }
-    out
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Token {
-    Command(char),
-    Number(f32),
-}
-
-/// Path data's commands and numbers ("1.5L9", "5-5" and "0 1 1" included).
-fn tokens(d: &str) -> Vec<Token> {
-    let b = d.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if c.is_ascii_alphabetic() {
-            out.push(Token::Command(c as char));
-            i += 1;
-        } else if c.is_ascii_digit() || c == b'-' || c == b'+' || c == b'.' {
-            let begin = i;
-            i += 1;
-            let mut dot = c == b'.';
-            while i < b.len() && (b[i].is_ascii_digit() || (b[i] == b'.' && !dot)) {
-                dot |= b[i] == b'.';
-                i += 1;
-            }
-            if let Ok(v) = d[begin..i].parse() {
-                out.push(Token::Number(v));
+impl Palette {
+    pub fn new(dark: bool) -> Palette {
+        // Over the background, at `alpha`.
+        let over = |back: [u8; 3], c: u8, alpha: f32| back.map(|b| (b as f32 + (c as f32 - b as f32) * alpha).round() as u8);
+        if dark {
+            let back = [0x2C; 3];
+            Palette {
+                back,
+                text: [0xF3; 3],
+                shortcut: [0xA8; 3],
+                grey: [0x78; 3],
+                highlight: over(back, 0xFF, 0.08),
+                line: over(back, 0xFF, 0.10),
+                update: [0xFE, 0xA0, 0x01],
             }
         } else {
-            i += 1;
+            let back = [0xF9; 3];
+            Palette {
+                back,
+                text: [0x1B; 3],
+                shortcut: [0x6B; 3],
+                grey: [0xA0; 3],
+                highlight: over(back, 0x00, 0.05),
+                line: over(back, 0x00, 0.09),
+                update: [0xB8, 0x6E, 0x00],
+            }
         }
     }
-    out
+
+    /// An item's words and shortcut.
+    pub fn words(&self, item: &Item) -> ([u8; 3], [u8; 3]) {
+        if item.greyed { (self.grey, self.grey) } else { (self.text, self.shortcut) }
+    }
+
+    fn mark(&self, item: &Item) -> [u8; 3] {
+        match (item.greyed, item.mark) {
+            (true, _) => self.grey,
+            (false, Mark::Update) => self.update,
+            (false, _) => self.text,
+        }
+    }
 }
 
-/// Points along a circular arc from `from` to `to` (SVG's arc, without
-/// rotation: all the glyphs' are circles), ending at `to`.
-fn arc(from: (f32, f32), r: f32, large: bool, sweep: bool, to: (f32, f32)) -> Vec<(f32, f32)> {
-    use std::f32::consts::PI;
-    // From the ends to the centre (SVG 1.1, F.6.5), with the radius grown if
-    // it can't reach.
-    let (hx, hy) = ((from.0 - to.0) / 2.0, (from.1 - to.1) / 2.0);
-    let half = hx * hx + hy * hy;
-    if half == 0.0 || r == 0.0 {
-        return vec![to];
+/// A row as the menu shows it, but for its words: `w`×`h` opaque BGRA
+/// pixels, top row first (a 32-bit top-down DIB's). The menu's background;
+/// under the pointer (or keyboard focus) a rounded highlight, unless it's
+/// greyed out; a separator's line; and the item's mark.
+pub fn paint(entry: &Entry, selected: bool, palette: &Palette, m: &Metrics, w: i32, h: i32) -> Vec<u8> {
+    let (w, h) = (w.max(0), h.max(0));
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let mark = match entry {
+        Entry::Item(item) if item.mark != Mark::None => Some((item.mark, palette.mark(item))),
+        _ => None,
+    };
+    let highlight = matches!(entry, Entry::Item(item) if selected && !item.greyed);
+    // The mark's box, and its scale from the 24-unit grid it's drawn on.
+    let (mx, my) = (m.before as f32, ((h - m.mark) / 2) as f32);
+    let unit = m.mark as f32 / 24.0;
+    let line_y = (h - m.line) / 2;
+    for y in 0..h {
+        for x in 0..w {
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let mut c = palette.back.map(|v| v as f32);
+            let mut blend = |rgb: [u8; 3], cover: f32| {
+                for (v, n) in c.iter_mut().zip(rgb) {
+                    *v += (n as f32 - *v) * cover.clamp(0.0, 1.0);
+                }
+            };
+            if matches!(entry, Entry::Separator) && (line_y..line_y + m.line).contains(&y) && (m.inset_x..w - m.inset_x).contains(&x) {
+                blend(palette.line, 1.0);
+            }
+            if highlight {
+                let r = m.radius as f32;
+                let (x0, y0, x1, y1) = (m.inset_x as f32, m.inset_y as f32, (w - m.inset_x) as f32, (h - m.inset_y) as f32);
+                // How far outside the rounded box: negative inside.
+                let (dx, dy) = ((x0 + r - cx).max(cx - (x1 - r)), (y0 + r - cy).max(cy - (y1 - r)));
+                let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+                blend(palette.highlight, 0.5 - outside);
+            }
+            if let Some((kind, rgb)) = mark {
+                let (u, v) = ((cx - mx) / unit, (cy - my) / unit);
+                if (-2.0..26.0).contains(&u) && (-2.0..26.0).contains(&v) {
+                    // How far from its lines, in pixels; half a pixel of smoothing.
+                    blend(rgb, 0.5 - mark_distance(kind, u, v) * unit);
+                }
+            }
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[c[2].round() as u8, c[1].round() as u8, c[0].round() as u8, 255]);
+        }
     }
-    let r = r.abs().max(half.sqrt());
-    let k = ((r * r - half) / half).max(0.0).sqrt() * if large == sweep { -1.0 } else { 1.0 };
-    let (cx, cy) = (k * hy + (from.0 + to.0) / 2.0, -k * hx + (from.1 + to.1) / 2.0);
-    let a0 = (from.1 - cy).atan2(from.0 - cx);
-    let mut span = (to.1 - cy).atan2(to.0 - cx) - a0;
-    if sweep && span < 0.0 {
-        span += 2.0 * PI;
-    } else if !sweep && span > 0.0 {
-        span -= 2.0 * PI;
+    px
+}
+
+/// How far (u, v), on the 24-unit grid, is from a mark's lines: a tick, or the
+/// update's circle with its down arrow.
+fn mark_distance(mark: Mark, u: f32, v: f32) -> f32 {
+    let lines = |points: &[(f32, f32, f32, f32)], width: f32| {
+        points.iter().map(|&(ax, ay, bx, by)| crate::icon::seg_dist(u, v, ax, ay, bx, by)).fold(f32::MAX, f32::min) - width / 2.0
+    };
+    match mark {
+        Mark::None => f32::MAX,
+        Mark::Tick => lines(&[(4.5, 12.5, 9.5, 17.5), (9.5, 17.5, 19.5, 7.0)], 2.0),
+        Mark::Update => {
+            let circle = (((u - 12.0).powi(2) + (v - 12.0).powi(2)).sqrt() - 9.0).abs() - 0.85;
+            circle.min(lines(&[(12.0, 7.5, 12.0, 16.0), (8.5, 12.5, 12.0, 16.0), (12.0, 16.0, 15.5, 12.5)], 1.7))
+        }
     }
-    let steps = ((span.abs() / (PI / 16.0)).ceil() as usize).max(2);
-    let mut points: Vec<(f32, f32)> = (1..steps).map(|s| a0 + span * s as f32 / steps as f32).map(|a| (cx + r * a.cos(), cy + r * a.sin())).collect();
-    points.push(to);
-    points
 }
 
 #[cfg(test)]
@@ -386,6 +348,15 @@ mod tests {
             .unwrap()
     }
 
+    fn marked(menu: &[Entry]) -> Vec<(Action, Mark)> {
+        menu.iter()
+            .filter_map(|e| match e {
+                Entry::Item(i) if i.mark != Mark::None => Some((i.action, i.mark)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The update item sits in the last group, above About, in each of its states.
     #[test]
     fn the_update_item_is_above_about() {
@@ -409,7 +380,9 @@ mod tests {
             ]
         );
         let check = item(&menu, Action::CheckForUpdates);
-        assert!(!check.greyed && !check.bold && check.glyph == Glyph::Refresh);
+        assert!(!check.greyed && !check.bold && check.mark == Mark::None);
+        assert_eq!(item(&menu, Action::Send).words(), ("Send clipboard", Some("Ctrl+Alt+Shift+S")));
+        assert_eq!(item(&menu, Action::Quit).words(), ("Quit", None));
 
         for (update, text, greyed, bold) in [
             (UpdateItem::Update("0.5.11".into()), "Update to 0.5.11", false, true),
@@ -420,7 +393,7 @@ mod tests {
             let labels = labels(&menu);
             assert_eq!(&labels[labels.len() - 4..], ["-", text, "About Cross Copy Paste 0.5.10", "Quit"]);
             let i = item(&menu, Action::Update);
-            assert_eq!((i.greyed, i.bold, i.glyph), (greyed, bold, Glyph::Update), "{text}");
+            assert_eq!((i.greyed, i.bold, i.mark), (greyed, bold, Mark::Update), "{text}");
             assert_eq!(menu.iter().filter(|e| matches!(e, Entry::Item(i) if i.bold)).count(), bold as usize, "only it stands out");
         }
     }
@@ -439,138 +412,149 @@ mod tests {
             assert!(item(&menu, action).greyed, "{action:?}");
         }
         assert!(!item(&menu, Action::SetUp).greyed);
-        assert_eq!(item(&menu, Action::SetUp).glyph, Glyph::SetUp);
     }
 
-    /// Ticks show in place of the icon; Start with Windows has none.
+    /// Marks only where they say something: a ✓ on a setting that's on, and
+    /// the update's icon; nothing on any other item, or on a setting that's off.
     #[test]
-    fn ticks() {
+    fn marks() {
         let mut s = state(UpdateItem::Check);
-        let menu = tray_menu(&s);
-        let autostart = item(&menu, Action::Autostart);
-        assert!(autostart.ticked);
-        assert_eq!(autostart.glyph, Glyph::None);
-        assert!(!item(&menu, Action::RightClickMenu).ticked);
+        assert_eq!(marked(&tray_menu(&s)), [(Action::Autostart, Mark::Tick)]);
         s.autostart = false;
+        assert_eq!(marked(&tray_menu(&s)), []);
         s.right_click = Some(RightClickMenu::AltRightClick);
         let menu = tray_menu(&s);
-        assert!(!item(&menu, Action::Autostart).ticked);
-        let right_click = item(&menu, Action::RightClickMenu);
-        assert_eq!((right_click.text.as_str(), right_click.ticked, right_click.glyph), ("Alt+right-click menu", true, Glyph::Pointer));
+        assert_eq!(marked(&menu), [(Action::RightClickMenu, Mark::Tick)]);
+        assert_eq!(item(&menu, Action::RightClickMenu).text, "Alt+right-click menu");
         s.right_click = None; // config.ini can't be read
-        assert!(item(&tray_menu(&s), Action::RightClickMenu).greyed);
+        let right_click = item(&tray_menu(&s), Action::RightClickMenu);
+        assert!(right_click.greyed && right_click.mark == Mark::None);
+        s.autostart = true;
+        s.update = UpdateItem::Update("0.5.11".into());
+        assert_eq!(marked(&tray_menu(&s)), [(Action::Autostart, Mark::Tick), (Action::Update, Mark::Update)]);
+        s.ready = false;
+        s.update = UpdateItem::Check;
+        assert_eq!(marked(&tray_menu(&s)), [(Action::Autostart, Mark::Tick)], "setting up has no mark");
+    }
+
+    /// 36 px rows at 100%, and the rest of the row, at 150% and 200% too.
+    #[test]
+    fn sizes() {
+        let at = |dpi| {
+            let m = Metrics::at(dpi);
+            (m.row, m.separator, m.line, m.before, m.mark, m.gap, m.after, m.text, m.shortcut, m.radius, m.inset_x)
+        };
+        assert_eq!(at(96), (36, 11, 1, 12, 16, 12, 14, 14, 13, 4, 4));
+        assert_eq!(at(144), (54, 18, 2, 18, 24, 18, 21, 21, 20, 6, 6));
+        assert_eq!(at(192), (72, 22, 2, 24, 32, 24, 28, 28, 26, 8, 8));
+        let m = Metrics::at(96);
+        assert_eq!(m.words_x(), 40);
+        assert_eq!(m.width(100, None), 40 + 100 + 14);
+        assert_eq!(m.width(100, Some(60)), 40 + 100 + 32 + 60 + 14);
     }
 
     #[test]
     fn colours() {
-        let plain = item(&tray_menu(&state(UpdateItem::Check)), Action::Quit);
-        let update = item(&tray_menu(&state(UpdateItem::Update("0.5.11".into()))), Action::Update);
-        let updating = item(&tray_menu(&state(UpdateItem::Updating("0.5.11".into()))), Action::Update);
-        assert_eq!(ink(&update, true), [0xFE, 0xA0, 0x01]);
-        assert_eq!(ink(&update, false), [0xB8, 0x6E, 0x00]);
-        assert_eq!(ink(&updating, true), ink(&Item { greyed: true, ..plain.clone() }, true), "grey while it's under way");
-        assert!(ink(&plain, true)[0] > 0xE0 && ink(&plain, false)[0] < 0x40, "the menu's text colour");
+        let (dark, light) = (Palette::new(true), Palette::new(false));
+        assert_eq!(dark.highlight, [0x3D; 3], "white at 8% over #2C2C2C");
+        assert_eq!(light.highlight, [0xED; 3], "black at 5% over #F9F9F9");
+        assert_eq!((dark.line, light.line), ([0x41; 3], [0xE3; 3]));
+        let menu = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
+        let update = item(&menu, Action::Update);
+        assert_eq!((dark.mark(&update), light.mark(&update)), ([0xFE, 0xA0, 0x01], [0xB8, 0x6E, 0x00]));
+        let updating = Item { greyed: true, ..update };
+        assert_eq!(dark.mark(&updating), dark.grey);
+        let send = item(&menu, Action::Send);
+        assert_eq!(light.words(&send), (light.text, light.shortcut));
+        assert_eq!(light.words(&Item { greyed: true, ..send }), (light.grey, light.grey));
     }
 
+    /// What a row's pixels are: background, highlight, line and marks.
     #[test]
-    fn path_data() {
-        assert_eq!(segments("M7 8l5-5 5 5"), [[7.0, 8.0, 12.0, 3.0], [12.0, 3.0, 17.0, 8.0]]);
-        assert_eq!(segments("M5 3l13 7-6 1.5L9 18z").len(), 4, "closed");
-        assert_eq!(segments("M9 7V4h6v3"), [[9.0, 7.0, 9.0, 4.0], [9.0, 4.0, 15.0, 4.0], [15.0, 4.0, 15.0, 7.0]]);
-        // A circle, as two half arcs: it ends where it began, and passes the bottom and the top.
-        let circle = segments("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0");
-        let near = |x: f32, y: f32| circle.iter().any(|s| (s[2] - x).abs() < 0.3 && (s[3] - y).abs() < 0.3);
-        assert!(near(21.0, 12.0) && near(3.0, 12.0) && near(12.0, 21.0) && near(12.0, 3.0));
-        for s in &circle {
-            let r = ((s[2] - 12.0).powi(2) + (s[3] - 12.0).powi(2)).sqrt();
-            assert!((r - 9.0).abs() < 0.01, "{r}");
-        }
-        assert_eq!(tokens("1.5L9 .5-2"), [Token::Number(1.5), Token::Command('L'), Token::Number(9.0), Token::Number(0.5), Token::Number(-2.0)]);
+    fn painting() {
+        let p = Palette::new(true);
+        let m = Metrics::at(96);
+        let (w, h) = (240, m.row);
+        let at = |px: &[u8], x: i32, y: i32| {
+            let i = ((y * w + x) * 4) as usize;
+            [px[i + 2], px[i + 1], px[i], px[i + 3]]
+        };
+        let rgba = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+        let menu = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
+        let send = Entry::Item(item(&menu, Action::Send));
+
+        let plain = paint(&send, false, &p, &m, w, h);
+        assert!(plain.chunks(4).all(|c| c == [0x2C, 0x2C, 0x2C, 255]), "no mark, no highlight: the background only");
+        let selected = paint(&send, true, &p, &m, w, h);
+        assert_eq!(at(&selected, w / 2, h / 2), rgba(p.highlight));
+        assert_eq!(at(&selected, 1, h / 2), rgba(p.back), "in from the sides");
+        assert_eq!(at(&selected, w / 2, 0), rgba(p.back), "and from the top");
+        assert_eq!(at(&selected, m.inset_x, m.inset_y), rgba(p.back), "rounded corners");
+        let greyed = Entry::Item(Item { greyed: true, ..item(&menu, Action::Send) });
+        assert_eq!(paint(&greyed, true, &p, &m, w, h), plain, "greyed out: no highlight");
+
+        // The ✓ in the mark's column, in the words' colour; the update's icon in orange.
+        let tick = paint(&Entry::Item(item(&menu, Action::Autostart)), false, &p, &m, w, h);
+        let in_column = |px: &[u8], rgb: [u8; 3]| (0..h).any(|y| (m.before..m.before + m.mark).any(|x| at(px, x, y) == rgba(rgb)));
+        assert!(in_column(&tick, p.text));
+        assert!((0..h).all(|y| (m.words_x()..w).all(|x| at(&tick, x, y) == rgba(p.back))), "nothing past the column");
+        assert!(in_column(&paint(&Entry::Item(item(&menu, Action::Update)), false, &p, &m, w, h), p.update));
+
+        let separator = paint(&Entry::Separator, false, &p, &m, w, m.separator);
+        let line = |y: i32| at(&separator, w / 2, y);
+        assert_eq!((line(4), line(5), line(6)), (rgba(p.back), rgba(p.line), rgba(p.back)));
+        assert_eq!(at(&separator, 1, 5), rgba(p.back), "in from the sides");
     }
 
-    /// Each icon is drawn at the screen's scale, in its colour, with clear
-    /// space at the corners, and premultiplied.
+    /// The tray menu, dark and light, at 100% and 150%, with "Open Cross Copy
+    /// Paste" under the pointer, to look at:  cargo test menu_preview --
+    /// --ignored  (in $CCOPY_SNAPSHOT_DIR or target/snapshots). Windows draws
+    /// the words, so they aren't in the picture: menu-*.txt lists them (left
+    /// or right edge, row top and bottom, font size, weight and colour).
     #[test]
-    fn icons() {
-        for glyph in [
-            Glyph::SetUp,
-            Glyph::Send,
-            Glyph::Receive,
-            Glyph::Delete,
-            Glyph::Window,
-            Glyph::Signal,
-            Glyph::Folder,
-            Glyph::Pointer,
-            Glyph::Refresh,
-            Glyph::Info,
-            Glyph::Power,
-            Glyph::Update,
-        ] {
-            for size in [16, 20, 24, 32] {
-                let px = bgra(glyph, size, [0xFE, 0xA0, 0x01]);
-                assert_eq!(px.len(), (size * size * 4) as usize);
-                let alpha: u32 = px.chunks(4).map(|p| p[3] as u32).sum();
-                assert!(alpha > 255 * size, "{glyph:?} at {size}: something drawn");
-                assert!(px.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]), "premultiplied");
-                assert_eq!(px[3], 0, "{glyph:?} at {size}: the top left corner is clear");
-            }
-        }
-        // The send arrow's shaft, in the middle at the top; nothing under the line at the bottom.
-        let send = bgra(Glyph::Send, 24, [255, 255, 255]);
-        let at = |x: usize, y: usize| send[(y * 24 + x) * 4 + 3];
-        assert!(at(12, 10) > 200 && at(12, 12) > 200);
-        assert_eq!(at(12, 23), 0);
-        assert!(bgra(Glyph::None, 16, [255, 255, 255]).iter().all(|&b| b == 0));
-    }
-
-    /// A picture of every icon, dark and light, at 100%, 150% and 200%, to
-    /// look at:  cargo test menu_icons -- --ignored  (in $CCOPY_SNAPSHOT_DIR or target/snapshots)
-    #[test]
-    #[ignore = "writes a picture: cargo test menu_icons -- --ignored"]
-    fn menu_icons() {
-        let glyphs = [
-            Glyph::SetUp,
-            Glyph::Send,
-            Glyph::Receive,
-            Glyph::Delete,
-            Glyph::Window,
-            Glyph::Signal,
-            Glyph::Folder,
-            Glyph::Pointer,
-            Glyph::Refresh,
-            Glyph::Info,
-            Glyph::Power,
-            Glyph::Update,
-        ];
-        let sizes = [16u32, 24, 32];
-        let cell = 40u32;
-        let (w, h) = (cell * glyphs.len() as u32, cell * sizes.len() as u32 * 2);
-        let mut rgb = vec![0u8; (w * h * 3) as usize];
-        for (row, (dark, size)) in [true, false].iter().flat_map(|&d| sizes.iter().map(move |&s| (d, s))).enumerate() {
-            let back = if dark { [0x2B, 0x2B, 0x2B] } else { [0xF9, 0xF9, 0xF9] };
-            for (col, &glyph) in glyphs.iter().enumerate() {
-                let it = Item { action: Action::Quit, text: String::new(), glyph, greyed: false, ticked: false, bold: false };
-                let px = bgra(glyph, size, ink(&it, dark));
-                for y in 0..cell {
-                    for x in 0..cell {
-                        let (gx, gy) = (x as i32 - ((cell - size) / 2) as i32, y as i32 - ((cell - size) / 2) as i32);
-                        let mut c = back;
-                        if gx >= 0 && gy >= 0 && (gx as u32) < size && (gy as u32) < size {
-                            let p = &px[((gy as u32 * size + gx as u32) * 4) as usize..][..4];
-                            let a = p[3] as u32;
-                            c = [0, 1, 2].map(|k| (p[2 - k] as u32 + back[k] as u32 * (255 - a) / 255) as u8);
-                        }
-                        let i = (((row as u32 * cell + y) * w + col as u32 * cell + x) * 3) as usize;
-                        rgb[i..i + 3].copy_from_slice(&c);
-                    }
-                }
-            }
-        }
+    #[ignore = "writes pictures: cargo test menu_preview -- --ignored"]
+    fn menu_preview() {
+        let menu = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
         let dir = std::path::PathBuf::from(std::env::var("CCOPY_SNAPSHOT_DIR").unwrap_or_else(|_| "target/snapshots".into()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = std::fs::File::create(dir.join("menu-icons.png")).unwrap();
-        let mut png = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-        png.set_color(png::ColorType::Rgb);
-        png.write_header().unwrap().write_image_data(&rgb).unwrap();
+        for (dark, theme) in [(true, "dark"), (false, "light")] {
+            for (dpi, scale) in [(96, "100"), (144, "150")] {
+                let (p, m) = (Palette::new(dark), Metrics::at(dpi));
+                // Words about 0.5 em wide a character, as Segoe UI's are.
+                let guess = |s: &str, px: i32| s.chars().count() as i32 * px / 2;
+                let w = menu
+                    .iter()
+                    .map(|e| match e {
+                        Entry::Item(i) => m.width(guess(i.words().0, m.text), i.words().1.map(|s| guess(s, m.shortcut))),
+                        Entry::Separator => 0,
+                    })
+                    .max()
+                    .unwrap();
+                let (mut rows, mut words, mut top) = (Vec::new(), String::new(), 0);
+                for entry in &menu {
+                    let h = if matches!(entry, Entry::Item(_)) { m.row } else { m.separator };
+                    let selected = matches!(entry, Entry::Item(i) if i.action == Action::Open);
+                    rows.extend(paint(entry, selected, &p, &m, w, h));
+                    if let Entry::Item(i) = entry {
+                        let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+                        let (text, shortcut) = p.words(i);
+                        let weight = if i.bold { 600 } else { 400 };
+                        let (label, key) = i.words();
+                        words += &format!("left\t{}\t{top}\t{}\t{}\t{weight}\t{}\t{label}\n", m.words_x(), top + h, m.text, hex(text));
+                        if let Some(key) = key {
+                            words += &format!("right\t{}\t{top}\t{}\t{}\t400\t{}\t{key}\n", w - m.after, top + h, m.shortcut, hex(shortcut));
+                        }
+                    }
+                    top += h;
+                }
+                let rgb: Vec<u8> = rows.chunks(4).flat_map(|c| [c[2], c[1], c[0]]).collect();
+                let name = format!("menu-{theme}-{scale}");
+                let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+                let mut png = png::Encoder::new(std::io::BufWriter::new(file), w as u32, top as u32);
+                png.set_color(png::ColorType::Rgb);
+                png.write_header().unwrap().write_image_data(&rgb).unwrap();
+                std::fs::write(dir.join(format!("{name}.txt")), words).unwrap();
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.crosscopypaste
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
@@ -165,25 +166,43 @@ class Settings(private val context: Context) {
         }
 
     /**
-     * The token of a passkey's sign-in to the Cloud that's waiting for the
-     * password ([CloudActivity.unlocking]): this phone is one of the account's
-     * devices already. Kept, sealed, until it's unlocked (saved: [saveCloud])
-     * or signed out, so that its place is given up if the app is closed meanwhile
-     * ([CloudActivity.releaseLeftOver]). The setup this phone has stays as it
-     * is until then. Best effort; written at once, as the app may be closed
-     * right after.
+     * The tokens of passkey sign-ins to the Cloud waiting for the password
+     * ([CloudActivity.unlocking]), or left but not yet signed out: this phone
+     * is one of the account's devices for each. Kept, sealed, until unlocked
+     * (saved: [saveCloud]) or signed out, so that their places are given up
+     * if the app is closed meanwhile, or a sign-out fails
+     * ([CloudActivity.releaseLeftOver]). A list, so that a new one never
+     * takes the place of one still to be given up. The setup this phone has
+     * stays as it is until then.
      */
-    @set:android.annotation.SuppressLint("ApplySharedPref")
-    var pendingUnlock: String?
+    val pendingUnlocks: List<String>
         get() = prefs.getString(KEY_UNLOCK, null)?.let { runCatching { Sealer.decrypt(it) }.getOrNull() }
-        set(v) {
-            val sealed = v?.let { runCatching { Sealer.encrypt(it) }.getOrNull() }
-            prefs.edit().apply { if (sealed == null) remove(KEY_UNLOCK) else putString(KEY_UNLOCK, sealed) }.commit()
-        }
+            ?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 
-    /** Forgets [token] as the sign-in left waiting ([pendingUnlock]), if it still is that one. */
-    fun forgetPendingUnlock(token: String) {
-        if (pendingUnlock == token) pendingUnlock = null
+    /** Keeps [token] in [pendingUnlocks]. */
+    fun keepPendingUnlock(token: String) = changePendingUnlocks { it + token }
+
+    /** Takes [token] out of [pendingUnlocks]: unlocked, or signed out. */
+    fun forgetPendingUnlock(token: String) = changePendingUnlocks { it - token }
+
+    /** Written at once, as the app may be closed right after; one change at a time, from any thread. */
+    @android.annotation.SuppressLint("ApplySharedPref")
+    private fun changePendingUnlocks(change: (List<String>) -> List<String>) {
+        synchronized(pendingLock) {
+            val edit = prefs.edit()
+            if (putPendingUnlocks(edit, change(pendingUnlocks).distinct())) edit.commit()
+        }
+    }
+
+    /** [tokens], sealed, into [edit]; false if they can't be sealed, to leave what's kept as it is. */
+    private fun putPendingUnlocks(edit: SharedPreferences.Editor, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) {
+            edit.remove(KEY_UNLOCK)
+            return true
+        }
+        val sealed = runCatching { Sealer.encrypt(tokens.joinToString("\n")) }.getOrNull() ?: return false
+        edit.putString(KEY_UNLOCK, sealed)
+        return true
     }
 
     /** Whether [token] is this phone's own, as saved: the device it is now. */
@@ -243,17 +262,20 @@ class Settings(private val context: Context) {
     /** Saves a Cloud sign-in: this phone's own token and the content key, replacing any earlier setup. */
     fun saveCloud(session: CloudSession, email: String) {
         val old = leaving(session.token)
-        val edit = prefs.edit()
-            .putString(KEY_URL, CloudApi.CLOUD_URL)
-            .putString(KEY_TOKEN, Sealer.encrypt(session.token))
-            .putString(KEY_CONTENT, Sealer.encrypt(E2e.b64(session.contentKey)))
-            .putString(KEY_NAME, session.name)
-            .putString(KEY_VIA, "web")
-            .putString(KEY_EMAIL, email)
-            .remove(KEY_CLIP_LIMIT) // the account's, from its first check
-        // A passkey's sign-in, unlocked: no longer left waiting, in the same write, so it's never given up as one.
-        if (pendingUnlock == session.token) edit.remove(KEY_UNLOCK)
-        edit.apply()
+        synchronized(pendingLock) {
+            val edit = prefs.edit()
+                .putString(KEY_URL, CloudApi.CLOUD_URL)
+                .putString(KEY_TOKEN, Sealer.encrypt(session.token))
+                .putString(KEY_CONTENT, Sealer.encrypt(E2e.b64(session.contentKey)))
+                .putString(KEY_NAME, session.name)
+                .putString(KEY_VIA, "web")
+                .putString(KEY_EMAIL, email)
+                .remove(KEY_CLIP_LIMIT) // the account's, from its first check
+            // A passkey's sign-in, unlocked: no longer waiting, in the same write, so it's never given up as one.
+            val pending = pendingUnlocks
+            if (session.token in pending) putPendingUnlocks(edit, pending - session.token)
+            edit.apply()
+        }
         ca = null
         lastClip = null
         leave(old)
@@ -332,6 +354,9 @@ class Settings(private val context: Context) {
 
     private companion object {
         val PLANS = Limits(16L shl 10, 3) to Limits(1L shl 20, 24)
+
+        /** For [Settings.pendingUnlocks]: changed on the main thread and on [Clips]' worker. */
+        val pendingLock = Any()
         const val KEY_URL = "server_url"
         const val KEY_TOKEN = "device_token"
         const val KEY_CONTENT = "content_key"

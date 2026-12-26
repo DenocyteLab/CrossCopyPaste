@@ -7,8 +7,10 @@ import Security
 /// "apps"); the panel and Settings offer it, with a notification once per
 /// version. Update downloads the release's disk image from GitHub, checks it
 /// against the release's checksums, signed with the release key (Releases),
-/// and the app in it against Apple's signature for this app's team, then puts
-/// it in this copy's place (this one goes to the Trash) and starts it.
+/// and the app in it against this copy's own signer (Apple's Developer ID for
+/// this app's team, and notarized; or the project's own certificate, for a
+/// release that isn't notarized), then puts it in this copy's place (this one
+/// goes to the Trash) and starts it.
 ///
 /// A copy from the Mac App Store does none of this: the App Store updates it,
 /// and allows nothing else.
@@ -62,6 +64,13 @@ final class Updater {
     }
     private static let answeredKey = "updateAnswered"
     @ObservationIgnored private var asking = false
+    /// When an ask last got no answer: the next waits an hour (as on
+    /// Windows), not every check and every opening of the panel.
+    @ObservationIgnored private var failedAt: Date?
+    private static let retry: TimeInterval = 60 * 60
+    /// The server the kept answer and newest version came from: another
+    /// server's answer doesn't count (as on Android and Windows).
+    private static let serverKey = "updateServer"
     /// Too old for the server, and asked since without waiting the six hours:
     /// once each time it becomes too old.
     @ObservationIgnored private var askedWhileTooOld = false
@@ -75,15 +84,30 @@ final class Updater {
     /// server has likely just moved on to one.
     func check(_ client: Client, tooOld: Bool = false, force: Bool = false) async {
         guard !Self.fromAppStore, !asking else { return }
+        let server = client.server.absoluteString
+        if UserDefaults.standard.string(forKey: Self.serverKey) != server {
+            // Set up with another server since: what the old one said goes.
+            answered = nil
+            failedAt = nil
+            UserDefaults.standard.removeObject(forKey: Self.newestKey)
+            if case .available = state { state = .upToDate }
+            if case .failed = state { state = .upToDate }
+        }
         let now = force || (tooOld && !askedWhileTooOld && state == .upToDate)
         if !tooOld { askedWhileTooOld = false }
         // (A time ahead of now, from a clock put right since, counts as due.)
         if !now, let answered, (0..<Self.every).contains(Date().timeIntervalSince(answered)) { return }
+        if !now, let failedAt, (0..<Self.retry).contains(Date().timeIntervalSince(failedAt)) { return }
         asking = true
         defer { asking = false }
-        guard let apps = await client.newestApps() else { return }
+        guard let apps = await client.newestApps() else {
+            failedAt = Date()
+            return
+        }
+        failedAt = nil
         answered = Date()
-        if now { askedWhileTooOld = true }
+        UserDefaults.standard.set(server, forKey: Self.serverKey)
+        if now && tooOld { askedWhileTooOld = true }
         guard let newest = apps["macos"] else { return }
         UserDefaults.standard.set(newest, forKey: Self.newestKey)
         switch state {
@@ -178,7 +202,7 @@ final class Updater {
         let work = files.temporaryDirectory.appendingPathComponent("CrossCopyPaste-update-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: work) }
         do {
-            guard let team = Self.team else { throw Failure.notSigned }
+            guard let signer = Self.signer else { throw Failure.notSigned }
             try files.createDirectory(at: work, withIntermediateDirectories: true)
             let name = Self.imageName(version)
             let sums = try await Self.fetch(Releases.url(version, "SHA256SUMS.txt"), limit: 1 << 20)
@@ -190,7 +214,7 @@ final class Updater {
             }
             guard try Releases.sha256(of: image) == want else { throw Failure.changed }
             state = .installing(version)
-            let app = try await Self.replace(Bundle.main.bundleURL, withAppIn: image, version: version, team: team)
+            let app = try await Self.replace(Bundle.main.bundleURL, withAppIn: image, version: version, signer: signer)
             restart(app)
         } catch {
             state = .failed(version)
@@ -242,7 +266,7 @@ final class Updater {
     /// Opens the disk image, checks the app in it, and puts it where this copy
     /// is: this one goes to the Trash (where it can still be put back), and if
     /// the new one can't take its place, it comes back.
-    nonisolated private static func replace(_ here: URL, withAppIn image: URL, version: String, team: String) async throws -> URL {
+    nonisolated private static func replace(_ here: URL, withAppIn image: URL, version: String, signer: String) async throws -> URL {
         guard let attached = attach(image) else { throw Failure.cantOpen }
         let (device, volume) = attached
         defer { detach(device) }
@@ -253,7 +277,7 @@ final class Updater {
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
               info["CFBundleShortVersionString"] as? String == version else { throw Failure.notTheApp }
-        try checkSignature(of: new, team: team)
+        try checkSignature(of: new, signer: signer)
 
         let files = FileManager.default
         // Copied next to this one first, so the swap itself is two quick moves;
@@ -283,32 +307,39 @@ final class Updater {
         return here
     }
 
-    /// Signed by Apple's Developer ID for this app's team, and notarized:
-    /// what Gatekeeper would check for a downloaded app (a file this app
-    /// downloads itself isn't marked as downloaded, so it doesn't look).
-    nonisolated private static func checkSignature(of app: URL, team: String) throws {
+    /// Signed by the same signer as this copy (signer), unchanged. A file
+    /// this app downloads itself isn't marked as downloaded, so Gatekeeper
+    /// doesn't look: this is the check it would make.
+    nonisolated private static func checkSignature(of app: URL, signer: String) throws {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { throw Failure.notSigned }
-        let id = Bundle.main.bundleIdentifier ?? ""
-        let text = "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\" and notarized"
         var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else { throw Failure.notSigned }
+        guard SecRequirementCreateWithString(signer as CFString, [], &requirement) == errSecSuccess, let requirement else { throw Failure.notSigned }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else { throw Failure.notSigned }
     }
 
-    /// This copy's team: the new one must be signed by the same. Nil for a
-    /// copy that isn't signed by a team (built without one), which can't
-    /// update itself.
-    nonisolated private static var team: String? {
+    /// What the new copy must meet: this copy's own designated requirement
+    /// (this app, signed by Apple's Developer ID for its team, or by the
+    /// project's own certificate), and notarized when it's Apple's. Nil for a
+    /// copy signed by no certificate (built without signing, or ad hoc),
+    /// which can't update itself.
+    nonisolated private static var signer: String? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
-        var staticCode: SecStaticCode?
-        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var me: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &me) == errSecSuccess, let me else { return nil }
         var info: CFDictionary?
-        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let info = info as? [String: Any] else { return nil }
-        return info[kSecCodeInfoTeamIdentifier as String] as? String
+        guard SecCodeCopySigningInformation(me, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let info = info as? [String: Any],
+              let certificates = info[kSecCodeInfoCertificates as String] as? [SecCertificate], !certificates.isEmpty else { return nil }
+        var designated: SecRequirement?
+        guard SecCodeCopyDesignatedRequirement(me, [], &designated) == errSecSuccess, let designated else { return nil }
+        var text: CFString?
+        guard SecRequirementCopyString(designated, [], &text) == errSecSuccess, let text else { return nil }
+        let requirement = text as String
+        guard requirement.contains("identifier \"\(Bundle.main.bundleIdentifier ?? "")\"") else { return nil }
+        return requirement.contains("anchor apple generic") ? "(\(requirement)) and notarized" : requirement
     }
 
     /// Opens a disk image without showing it in Finder: its device and where

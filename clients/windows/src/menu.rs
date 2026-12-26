@@ -154,17 +154,27 @@ pub struct Metrics {
     pub text: i32,
     pub shortcut: i32,
     /// The highlight under the pointer: its corners, and how far it's in from
-    /// the row's sides and from its top and bottom.
+    /// the row's sides and from its top and bottom; and in High Contrast, the
+    /// width of the outline on a greyed-out item.
     pub radius: i32,
     pub inset_x: i32,
     pub inset_y: i32,
+    pub outline: i32,
 }
 
 impl Metrics {
-    pub fn at(dpi: u32) -> Metrics {
+    /// On a screen of `dpi`, with Windows' menu font `font` px tall there (its
+    /// own size: 12 px at 100%, more if Accessibility › Text size enlarges
+    /// it). The words are 14/12 of it (14 px at the default text size), the
+    /// shortcut keeps its size to them, and the rows grow to hold them.
+    pub fn at(dpi: u32, font: i32) -> Metrics {
         let px = |v: i32| (v * dpi.max(1) as i32 + 48) / 96;
+        let normal = px(12);
+        let grow = |v: i32| (px(v) * font.max(normal) + normal / 2) / normal;
+        let text = grow(14);
         Metrics {
-            row: px(36),
+            // A line of words (about 4/3 of the font size) with room above and below.
+            row: px(36).max(text * 4 / 3 + px(16)),
             separator: px(5) + px(1) + px(5),
             line: px(1),
             before: px(12),
@@ -172,11 +182,12 @@ impl Metrics {
             gap: px(12),
             shortcut_gap: px(32),
             after: px(14),
-            text: px(14),
-            shortcut: px(13),
+            text,
+            shortcut: grow(13),
             radius: px(4),
             inset_x: px(4),
             inset_y: px(2),
+            outline: px(2),
         }
     }
 
@@ -191,7 +202,8 @@ impl Metrics {
     }
 }
 
-/// The menu's colours, as RGB, following Windows' light or dark mode.
+/// The menu's colours, as RGB, following Windows' light or dark mode, or
+/// High Contrast's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Palette {
     /// The menu's own background, which every row paints.
@@ -201,8 +213,33 @@ pub struct Palette {
     /// A greyed-out item: its words, shortcut and mark.
     pub grey: [u8; 3],
     pub highlight: [u8; 3],
+    /// The words, shortcut and mark on the highlight.
+    pub on_highlight: [u8; 3],
+    /// The highlight on a greyed-out item, which the keyboard still stops
+    /// on: fainter.
+    pub faint: [u8; 3],
     pub line: [u8; 3],
     pub update: [u8; 3],
+    /// High Contrast: Windows' colours, and a greyed-out item's highlight is
+    /// an outline (a fill would hide its grey words).
+    pub contrast: bool,
+}
+
+/// How a row is drawn: its highlight, and its words', shortcut's and mark's
+/// colours.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub highlight: Highlight,
+    pub words: [u8; 3],
+    pub shortcut: [u8; 3],
+    pub mark: [u8; 3],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Highlight {
+    None,
+    Fill([u8; 3]),
+    Outline([u8; 3]),
 }
 
 impl Palette {
@@ -217,8 +254,11 @@ impl Palette {
                 shortcut: [0xA8; 3],
                 grey: [0x78; 3],
                 highlight: over(back, 0xFF, 0.08),
+                on_highlight: [0xF3; 3],
+                faint: over(back, 0xFF, 0.04),
                 line: over(back, 0xFF, 0.10),
                 update: [0xFE, 0xA0, 0x01],
+                contrast: false,
             }
         } else {
             let back = [0xF9; 3];
@@ -228,38 +268,55 @@ impl Palette {
                 shortcut: [0x6B; 3],
                 grey: [0xA0; 3],
                 highlight: over(back, 0x00, 0.05),
+                on_highlight: [0x1B; 3],
+                faint: over(back, 0x00, 0.025),
                 line: over(back, 0x00, 0.09),
                 update: [0xB8, 0x6E, 0x00],
+                contrast: false,
             }
         }
     }
 
-    /// An item's words and shortcut.
-    pub fn words(&self, item: &Item) -> ([u8; 3], [u8; 3]) {
-        if item.greyed { (self.grey, self.grey) } else { (self.text, self.shortcut) }
+    /// High Contrast: Windows' own colours (COLOR_MENU, COLOR_MENUTEXT,
+    /// COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_GRAYTEXT), and no orange.
+    pub fn high_contrast(menu: [u8; 3], text: [u8; 3], highlight: [u8; 3], on_highlight: [u8; 3], grey: [u8; 3]) -> Palette {
+        Palette { back: menu, text, shortcut: text, grey, highlight, on_highlight, faint: highlight, line: text, update: text, contrast: true }
     }
 
-    fn mark(&self, item: &Item) -> [u8; 3] {
-        match (item.greyed, item.mark) {
-            (true, _) => self.grey,
-            (false, Mark::Update) => self.update,
-            (false, _) => self.text,
+    /// How an item's row is drawn, under the pointer or keyboard focus
+    /// (`selected`) or not.
+    pub fn look(&self, item: &Item, selected: bool) -> Look {
+        let mark = if item.mark == Mark::Update { self.update } else { self.text };
+        match (item.greyed, selected) {
+            (true, false) => Look { highlight: Highlight::None, words: self.grey, shortcut: self.grey, mark: self.grey },
+            (true, true) => {
+                let highlight = if self.contrast { Highlight::Outline(self.highlight) } else { Highlight::Fill(self.faint) };
+                Look { highlight, words: self.grey, shortcut: self.grey, mark: self.grey }
+            }
+            (false, false) => Look { highlight: Highlight::None, words: self.text, shortcut: self.shortcut, mark },
+            (false, true) => Look {
+                highlight: Highlight::Fill(self.highlight),
+                words: self.on_highlight,
+                shortcut: if self.contrast { self.on_highlight } else { self.shortcut },
+                mark: if self.contrast { self.on_highlight } else { mark },
+            },
         }
     }
 }
 
 /// A row as the menu shows it, but for its words: `w`×`h` opaque BGRA
 /// pixels, top row first (a 32-bit top-down DIB's). The menu's background;
-/// under the pointer (or keyboard focus) a rounded highlight, unless it's
-/// greyed out; a separator's line; and the item's mark.
+/// under the pointer (or keyboard focus) a rounded highlight (`Palette::look`);
+/// a separator's line; and the item's mark.
 pub fn paint(entry: &Entry, selected: bool, palette: &Palette, m: &Metrics, w: i32, h: i32) -> Vec<u8> {
     let (w, h) = (w.max(0), h.max(0));
     let mut px = vec![0u8; (w * h * 4) as usize];
-    let mark = match entry {
-        Entry::Item(item) if item.mark != Mark::None => Some((item.mark, palette.mark(item))),
-        _ => None,
+    let look = match entry {
+        Entry::Item(item) => Some((item.mark, palette.look(item, selected))),
+        Entry::Separator => None,
     };
-    let highlight = matches!(entry, Entry::Item(item) if selected && !item.greyed);
+    let mark = look.filter(|(kind, _)| *kind != Mark::None).map(|(kind, look)| (kind, look.mark));
+    let highlight = look.map_or(Highlight::None, |(_, look)| look.highlight);
     // The mark's box, and its scale from the 24-unit grid it's drawn on.
     let (mx, my) = (m.before as f32, ((h - m.mark) / 2) as f32);
     let unit = m.mark as f32 / 24.0;
@@ -276,13 +333,18 @@ pub fn paint(entry: &Entry, selected: bool, palette: &Palette, m: &Metrics, w: i
             if matches!(entry, Entry::Separator) && (line_y..line_y + m.line).contains(&y) && (m.inset_x..w - m.inset_x).contains(&x) {
                 blend(palette.line, 1.0);
             }
-            if highlight {
+            if highlight != Highlight::None {
                 let r = m.radius as f32;
                 let (x0, y0, x1, y1) = (m.inset_x as f32, m.inset_y as f32, (w - m.inset_x) as f32, (h - m.inset_y) as f32);
                 // How far outside the rounded box: negative inside.
                 let (dx, dy) = ((x0 + r - cx).max(cx - (x1 - r)), (y0 + r - cy).max(cy - (y1 - r)));
                 let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
-                blend(palette.highlight, 0.5 - outside);
+                match highlight {
+                    Highlight::Fill(rgb) => blend(rgb, 0.5 - outside),
+                    // Only its edge, `outline` wide.
+                    Highlight::Outline(rgb) => blend(rgb, (0.5 - outside).min(0.5 + outside + m.outline as f32)),
+                    Highlight::None => {}
+                }
             }
             if let Some((kind, rgb)) = mark {
                 let (u, v) = ((cx - mx) / unit, (cy - my) / unit);
@@ -437,20 +499,33 @@ mod tests {
         assert_eq!(marked(&tray_menu(&s)), [(Action::Autostart, Mark::Tick)], "setting up has no mark");
     }
 
-    /// 36 px rows at 100%, and the rest of the row, at 150% and 200% too.
+    /// 36 px rows at 100%, and the rest of the row, at 150% and 200% too;
+    /// bigger words and rows with a bigger Text size.
     #[test]
     fn sizes() {
-        let at = |dpi| {
-            let m = Metrics::at(dpi);
-            (m.row, m.separator, m.line, m.before, m.mark, m.gap, m.after, m.text, m.shortcut, m.radius, m.inset_x)
+        let at = |dpi, font| {
+            let m = Metrics::at(dpi, font);
+            (m.row, m.separator, m.line, m.before, m.mark, m.gap, m.after, m.text, m.shortcut, m.radius, m.inset_x, m.outline)
         };
-        assert_eq!(at(96), (36, 11, 1, 12, 16, 12, 14, 14, 13, 4, 4));
-        assert_eq!(at(144), (54, 18, 2, 18, 24, 18, 21, 21, 20, 6, 6));
-        assert_eq!(at(192), (72, 22, 2, 24, 32, 24, 28, 28, 26, 8, 8));
-        let m = Metrics::at(96);
+        // Windows' menu font with the default Text size: 12 px at 100%.
+        assert_eq!(at(96, 12), (36, 11, 1, 12, 16, 12, 14, 14, 13, 4, 4, 2));
+        assert_eq!(at(144, 18), (54, 18, 2, 18, 24, 18, 21, 21, 20, 6, 6, 3));
+        assert_eq!(at(192, 24), (72, 22, 2, 24, 32, 24, 28, 28, 26, 8, 8, 4));
+        let m = Metrics::at(96, 12);
         assert_eq!(m.words_x(), 40);
         assert_eq!(m.width(100, None), 40 + 100 + 14);
         assert_eq!(m.width(100, Some(60)), 40 + 100 + 32 + 60 + 14);
+
+        // Text size 150% and 225%: the words grow with the menu font, the
+        // shortcut keeps its size to them, and the rows hold them.
+        let text = |dpi, font| {
+            let m = Metrics::at(dpi, font);
+            (m.text, m.shortcut, m.row)
+        };
+        assert_eq!(text(96, 18), (21, 20, 44));
+        assert_eq!(text(96, 27), (32, 29, 58));
+        assert_eq!(text(144, 27), (32, 30, 66), "at 150% scale, Text size 150%");
+        assert_eq!(Metrics::at(96, 9), Metrics::at(96, 12), "never smaller than the design");
     }
 
     #[test]
@@ -458,22 +533,41 @@ mod tests {
         let (dark, light) = (Palette::new(true), Palette::new(false));
         assert_eq!(dark.highlight, [0x3D; 3], "white at 8% over #2C2C2C");
         assert_eq!(light.highlight, [0xED; 3], "black at 5% over #F9F9F9");
+        assert_eq!((dark.faint, light.faint), ([0x34; 3], [0xF3; 3]), "half as strong");
         assert_eq!((dark.line, light.line), ([0x41; 3], [0xE3; 3]));
         let menu = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
         let update = item(&menu, Action::Update);
-        assert_eq!((dark.mark(&update), light.mark(&update)), ([0xFE, 0xA0, 0x01], [0xB8, 0x6E, 0x00]));
-        let updating = Item { greyed: true, ..update };
-        assert_eq!(dark.mark(&updating), dark.grey);
+        assert_eq!((dark.look(&update, false).mark, light.look(&update, false).mark), ([0xFE, 0xA0, 0x01], [0xB8, 0x6E, 0x00]));
+        let updating = Item { greyed: true, ..update.clone() };
+        assert_eq!(dark.look(&updating, false).mark, dark.grey);
         let send = item(&menu, Action::Send);
-        assert_eq!(light.words(&send), (light.text, light.shortcut));
-        assert_eq!(light.words(&Item { greyed: true, ..send }), (light.grey, light.grey));
+        let greyed = Item { greyed: true, ..send.clone() };
+        let words = |look: Look| (look.words, look.shortcut);
+        assert_eq!(words(light.look(&send, false)), (light.text, light.shortcut));
+        assert_eq!(words(light.look(&greyed, false)), (light.grey, light.grey));
+
+        // Under the pointer or keyboard focus: the highlight; a fainter one on
+        // a greyed-out item, which the arrow keys still stop on.
+        assert_eq!(dark.look(&send, true).highlight, Highlight::Fill(dark.highlight));
+        assert_eq!(dark.look(&greyed, true).highlight, Highlight::Fill(dark.faint));
+        assert_eq!(dark.look(&greyed, false).highlight, Highlight::None);
+        assert_eq!(dark.look(&update, true).mark, dark.update, "the orange stays");
+
+        // High Contrast: Windows' colours, no orange, the highlight's own text
+        // colour on it, and an outline on a greyed-out item.
+        let (hl, grey) = ([0x1A, 0xEB, 0xFF], [0x3F, 0xF2, 0x3F]);
+        let hc = Palette::high_contrast([0x00; 3], [0xFF; 3], hl, [0x00; 3], grey);
+        assert_eq!(hc.look(&update, false).mark, [0xFF; 3]);
+        assert_eq!(hc.look(&item(&menu, Action::Autostart), false).mark, [0xFF; 3]);
+        assert_eq!(hc.look(&update, true), Look { highlight: Highlight::Fill(hl), words: [0; 3], shortcut: [0; 3], mark: [0; 3] });
+        assert_eq!(hc.look(&greyed, true), Look { highlight: Highlight::Outline(hl), words: grey, shortcut: grey, mark: grey });
     }
 
     /// What a row's pixels are: background, highlight, line and marks.
     #[test]
     fn painting() {
         let p = Palette::new(true);
-        let m = Metrics::at(96);
+        let m = Metrics::at(96, 12);
         let (w, h) = (240, m.row);
         let at = |px: &[u8], x: i32, y: i32| {
             let i = ((y * w + x) * 4) as usize;
@@ -491,7 +585,17 @@ mod tests {
         assert_eq!(at(&selected, w / 2, 0), rgba(p.back), "and from the top");
         assert_eq!(at(&selected, m.inset_x, m.inset_y), rgba(p.back), "rounded corners");
         let greyed = Entry::Item(Item { greyed: true, ..item(&menu, Action::Send) });
-        assert_eq!(paint(&greyed, true, &p, &m, w, h), plain, "greyed out: no highlight");
+        assert_eq!(at(&paint(&greyed, true, &p, &m, w, h), w / 2, h / 2), rgba(p.faint), "greyed out: fainter");
+        assert_eq!(paint(&greyed, false, &p, &m, w, h), plain);
+
+        // High Contrast, greyed out: an outline, 2 px at 100%, and the
+        // background inside it.
+        let hc = Palette::high_contrast([0x00; 3], [0xFF; 3], [0x1A, 0xEB, 0xFF], [0x00; 3], [0x3F, 0xF2, 0x3F]);
+        let outlined = paint(&greyed, true, &hc, &m, w, h);
+        let row: Vec<[u8; 4]> = (0..8).map(|x| at(&outlined, x, h / 2)).collect();
+        let (edge, back) = (rgba(hc.highlight), rgba(hc.back));
+        assert_eq!(row, [back, back, back, back, edge, edge, back, back]);
+        assert_eq!(at(&outlined, w / 2, h / 2), back);
 
         // The ✓ in the mark's column, in the words' colour; the update's icon in orange.
         let tick = paint(&Entry::Item(item(&menu, Action::Autostart)), false, &p, &m, w, h);
@@ -499,6 +603,7 @@ mod tests {
         assert!(in_column(&tick, p.text));
         assert!((0..h).all(|y| (m.words_x()..w).all(|x| at(&tick, x, y) == rgba(p.back))), "nothing past the column");
         assert!(in_column(&paint(&Entry::Item(item(&menu, Action::Update)), false, &p, &m, w, h), p.update));
+        assert!(in_column(&paint(&Entry::Item(item(&menu, Action::Update)), true, &hc, &m, w, h), hc.on_highlight), "High Contrast: on the highlight");
 
         let separator = paint(&Entry::Separator, false, &p, &m, w, m.separator);
         let line = |y: i32| at(&separator, w / 2, y);
@@ -506,55 +611,70 @@ mod tests {
         assert_eq!(at(&separator, 1, 5), rgba(p.back), "in from the sides");
     }
 
-    /// The tray menu, dark and light, at 100% and 150%, with "Open Cross Copy
-    /// Paste" under the pointer, to look at:  cargo test menu_preview --
-    /// --ignored  (in $CCOPY_SNAPSHOT_DIR or target/snapshots). Windows draws
-    /// the words, so they aren't in the picture: menu-*.txt lists them (left
-    /// or right edge, row top and bottom, font size, weight and colour).
+    /// The tray menu, to look at:  cargo test menu_preview -- --ignored  (in
+    /// $CCOPY_SNAPSHOT_DIR or target/snapshots): dark and light at 100% and
+    /// 150% with "Open Cross Copy Paste" under the pointer; with Text size
+    /// at 150%; before setup with the greyed-out "Send clipboard" under
+    /// keyboard focus; and in a High Contrast theme (Windows' "High Contrast
+    /// Black" colours). Windows draws the words, so they aren't in the
+    /// picture: menu-*.txt lists them (left or right edge, row top and
+    /// bottom, font size, weight and colour).
     #[test]
     #[ignore = "writes pictures: cargo test menu_preview -- --ignored"]
     fn menu_preview() {
-        let menu = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
+        let ready = tray_menu(&state(UpdateItem::Update("0.5.11".into())));
+        let mut not_ready = state(UpdateItem::Check);
+        (not_ready.ready, not_ready.send_key, not_ready.receive_key) = (false, None, None);
+        let setup = tray_menu(&not_ready);
+        let (dark, light) = (Palette::new(true), Palette::new(false));
+        let contrast = Palette::high_contrast([0x00; 3], [0xFF; 3], [0x1A, 0xEB, 0xFF], [0x00; 3], [0x3F, 0xF2, 0x3F]);
         let dir = std::path::PathBuf::from(std::env::var("CCOPY_SNAPSHOT_DIR").unwrap_or_else(|_| "target/snapshots".into()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (dark, theme) in [(true, "dark"), (false, "light")] {
-            for (dpi, scale) in [(96, "100"), (144, "150")] {
-                let (p, m) = (Palette::new(dark), Metrics::at(dpi));
-                // Words about 0.5 em wide a character, as Segoe UI's are.
-                let guess = |s: &str, px: i32| s.chars().count() as i32 * px / 2;
-                let w = menu
-                    .iter()
-                    .map(|e| match e {
-                        Entry::Item(i) => m.width(guess(i.words().0, m.text), i.words().1.map(|s| guess(s, m.shortcut))),
-                        Entry::Separator => 0,
-                    })
-                    .max()
-                    .unwrap();
-                let (mut rows, mut words, mut top) = (Vec::new(), String::new(), 0);
-                for entry in &menu {
-                    let h = if matches!(entry, Entry::Item(_)) { m.row } else { m.separator };
-                    let selected = matches!(entry, Entry::Item(i) if i.action == Action::Open);
-                    rows.extend(paint(entry, selected, &p, &m, w, h));
-                    if let Entry::Item(i) = entry {
-                        let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
-                        let (text, shortcut) = p.words(i);
-                        let weight = if i.bold { 600 } else { 400 };
-                        let (label, key) = i.words();
-                        words += &format!("left\t{}\t{top}\t{}\t{}\t{weight}\t{}\t{label}\n", m.words_x(), top + h, m.text, hex(text));
-                        if let Some(key) = key {
-                            words += &format!("right\t{}\t{top}\t{}\t{}\t400\t{}\t{key}\n", w - m.after, top + h, m.shortcut, hex(shortcut));
-                        }
+        for (name, p, dpi, font, menu, selected) in [
+            ("menu-dark-100", dark, 96, 12, &ready, Action::Open),
+            ("menu-dark-150", dark, 144, 18, &ready, Action::Open),
+            ("menu-light-100", light, 96, 12, &ready, Action::Open),
+            ("menu-light-150", light, 144, 18, &ready, Action::Open),
+            ("menu-dark-100-text150", dark, 96, 18, &ready, Action::Open),
+            ("menu-dark-100-greyed", dark, 96, 12, &setup, Action::Send),
+            ("menu-light-100-greyed", light, 96, 12, &setup, Action::Send),
+            ("menu-contrast-100", contrast, 96, 12, &ready, Action::Open),
+            ("menu-contrast-100-greyed", contrast, 96, 12, &setup, Action::Send),
+        ] {
+            let m = Metrics::at(dpi, font);
+            // Words about 0.5 em wide a character, as Segoe UI's are.
+            let guess = |s: &str, px: i32| s.chars().count() as i32 * px / 2;
+            let w = menu
+                .iter()
+                .map(|e| match e {
+                    Entry::Item(i) => m.width(guess(i.words().0, m.text), i.words().1.map(|s| guess(s, m.shortcut))),
+                    Entry::Separator => 0,
+                })
+                .max()
+                .unwrap();
+            let (mut rows, mut words, mut top) = (Vec::new(), String::new(), 0);
+            for entry in menu {
+                let h = if matches!(entry, Entry::Item(_)) { m.row } else { m.separator };
+                let under = matches!(entry, Entry::Item(i) if i.action == selected);
+                rows.extend(paint(entry, under, &p, &m, w, h));
+                if let Entry::Item(i) = entry {
+                    let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+                    let look = p.look(i, under);
+                    let weight = if i.bold { 600 } else { 400 };
+                    let (label, key) = i.words();
+                    words += &format!("left\t{}\t{top}\t{}\t{}\t{weight}\t{}\t{label}\n", m.words_x(), top + h, m.text, hex(look.words));
+                    if let Some(key) = key {
+                        words += &format!("right\t{}\t{top}\t{}\t{}\t400\t{}\t{key}\n", w - m.after, top + h, m.shortcut, hex(look.shortcut));
                     }
-                    top += h;
                 }
-                let rgb: Vec<u8> = rows.chunks(4).flat_map(|c| [c[2], c[1], c[0]]).collect();
-                let name = format!("menu-{theme}-{scale}");
-                let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
-                let mut png = png::Encoder::new(std::io::BufWriter::new(file), w as u32, top as u32);
-                png.set_color(png::ColorType::Rgb);
-                png.write_header().unwrap().write_image_data(&rgb).unwrap();
-                std::fs::write(dir.join(format!("{name}.txt")), words).unwrap();
+                top += h;
             }
+            let rgb: Vec<u8> = rows.chunks(4).flat_map(|c| [c[2], c[1], c[0]]).collect();
+            let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+            let mut png = png::Encoder::new(std::io::BufWriter::new(file), w as u32, top as u32);
+            png.set_color(png::ColorType::Rgb);
+            png.write_header().unwrap().write_image_data(&rgb).unwrap();
+            std::fs::write(dir.join(format!("{name}.txt")), words).unwrap();
         }
     }
 }

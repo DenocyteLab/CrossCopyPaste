@@ -57,14 +57,14 @@ class CloudActivity : Activity() {
 
     /**
      * Signed in with a passkey that can't unlock: the password is still wanted.
-     * Its token is kept outside this screen too ([Settings.pendingUnlock]),
+     * Its token is kept outside this screen too ([Settings.pendingUnlocks]),
      * until it's unlocked or signed out ([release]), so that its place is
      * given up if the app is closed before then.
      */
     internal var unlocking: PasskeySignIn.Unlock? = null
         set(v) {
             field = v
-            if (v != null && ::settings.isInitialized) settings.pendingUnlock = v.token
+            if (v != null && ::settings.isInitialized) settings.keepPendingUnlock(v.token)
         }
 
     /** "Unlocking…": the password is on its way. Leaving then would sign out what the unlock saves. */
@@ -322,15 +322,7 @@ class CloudActivity : Activity() {
                     when {
                         outcome.error is PlanFullException -> showSheet(outcome.error)
                         !outcome.ok -> showError(error, outcome.message)
-                        s is PasskeySignIn.Unlock -> {
-                            val now = live
-                            if (now == null || now.isFinishing) {
-                                Clips.run({}) { s.signOut(); "" }
-                            } else {
-                                now.unlocking = s
-                                now.show(Step.UNLOCK)
-                            }
-                        }
+                        s is PasskeySignIn.Unlock -> askForPassword(settings, s)
                         else -> finishSignedIn()
                     }
                 }) {
@@ -736,15 +728,31 @@ class CloudActivity : Activity() {
         internal var api: () -> CloudApi = { CloudApi() }
 
         /**
-         * When the app starts afresh: a passkey's sign-in left waiting for the
-         * password when the app was closed gives its place on the account up,
-         * as leaving the screen would have. Not while a screen still asks for it.
+         * When the app starts afresh: each passkey sign-in left waiting for
+         * the password when the app was closed, or whose sign-out failed,
+         * gives its place on the account up, as leaving the screen would have.
+         * Not one a screen still asks for.
          */
         fun releaseLeftOver(context: Context, api: CloudApi = this.api()) {
             val settings = Settings(context.applicationContext)
-            val token = settings.pendingUnlock ?: return
-            if (live?.unlocking?.token == token) return
-            release(settings, token, api)
+            val asked = live?.unlocking?.token
+            for (token in settings.pendingUnlocks) if (token != asked) release(settings, token, api)
+        }
+
+        /**
+         * A passkey's sign-in that wants the password: asked for on the
+         * screen that's there. With none left (it was closed meanwhile), its
+         * place is given up, and kept until that's done, as if it was left.
+         */
+        internal fun askForPassword(settings: Settings, s: PasskeySignIn.Unlock) {
+            val now = live
+            if (now == null || now.isFinishing) {
+                settings.keepPendingUnlock(s.token)
+                release(settings, s.token)
+            } else {
+                now.unlocking = s
+                now.show(Step.UNLOCK)
+            }
         }
 
         /**

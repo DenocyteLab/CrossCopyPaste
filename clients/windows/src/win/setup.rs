@@ -276,17 +276,23 @@ pub fn save_update_notified(dir: &Path, version: &str) {
 
 /// The server's last answer to which version is the newest: when (so a
 /// restart doesn't ask again sooner than 6 hours after, crate::update::Asking),
-/// and the version it named ("" for none), so the update stays known meanwhile.
-pub fn update_answer(dir: &Path) -> (Option<SystemTime>, String) {
+/// the version it named ("" for none), so the update stays known meanwhile,
+/// and which server answered: another server's answer isn't kept.
+pub fn update_answer(dir: &Path) -> (Option<SystemTime>, String, String) {
     let mut v = config::values(&fs::read_to_string(dir.join(STATE_FILE)).unwrap_or_default());
     let at = v.get("update_answered").and_then(|t| t.parse().ok()).map(proto::time);
-    (at, v.remove("update_newest").unwrap_or_default())
+    (at, v.remove("update_newest").unwrap_or_default(), v.remove("update_server").unwrap_or_default())
 }
 
-pub fn save_update_answer(dir: &Path, at: SystemTime, newest: &str) {
+pub fn save_update_answer(dir: &Path, at: SystemTime, newest: &str, server: &str) {
+    let clean = |s: &str| s.replace(['\r', '\n'], "");
     save_state(
         dir,
-        &[("update_answered", at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().to_string()), ("update_newest", newest.replace(['\r', '\n'], ""))],
+        &[
+            ("update_answered", at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().to_string()),
+            ("update_newest", clean(newest)),
+            ("update_server", clean(server)),
+        ],
     );
 }
 

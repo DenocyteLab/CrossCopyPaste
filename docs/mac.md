@@ -16,8 +16,14 @@ Download the disk image, **`CrossCopyPaste-v<version>.dmg`** (like
 Open it: its window shows the way, dragging **Cross Copy Paste** onto
 **Applications**. Then open it from Applications: its icon appears in the menu
 bar, and its panel opens under it for a moment (not when it opens by itself at
-login). The first time, macOS asks whether to open an app from the internet, and
-says Apple checked it: it's signed and notarized.
+login). The first time, macOS asks whether to open an app from the internet.
+
+If macOS says instead that it can't check the app for malicious software (a
+release whose Mac app isn't notarized by Apple says so on its page), click
+**Done**, open **System Settings › Privacy & Security**, and click **Open
+Anyway** next to the message about Cross Copy Paste. (It stays there for about
+an hour: if it's gone, open the app again first.) macOS asks for your
+password, then opens it. That's once: updates open without asking.
 
 The app tidies up after itself, if you like. Opened straight from the disk
 image, it offers to move itself to Applications. Opened from Applications
@@ -32,14 +38,21 @@ Downloads folder).
   orange dot shows on the menu bar icon, and the panel and Settings offer
   **Update**. It downloads the new
   disk image from the release, checks it against the release's signed
-  checksums and Apple's signature, puts the new app in the old one's place
+  checksums and the new app's signature (the same signer as the copy you
+  have), puts the new app in the old one's place
   (the old one goes to the Trash) and restarts it. Your settings stay. If it
   can't, nothing changes, and **Download Instead** gets the disk image to
   install by hand: drag the app onto Applications again, replacing the old
   one. (A copy from the Mac App Store is updated by the App Store.)
-- **Switching from a copy you built with Xcode:** macOS ties the permission
-  for the copy-and-paste shortcuts to who signed the app, so the switch for
-  your own build stays on but doesn't count for the download. In **System
+- **Between a notarized copy and one that isn't:** neither updates itself to
+  the other, as their signers differ. Install the new one by hand, as above.
+  macOS then asks once whether the app may use its Keychain item (type your
+  Mac's password and click **Always Allow**), and the switch for the
+  copy-and-paste shortcuts needs turning on again, as below.
+- **Switching from a copy you built with Xcode** (or between a notarized
+  copy and one that isn't): macOS ties the permission for the copy-and-paste
+  shortcuts to who signed the app, so the switch for the old copy stays on
+  but doesn't count for the new one. In **System
   Settings › Privacy & Security**, select **Cross Copy Paste** in the list
   (see [Keyboard shortcuts](#keyboard-shortcuts)), click **−**, then allow it
   again when the app asks.
@@ -104,8 +117,8 @@ You can also build it with Xcode, from the same project as the
 ## Cross Copy Paste Cloud
 
 The setup window that opens the first time signs you in: your email and
-password (Passwords and iCloud Keychain can fill them in), or a passkey in the
-project's own app (not a copy you build yourself). **Create Account**
+password (Passwords and iCloud Keychain can fill them in), or a passkey in a
+copy notarized by Apple (not one that isn't, or one you build yourself). **Create Account**
 asks for your email, the 6-digit code emailed to you, and a password, right in
 the window. **Forgot Password?** opens crosscopypaste.com.
 
@@ -115,8 +128,8 @@ right there. The Mac keeps only its own token and that key, in your Keychain.
 On the Cloud, **Settings** has two tabs. **General** has this Mac, the options
 and the shortcuts. **Account** has your email (**Change Email…**, and **Sign
 Out**, which removes the Mac from your devices, freeing its place), your plan,
-your password (**Change Password…**), your passkeys (**Add a Passkey…** in the
-project's own app, and **Remove**) and **Delete Account…**. Each change asks for
+your password (**Change Password…**), your passkeys (**Add a Passkey…** in a
+notarized copy, and **Remove**) and **Delete Account…**. Each change asks for
 your password first, or one of your passkeys. Your devices stay signed in when
 you change the password.
 

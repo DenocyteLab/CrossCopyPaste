@@ -10,14 +10,16 @@ use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecMod
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::{mem, ptr};
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_OVERLAPPEDWINDOW,
+    GetClientRect, GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_NCDESTROY, WS_OVERLAPPEDWINDOW,
 };
 
 /// What the window asks the app to do.
@@ -217,8 +219,16 @@ pub struct View {
 thread_local! {
     static WINDOW: RefCell<Option<AppWindow>> = const { RefCell::new(None) };
     /// The window's width (logical pixels, so the same on screens of other
-    /// scales) when `fit` last looked: 0 when it has just opened.
-    static FIT_WIDTH: Cell<u32> = const { Cell::new(0) };
+    /// scales) and its page's height when `fit` last looked: 0 when it has
+    /// just opened.
+    static FIT_SEEN: Cell<(u32, f32)> = const { Cell::new((0, 0.0)) };
+    /// The screen it was last fitted on, and the window's top and bottom as
+    /// `fit` left them (so a snapped window can be told from one fitted to
+    /// the screen's height).
+    static FIT_SCREEN: Cell<isize> = const { Cell::new(0) };
+    static FIT_EDGES: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    /// The user is moving or resizing the window.
+    static MOVING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn with_window<R>(f: impl FnOnce(&AppWindow) -> R) -> Option<R> {
@@ -244,8 +254,12 @@ pub fn open(view: &View, on_command: fn(Command)) {
             }
             let _ = w.show();
         });
-        FIT_WIDTH.set(0);
-        slint::Timer::single_shot(std::time::Duration::ZERO, fit);
+        FIT_SEEN.set((0, 0.0));
+        if let Some(hwnd) = hwnd() {
+            // To fit it again on another screen, or at another scale.
+            unsafe { SetWindowSubclass(hwnd, Some(watch), 1, 0) };
+        }
+        slint::Timer::single_shot(std::time::Duration::ZERO, || fit(false));
     } else {
         refresh(view);
     }
@@ -400,7 +414,7 @@ fn create(on_command: fn(Command)) -> Result<AppWindow, slint::PlatformError> {
     w.on_update_clicked(move || on_command(Command::Update));
     w.on_update_download(move || on_command(Command::UpdateDownload));
     // Not while Slint is working out the change: once it's done.
-    w.on_fit(|| slint::Timer::single_shot(std::time::Duration::ZERO, fit));
+    w.on_fit(|| slint::Timer::single_shot(std::time::Duration::ZERO, || fit(false)));
     w.window().on_close_requested(|| {
         // Drop the window once Slint is done with it: its memory goes too.
         slint::Timer::single_shot(std::time::Duration::ZERO, || WINDOW.with(|cell| drop(cell.borrow_mut().take())));
@@ -429,14 +443,39 @@ fn opening_limit() -> Option<f32> {
     }
 }
 
+/// The window's own messages, watched: moved to another screen (once the
+/// move is over), or put at another scale (by Windows, or in Settings), it's
+/// fitted again, to that screen's work area.
+unsafe extern "system" fn watch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    let refit = || slint::Timer::single_shot(std::time::Duration::ZERO, || fit(true));
+    match msg {
+        WM_ENTERSIZEMOVE => MOVING.set(true),
+        WM_EXITSIZEMOVE => {
+            MOVING.set(false);
+            if unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) } as isize != FIT_SCREEN.get() {
+                refit();
+            }
+        }
+        // Once Windows has resized it for the new scale (below).
+        WM_DPICHANGED if !MOVING.get() => refit(),
+        WM_NCDESTROY => unsafe {
+            RemoveWindowSubclass(hwnd, Some(watch), 1);
+        },
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+
 /// Fits the window's height to its content: as tall as the page wants
 /// (Slint's layout), up to the work area of the screen it's on (above the
 /// taskbar, at that screen's scale), past which the page scrolls. Its top
 /// edge stays where it is, unless its bottom would go below the work area:
 /// then it moves up. Its width is left alone, and so is a height the user
 /// chose, until the content changes: a width the user changed reflows the
-/// page, which isn't fitted. Not while it's maximized or minimized.
-fn fit() {
+/// page, which isn't fitted. Not while it's maximized, minimized or snapped
+/// to a side of the screen. `again`: on another screen or at another scale,
+/// whatever changed.
+fn fit(again: bool) {
     let Some((hwnd, content, scale, width)) = with_window(|w| {
         let scale = w.window().scale_factor();
         Some((hwnd()?, w.get_content_height(), scale, w.window().size().to_logical(scale).width.round() as u32))
@@ -444,10 +483,11 @@ fn fit() {
     .flatten() else {
         return;
     };
-    // A new width: the user is resizing it (the page reflows). Their size
-    // stays until the content itself changes.
-    let last = FIT_WIDTH.replace(width);
-    if last != 0 && last != width {
+    // Only the content changing is fitted: a new width is the user resizing
+    // it, and the page's new height then is its reflow (both are seen in the
+    // same frame, in either order). Their size stays until the content changes.
+    let (last_width, last_content) = FIT_SEEN.replace((width, content));
+    if !again && last_width != 0 && (width != last_width || content == last_content) {
         return;
     }
     unsafe {
@@ -470,6 +510,13 @@ fn fit() {
             return;
         }
         let work = info.rcWork;
+        // Snapped to a side of the screen (as tall as its work area, but not
+        // by `fit`): as the user put it.
+        if last_width != 0 && (seen.top, seen.bottom) == (work.top, work.bottom) && (outer.top, outer.bottom) != FIT_EDGES.get() {
+            return;
+        }
+        FIT_SCREEN.set(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) as isize);
+        FIT_EDGES.set((outer.top, outer.bottom));
         // The title bar and borders, around the page.
         let frame = (seen.bottom - seen.top) - (client.bottom - client.top);
         let height = ((content * scale).ceil() as i32 + frame).min(work.bottom - work.top);
@@ -478,6 +525,7 @@ fn fit() {
         let (y, h) = (top - above, height + above + below);
         if (y, h) != (outer.top, outer.bottom - outer.top) {
             SetWindowPos(hwnd, ptr::null_mut(), outer.left, y, outer.right - outer.left, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            FIT_EDGES.set((y, y + h));
         }
     }
 }

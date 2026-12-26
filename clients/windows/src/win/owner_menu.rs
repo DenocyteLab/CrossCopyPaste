@@ -11,16 +11,18 @@ use std::cell::RefCell;
 use std::{mem, ptr};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateFontIndirectW, CreateSolidBrush, DIB_RGB_COLORS, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    DeleteObject, DrawTextW, FW_NORMAL, FW_SEMIBOLD, GetDC, GetTextExtentPoint32W, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, ReleaseDC,
-    SelectObject, SetBkMode, SetDIBitsToDevice, SetTextColor, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU, COLOR_MENUTEXT, CreateFontIndirectW,
+    CreateSolidBrush, DIB_RGB_COLORS, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FW_NORMAL, FW_SEMIBOLD, GetDC, GetSysColor,
+    GetTextExtentPoint32W, HDC, HFONT, LOGFONTW, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, ReleaseDC, SYS_COLOR_INDEX, SelectObject, SetBkMode,
+    SetDIBitsToDevice, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED, ODT_MENU};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, GetCursorPos, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_DEFAULT, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR,
-    MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIM_BACKGROUND, MIM_STYLE, MNS_NOCHECK, NONCLIENTMETRICSW, PostMessageW, SPI_GETNONCLIENTMETRICS,
-    SetForegroundWindow, SetMenuInfo, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
+    MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIM_BACKGROUND, MIM_STYLE, MNS_NOCHECK, NONCLIENTMETRICSW, PostMessageW, SPI_GETHIGHCONTRAST,
+    SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_NULL,
 };
 
 /// The menu while it's open: what its rows are drawn from.
@@ -49,9 +51,18 @@ struct RowData {
 /// MSAAMENUINFO's signature (oleacc.h): the item names itself.
 const MSAA_MENU_SIG: u32 = 0xAA0D_F00D;
 
+/// HIGHCONTRASTW (winuser.h), and its flag for High Contrast being on.
+#[repr(C)]
+struct HighContrast {
+    size: u32,
+    flags: u32,
+    scheme: *mut u16,
+}
+const HCF_HIGHCONTRASTON: u32 = 1;
+
 /// Shows the menu at the pointer, its rows drawn for light or dark mode
-/// (`dark`), and returns the command chosen (0 for none). `command` gives
-/// each item's.
+/// (`dark`), or in High Contrast's colours while it's on, and returns the
+/// command chosen (0 for none). `command` gives each item's.
 pub fn track(hwnd: HWND, entries: Vec<Entry>, dark: bool, command: impl Fn(&crate::menu::Item) -> usize) -> usize {
     unsafe {
         let mut pt = POINT { x: 0, y: 0 };
@@ -59,9 +70,11 @@ pub fn track(hwnd: HWND, entries: Vec<Entry>, dark: bool, command: impl Fn(&crat
         // The scale of the screen it opens on.
         let (mut dpi, mut dpi_y) = (96u32, 96u32);
         GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        let metrics = Metrics::at(dpi);
-        let palette = Palette::new(dark);
-        let fonts = fonts(dpi, &metrics);
+        let menu_font = menu_font(dpi);
+        // Its size, which Accessibility › Text size enlarges.
+        let metrics = Metrics::at(dpi, menu_font.lfHeight.abs());
+        let palette = palette(dark);
+        let fonts = fonts(&menu_font, &metrics);
         let back = CreateSolidBrush(colorref(palette.back));
 
         let popup = CreatePopupMenu();
@@ -124,30 +137,62 @@ pub fn track(hwnd: HWND, entries: Vec<Entry>, dark: bool, command: impl Fn(&crat
     }
 }
 
-/// The menu's font (Windows' own: NONCLIENTMETRICS' lfMenuFont, for the
-/// screen's scale) at the rows' sizes: the words, the update's in bold, and
-/// the shortcuts.
-unsafe fn fonts(dpi: u32, m: &Metrics) -> [HFONT; 3] {
+/// Windows' menu font (NONCLIENTMETRICS' lfMenuFont) for the screen's
+/// scale, with the Text size chosen in Settings; Segoe UI, 9 pt, if it can't
+/// be had.
+fn menu_font(dpi: u32) -> LOGFONTW {
     unsafe {
         let mut metrics: NONCLIENTMETRICSW = mem::zeroed();
         metrics.cbSize = mem::size_of::<NONCLIENTMETRICSW>() as u32;
-        let mut base = metrics.lfMenuFont;
-        if SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&mut metrics as *mut NONCLIENTMETRICSW).cast(), 0, dpi) != 0 {
-            base = metrics.lfMenuFont;
-        } else {
-            for (to, from) in base.lfFaceName.iter_mut().zip(wide("Segoe UI")) {
-                *to = from;
-            }
+        if SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&mut metrics as *mut NONCLIENTMETRICSW).cast(), 0, dpi) != 0
+            && metrics.lfMenuFont.lfHeight != 0
+        {
+            return metrics.lfMenuFont;
         }
-        let font = |px: i32, weight: u32| {
-            let mut f = base;
-            f.lfHeight = -px;
-            f.lfWidth = 0;
-            f.lfWeight = weight as i32;
-            CreateFontIndirectW(&f)
-        };
-        [font(m.text, FW_NORMAL), font(m.text, FW_SEMIBOLD), font(m.shortcut, FW_NORMAL)]
+        let mut font: LOGFONTW = mem::zeroed();
+        font.lfHeight = -((12 * dpi as i32 + 48) / 96);
+        for (to, from) in font.lfFaceName.iter_mut().zip(wide("Segoe UI")) {
+            *to = from;
+        }
+        font
     }
+}
+
+/// The menu's font at the rows' sizes (crate::menu::Metrics): the words, the
+/// update's in bold, and the shortcuts.
+fn fonts(base: &LOGFONTW, m: &Metrics) -> [HFONT; 3] {
+    let font = |px: i32, weight: u32| {
+        let mut f = *base;
+        f.lfHeight = -px;
+        f.lfWidth = 0;
+        f.lfWeight = weight as i32;
+        unsafe { CreateFontIndirectW(&f) }
+    };
+    [font(m.text, FW_NORMAL), font(m.text, FW_SEMIBOLD), font(m.shortcut, FW_NORMAL)]
+}
+
+/// The menu's colours: High Contrast's, Windows' own, while it's on; else
+/// the app's, for light or dark mode.
+fn palette(dark: bool) -> Palette {
+    unsafe {
+        let mut contrast = HighContrast { size: mem::size_of::<HighContrast>() as u32, flags: 0, scheme: ptr::null_mut() };
+        if SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.size, (&mut contrast as *mut HighContrast).cast(), 0) != 0
+            && contrast.flags & HCF_HIGHCONTRASTON != 0
+        {
+            let colour = |index: SYS_COLOR_INDEX| {
+                let c = GetSysColor(index);
+                [c as u8, (c >> 8) as u8, (c >> 16) as u8]
+            };
+            return Palette::high_contrast(
+                colour(COLOR_MENU),
+                colour(COLOR_MENUTEXT),
+                colour(COLOR_HIGHLIGHT),
+                colour(COLOR_HIGHLIGHTTEXT),
+                colour(COLOR_GRAYTEXT),
+            );
+        }
+    }
+    Palette::new(dark)
 }
 
 fn colorref(rgb: [u8; 3]) -> COLORREF {
@@ -212,7 +257,8 @@ pub fn draw(lp: isize) -> bool {
         };
         let (m, rc, dc) = (&open.metrics, dis.rcItem, dis.hDC);
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
-        let px = crate::menu::paint(entry, dis.itemState & ODS_SELECTED != 0, &open.palette, m, w, h);
+        let selected = dis.itemState & ODS_SELECTED != 0;
+        let px = crate::menu::paint(entry, selected, &open.palette, m, w, h);
         unsafe {
             let mut info: BITMAPINFO = mem::zeroed();
             info.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -224,7 +270,8 @@ pub fn draw(lp: isize) -> bool {
             SetDIBitsToDevice(dc, rc.left, rc.top, w as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr().cast(), &info, DIB_RGB_COLORS);
             if let Entry::Item(item) = entry {
                 let (words, shortcut) = item.words();
-                let (words_rgb, shortcut_rgb) = open.palette.words(item);
+                let look = open.palette.look(item, selected);
+                let (words_rgb, shortcut_rgb) = (look.words, look.shortcut);
                 SetBkMode(dc, TRANSPARENT as i32);
                 let old = SelectObject(dc, open.fonts[item.bold as usize]);
                 // No & shortcuts in this menu: the words as they are.

@@ -59,7 +59,7 @@ rm -f "$dir/SHA256SUMS.txt.sig"
 
 echo "Checking the files…"
 # Each part comes whole or not at all: its *_RELEASE variable off leaves it out
-# (release.yml), and so does the Mac app while Apple's secrets aren't set. Only
+# (release.yml), and so does the Mac app while its signing secrets aren't set. Only
 # part of one means something went wrong.
 declare -A part_files=(
 	[Windows]="CrossCopyPaste-Setup-$tag.exe crosscopypaste.exe licenses.txt"

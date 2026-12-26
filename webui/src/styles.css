@@ -621,7 +621,8 @@ textarea.field {
 @media (max-width: 640px) {
   /* Smaller, and iPhones zoom in on the box you tap. */
   .field,
-  .input input {
+  .input input,
+  .secret-field input {
     font-size: 16px !important;
   }
 

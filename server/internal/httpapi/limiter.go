@@ -61,14 +61,16 @@ func (l *Limiter) Allow(key string, n int, window time.Duration) bool {
 }
 
 // AllowFrom is Allow for where a request came from: n in window for its
-// address (ClientIP), and for IPv6 also 16 times that for the /56 around it
-// and 256 times for the /48 (ClientNetworks). One client is often given a
-// /56 or a /48 whole, and with it hundreds or thousands of /64s to go
-// through; but a mobile network gives each phone its own /64, and many
-// people's phones share a /48, so the wider blocks get room for many.
+// address (ClientIP), and for IPv6 also 4 times that for the /56 around it
+// and 16 times for the /48 (ClientNetworks). One client is often given a /56
+// or a /48 whole, and with it hundreds or thousands of /64s to go through;
+// but a mobile network gives each phone its own /64, and many people's phones
+// share a /48, so the wider blocks get room for several. Not more: its
+// callers guard what can be guessed (a password, a promo code), and the /48
+// is the only brake on guessing spread over its /64s.
 func (l *Limiter) AllowFrom(name string, r *http.Request, n int, window time.Duration) bool {
 	for i, network := range ClientNetworks(r) {
-		if !l.Allow(name+":"+network, n*[]int{1, 16, 256}[i], window) {
+		if !l.Allow(name+":"+network, n*[]int{1, 4, 16}[i], window) {
 			return false
 		}
 	}

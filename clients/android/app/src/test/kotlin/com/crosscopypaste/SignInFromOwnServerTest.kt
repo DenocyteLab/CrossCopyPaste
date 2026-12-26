@@ -141,7 +141,7 @@ class SignInFromOwnServerTest {
         val signIn = signIn()
         signIn.unlocking = PasskeySignIn.Unlock("ana@example.com", "waiting-token", "AQID", "Pixel")
         signIn.show(CloudActivity.Step.UNLOCK)
-        assertEquals("waiting-token", Settings(app).pendingUnlock)
+        assertEquals(listOf("waiting-token"), Settings(app).pendingUnlocks)
         assertEquals("https://clips.example.com", Settings(app).serverUrl)
     }
 
@@ -149,12 +149,12 @@ class SignInFromOwnServerTest {
     @Test
     fun aPasskeyLeftWaiting_givesItsPlaceUp() {
         FakeServer { 204 to "" }.use { server ->
-            Settings(app).pendingUnlock = "waiting-token"
+            Settings(app).keepPendingUnlock("waiting-token")
             CloudActivity.releaseLeftOver(app, CloudApi(server.client()))
             drainWorker()
             val r = server.requests.single()
             assertEquals(listOf("DELETE", "/device", "waiting-token"), listOf(r.method, r.path, r.bearer))
-            assertNull(Settings(app).pendingUnlock)
+            assertTrue(Settings(app).pendingUnlocks.isEmpty())
         }
     }
 
@@ -166,15 +166,15 @@ class SignInFromOwnServerTest {
     @Test
     fun unlocked_isNoLongerLeftWaiting() {
         val settings = Settings(app)
-        settings.pendingUnlock = "unlocked-token"
+        settings.keepPendingUnlock("unlocked-token")
         settings.saveCloud(CloudSession("Pixel", "unlocked-token", ByteArray(32)), "ana@example.com")
-        assertNull(settings.pendingUnlock)
+        assertTrue(settings.pendingUnlocks.isEmpty())
         assertTrue(settings.isOwnToken("unlocked-token"))
 
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
-        settings.pendingUnlock = "older-token"
+        settings.keepPendingUnlock("older-token")
         settings.saveCloud(CloudSession("Pixel", "cloud-token", ByteArray(32)), "ana@example.com")
-        assertEquals("older-token", settings.pendingUnlock)
+        assertEquals(listOf("older-token"), settings.pendingUnlocks)
     }
 
     /** Left waiting, yet this phone's own device by now (killed as it unlocked, say): never signed out at the next start. */
@@ -183,11 +183,11 @@ class SignInFromOwnServerTest {
         FakeServer { 204 to "" }.use { server ->
             val settings = Settings(app)
             settings.saveCloud(CloudSession("Pixel", "cloud-token", ByteArray(32)), "ana@example.com")
-            settings.pendingUnlock = "cloud-token"
+            settings.keepPendingUnlock("cloud-token")
             CloudActivity.releaseLeftOver(app, CloudApi(server.client()))
             drainWorker()
             assertTrue(server.requests.isEmpty())
-            assertNull(settings.pendingUnlock)
+            assertTrue(settings.pendingUnlocks.isEmpty())
             assertTrue(settings.isOwnToken("cloud-token"))
         }
     }
@@ -236,7 +236,7 @@ class SignInFromOwnServerTest {
             assertEquals(listOf("/api/login/start"), behindIt)
 
             // It failed: now its place is given up, and the setup this phone had stays.
-            waitFor { Settings(app).pendingUnlock == null }
+            waitFor { Settings(app).pendingUnlocks.isEmpty() }
             val r = server.requests.last()
             assertEquals(listOf("DELETE", "/device", "unlocking-token"), listOf(r.method, r.path, r.bearer))
             assertEquals("https://clips.example.com", Settings(app).serverUrl)
@@ -261,12 +261,65 @@ class SignInFromOwnServerTest {
             assertNull(signIn.unlocking)
             assertFalse(signIn.findViewById<View>(R.id.unlock_view).isShown)
             drainWorker()
-            assertEquals("the Cloud couldn't: kept", "left-token", Settings(app).pendingUnlock)
+            assertEquals("the Cloud couldn't: kept", listOf("left-token"), Settings(app).pendingUnlocks)
 
             CloudActivity.releaseLeftOver(app)
             drainWorker()
-            assertNull(Settings(app).pendingUnlock)
+            assertTrue(Settings(app).pendingUnlocks.isEmpty())
             assertEquals(listOf("left-token", "left-token"), server.requests.map { it.bearer })
+        }
+    }
+
+    /**
+     * A passkey's sign-in left, and its sign-out failed; then another waits
+     * for the password. Both are kept: the first is given up at the next
+     * start, and the second stays while the screen asks for it.
+     */
+    @Test
+    fun aSecondPasskeyWaiting_keepsTheFirstToGiveUp() {
+        val answers = LinkedBlockingQueue(listOf(500, 204))
+        FakeServer { answers.take() to "" }.use { server ->
+            CloudActivity.api = { CloudApi(server.client()) }
+            val signIn = signIn()
+            signIn.unlocking = PasskeySignIn.Unlock("ana@example.com", "first-token", "AQID", "Pixel")
+            signIn.show(CloudActivity.Step.UNLOCK)
+            @Suppress("DEPRECATION")
+            signIn.onBackPressed()
+            drainWorker()
+            assertEquals(listOf("first-token"), Settings(app).pendingUnlocks)
+
+            signIn.unlocking = PasskeySignIn.Unlock("ana@example.com", "second-token", "AQID", "Pixel")
+            signIn.show(CloudActivity.Step.UNLOCK)
+            assertEquals(listOf("first-token", "second-token"), Settings(app).pendingUnlocks)
+
+            CloudActivity.releaseLeftOver(app)
+            drainWorker()
+            assertEquals(listOf("second-token"), Settings(app).pendingUnlocks)
+            assertEquals(listOf("first-token", "first-token"), server.requests.map { it.bearer })
+        }
+    }
+
+    /**
+     * A passkey's sign-in that wants the password, answered after its screen
+     * closed: kept until it's signed out, so that a failed sign-out is tried
+     * again at the next start.
+     */
+    @Test
+    fun aPasskeyAnsweredAfterItsScreenClosed_isKeptUntilSignedOut() {
+        val answers = LinkedBlockingQueue(listOf(500, 204))
+        FakeServer { answers.take() to "" }.use { server ->
+            CloudActivity.api = { CloudApi(server.client()) }
+            val screen = Robolectric.buildActivity(CloudActivity::class.java, Intent(app, CloudActivity::class.java).putExtra(CloudActivity.EXTRA_MODE, CloudActivity.MODE_SIGN_IN)).setup()
+            screen.get().finish()
+            screen.pause().stop().destroy()
+            CloudActivity.askForPassword(Settings(app), PasskeySignIn.Unlock("ana@example.com", "late-token", "AQID", "Pixel"))
+            drainWorker()
+            assertEquals("the Cloud couldn't: kept", listOf("late-token"), Settings(app).pendingUnlocks)
+
+            CloudActivity.releaseLeftOver(app)
+            drainWorker()
+            assertTrue(Settings(app).pendingUnlocks.isEmpty())
+            assertEquals(listOf("late-token", "late-token"), server.requests.map { it.bearer })
         }
     }
 }

@@ -581,10 +581,14 @@ struct App {
     update_balloon: update::UpdateBalloon,
     /// "Check for updates" was chosen: a notification says what the server answers.
     update_check: bool,
-    /// The update under way was started outside the window (the tray menu,
-    /// the notice), which nothing else shows: its version, for the
-    /// notification if it fails.
-    update_outside: Option<String>,
+    /// The update under way: its version, and whether it was started
+    /// outside the window (the tray menu, the notice), for the notification
+    /// if it fails. Started in the window, its card says so instead, if
+    /// it's still open.
+    update_started: Option<(String, bool)>,
+    /// The server the update answer (`asking`, `newest`) came from: when
+    /// it's set up with another, that answer is forgotten.
+    answer_server: String,
 }
 
 thread_local! {
@@ -628,7 +632,7 @@ pub fn run() {
     let (tx, rx) = mpsc::channel();
     // The server's last answer, if the app ran in the last 6 hours: it's
     // asked again only after that, and the update it named stays known.
-    let (answered, known_newest) = setup::update_answer(&dir);
+    let (answered, known_newest, answer_server) = setup::update_answer(&dir);
     let app = App {
         hwnd,
         icons: Icons {
@@ -698,7 +702,8 @@ pub fn run() {
         update_busy: None,
         update_balloon: update::UpdateBalloon::default(),
         update_check: false,
-        update_outside: None,
+        update_started: None,
+        answer_server,
     };
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 
@@ -713,12 +718,9 @@ pub fn run() {
     }
     unsafe { SetTimer(hwnd, TIMER_WATCH, 2000, None) };
     // The newest version is asked for after the first connection check, just
-    // above, if it's due; if not, when it is.
-    with_app(|a| {
-        if !a.asking.due(SystemTime::now()) {
-            a.arm_updates();
-        }
-    });
+    // above, if it's due. And in any case when it's due (in a minute at the
+    // soonest): that check may not reach the server.
+    with_app(App::arm_updates);
 
     if let Err(e) = slint::run_event_loop_until_quit() {
         message_box(&format!("Cross Copy Paste stopped: {e}"), true);
@@ -1561,7 +1563,7 @@ impl App {
                 // Asked again 6 hours from now, even if the app restarts meanwhile.
                 let now = SystemTime::now();
                 self.asking.answered(now);
-                setup::save_update_answer(&self.dir, now, newest.as_deref().unwrap_or(""));
+                setup::save_update_answer(&self.dir, now, newest.as_deref().unwrap_or(""), &self.answer_server);
                 self.arm_updates();
                 // "Check for updates" was chosen: it says how it went.
                 let asked = mem::take(&mut self.update_check);
@@ -1790,10 +1792,10 @@ impl App {
                 }
                 return;
             }
-            // In the window, its version line says so; else a notification.
+            // In the window, its card says so; else a notification.
             JobKind::Update => {
                 self.updating = Updating::Failed;
-                if let Some(version) = self.update_outside.take() {
+                if let Some(version) = self.update_failed_unseen() {
                     self.notify(&format!("Couldn't update to {version}"), &format!("{} Try again from the tray menu.", e.message), Kind::Error, true);
                 }
                 return;
@@ -2446,7 +2448,7 @@ impl App {
                 unsafe { KillTimer(self.hwnd, TIMER_INSTALLING) };
                 if self.updating == Updating::Started {
                     self.updating = Updating::Failed;
-                    if let Some(version) = self.update_outside.take() {
+                    if let Some(version) = self.update_failed_unseen() {
                         self.notify(&format!("Couldn't update to {version}"), "The installer didn't finish. Try again from the tray menu.", Kind::Error, true);
                     }
                     self.refresh_window();
@@ -2503,6 +2505,16 @@ impl App {
         // Another server (or none): how large a clip it takes isn't known yet.
         if server_url(&self.settings) != was {
             self.clip_bytes = 0;
+        }
+        // Set up with another server (or none) than the one whose update
+        // answer is kept: it's forgotten, as on Android. No update carried
+        // over from that server; this one is asked once it's reached.
+        let server = if self.client.is_some() { self.host() } else { String::new() };
+        if server != self.answer_server && !self.update_running() {
+            self.answer_server = server;
+            self.asking = update::Asking::default();
+            self.newest = None;
+            self.arm_updates();
         }
         // Check a server we haven't talked to yet: the window shows how it went.
         if self.client.is_some() && (!had_client || reason == Reason::FileChanged) && self.status != Status::Ready {
@@ -2696,6 +2708,13 @@ impl App {
         self.ask_for_update();
     }
 
+    /// The update under way failed: its version, if nothing on screen says
+    /// so (it was started outside the window, or the window was closed since).
+    fn update_failed_unseen(&mut self) -> Option<String> {
+        let (version, outside) = self.update_started.take()?;
+        (outside || !window::is_open()).then_some(version)
+    }
+
     /// The update is downloading, or its installer is running.
     fn update_running(&self) -> bool {
         matches!(self.updating, Updating::Downloading(_) | Updating::Started)
@@ -2716,7 +2735,7 @@ impl App {
         }
         self.toasts.hide_update();
         self.updating = Updating::Downloading(0);
-        self.update_outside = outside.then(|| version.clone());
+        self.update_started = Some((version.clone(), outside));
         if outside {
             self.notify(&format!("Updating to {version}"), "Cross Copy Paste restarts by itself in a moment, with your settings.", Kind::Info, true);
         }

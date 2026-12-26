@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { Session } from '../../core/session';
 import { openUpgrade } from '../../dialogs/open-upgrade';
-import { serverVersion } from '../../core/format';
+import { versionLabel } from '../../core/format';
 import { Icon } from '../../ui/icon';
 import { Logo } from '../../ui/logo';
 import { ThemeToggle } from '../../ui/theme-toggle';
@@ -89,7 +89,7 @@ export class Dashboard {
   protected readonly credits = this.session.cloud
     ? '/credits'
     : 'https://crosscopypaste.com/credits';
-  protected readonly version = computed(() => serverVersion(this.session.version()));
+  protected readonly version = computed(() => versionLabel(this.session.version()));
   protected readonly premium = computed(() => this.session.status()?.plan === 'premium');
   private readonly dialog = inject(Dialog);
   private readonly injector = inject(Injector);

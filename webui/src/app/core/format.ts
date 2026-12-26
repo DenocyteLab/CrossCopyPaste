@@ -97,8 +97,8 @@ export function countdown(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** The server's version for the footer: "v0.2.0", or "edge 931e526" for a test build (the :edge image). */
-export function serverVersion(v: string | undefined): string {
+/** An app's or the server's version: "v0.2.0", or "edge 931e526" for a test build (the :edge image). */
+export function versionLabel(v: string | undefined): string {
   if (!v) return '';
   const edge = /^edge-([0-9a-f]{7})/.exec(v);
   if (edge) return `edge ${edge[1]}`;

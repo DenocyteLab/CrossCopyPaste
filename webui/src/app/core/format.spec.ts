@@ -1,4 +1,4 @@
-import { ago, agoShort, appInfo, phoneSized, chars, countdown, duration, serverVersion, viaLabel, when } from './format';
+import { ago, agoShort, appInfo, phoneSized, chars, countdown, duration, versionLabel, viaLabel, when } from './format';
 
 const now = new Date(2026, 10, 30, 14, 32, 0).getTime();
 const min = 60_000;
@@ -57,12 +57,12 @@ describe('format', () => {
   });
 
   it('shows the server version', () => {
-    expect(serverVersion('v0.2.0')).toBe('v0.2.0');
-    expect(serverVersion('0.2.0')).toBe('v0.2.0');
-    expect(serverVersion('edge-931e526')).toBe('edge 931e526');
-    expect(serverVersion('edge-931e526dfb1e8c35d8a0aa2b81c7a6f2a07ae0d1')).toBe('edge 931e526');
-    expect(serverVersion('dev')).toBe('dev');
-    expect(serverVersion(undefined)).toBe('');
+    expect(versionLabel('v0.2.0')).toBe('v0.2.0');
+    expect(versionLabel('0.2.0')).toBe('v0.2.0');
+    expect(versionLabel('edge-931e526')).toBe('edge 931e526');
+    expect(versionLabel('edge-931e526dfb1e8c35d8a0aa2b81c7a6f2a07ae0d1')).toBe('edge 931e526');
+    expect(versionLabel('dev')).toBe('dev');
+    expect(versionLabel(undefined)).toBe('');
   });
 
   it('says how a device connects', () => {

@@ -76,24 +76,23 @@
                         row.when
                       }}</span>
                     } @else {
-                      {{ row.app
-                      }}<span class="narrow">
-                        ·
-                        @if (row.actionIcon) {
-                          <ccopy-icon
-                            [name]="row.actionIcon"
-                            [size]="14"
-                            [stroke]="2.4"
-                            [class]="'act-' + row.actionIcon"
-                          />
-                        }
-                        @if (row.actionLabel) {
-                          <span class="visually-hidden">{{ row.actionLabel }}</span>
-                        }
-                        {{ row.action }}</span
-                      >
+                      {{ row.app }}{{ row.version ? ' · ' + row.version : '' }}
                     }
                   </span>
+                  @if (row.actionIcon) {
+                    <span class="sub narrow">
+                      <ccopy-icon
+                        [name]="row.actionIcon"
+                        [size]="14"
+                        [stroke]="2.4"
+                        [class]="'act-' + row.actionIcon"
+                      />
+                      @if (row.actionLabel) {
+                        <span class="visually-hidden">{{ row.actionLabel }}</span>
+                      }
+                      {{ row.action }}
+                    </span>
+                  }
                 </div>
                 <button
                   type="button"

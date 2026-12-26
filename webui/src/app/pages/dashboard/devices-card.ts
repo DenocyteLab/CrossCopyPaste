@@ -16,6 +16,7 @@ import {
   appInfo,
   chars,
   duration,
+  versionLabel,
   viaLabel,
   when,
 } from '../../core/format';
@@ -39,6 +40,8 @@ interface Row {
   name: string;
   kind: DeviceKind;
   app: string;
+  /** The app's version as it last connected: "v0.5.12". */
+  version: string;
   seen: string;
   /** seen, short, beside the name on a phone: "12m ago". */
   seenShort: string;
@@ -91,6 +94,7 @@ export class DevicesCard {
           name: d.name,
           kind: info.kind,
           app: 'Not set up yet',
+          version: '',
           seen: 'Waiting for setup',
           seenShort: 'Waiting for setup',
           when: `Code expires in ${duration(left)}`,
@@ -109,6 +113,7 @@ export class DevicesCard {
         name: d.name,
         kind: info.kind,
         app: info.label,
+        version: versionLabel(info.version),
         seen: seen ? ago(seen, now) : 'Never',
         seenShort: seen ? agoShort(seen, now) : 'Never',
         when: seen ? when(seen, now) : '',

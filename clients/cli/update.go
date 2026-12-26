@@ -127,6 +127,9 @@ func (a *app) update(args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "Updated ccopy %s → %s.\n", version, latest)
+	if c, err := a.client(); err == nil {
+		c.checkIn(latest)
+	}
 
 	flash := a.flashCopy
 	if flash == "" {

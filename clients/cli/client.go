@@ -157,6 +157,26 @@ func (c *client) newestApps() map[string]string {
 	return status.Apps
 }
 
+// checkIn tells the server this machine now has ccopy version v, just
+// installed, for the web UI's device list: the next command would, but that may
+// be days away. Only a courtesy, so it's quick, and nothing is said or marked
+// if it fails.
+func (c *client) checkIn(v string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/device", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("X-Ccopy-App", appName()+"/"+v)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "ccopy/"+v)
+	if resp, err := c.http.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
 // do sends a request and returns the answer, whatever its status.
 func (c *client) do(method, path string, body any) (*http.Response, []byte, error) {
 	var rd io.Reader

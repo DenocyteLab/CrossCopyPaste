@@ -123,7 +123,7 @@ If `ccopy` is somewhere only root can write to, like `/usr/local/bin` on most
 Linux machines, run `sudo ccopy update`.
 
 `ccopy update` contacts GitHub only when you run it (and asks your server
-which version first). When you use `ccopy` in a
+which version first, then tells it the new one, for the web UI's device list). When you use `ccopy` in a
 terminal, it says when a newer version is out, at most every six hours: "ccopy
 0.5.9 is out: run ccopy update". It learns that from your server (or the
 Cloud), not from GitHub, and scripts never see the line.

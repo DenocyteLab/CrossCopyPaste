@@ -208,9 +208,12 @@ Control and Data Access** (macOS 27) or **System & App Protection Override**
 shortcuts don't need it.
 
 macOS 27.3 doesn't add the app to the list itself: click **+**, choose **Cross
-Copy Paste** in Applications, then **Override System Protections** (with
-**Choose Apps**, the shortcuts work only in the apps you pick). Then quit Cross
-Copy Paste and open it again.
+Copy Paste** in Applications, then **Override System Protections** (**Choose
+Apps** may not cover pressing keys). Then quit Cross Copy Paste and open it
+again. macOS warns about everything such an app could do; Cross Copy Paste only
+presses ⌘C and ⌘V, when you use these two shortcuts. Rather not allow it? Press
+⌘C and then ⌃⌥⌘S to send, or ⌃⌥⌘R and then ⌘V to receive, and turn these two off
+in Settings.
 
 ### Settings
 

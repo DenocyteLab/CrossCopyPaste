@@ -158,6 +158,19 @@ shortcut's iCloud link: set `CCOPY_SHORTCUT_LINK` in `Config/Signing.xcconfig`
 (see the example file). A shared shortcut names the app by its bundle ID, so
 the link only works with the ID it was made with.
 
+### Send without leaving your app
+
+The same the other way, for text you've copied:
+
+1. In **Shortcuts**, start a new shortcut and name it **Send Clip**.
+2. Add **Get Clipboard**.
+3. Add **Get Type**, of the **Clipboard**.
+4. Add **If**: **Clipboard** **has any value**. Tap **+** under it to add
+   **Type** **is not** **Image**, and choose **All**, so an empty clipboard or a
+   picture isn't sent.
+5. Inside it, add **Send Text** from Cross Copy Paste, with **Clipboard** as its
+   text.
+
 Sending reads the clipboard, so your iPhone asks first each time. Once you've
 sent a clip, you can stop that (your iPhone only offers the setting after it
 has asked once):

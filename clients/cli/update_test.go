@@ -211,7 +211,11 @@ func TestUpdateToTheServersVersion(t *testing.T) {
 		t.Skip("ccopy is for Linux and macOS")
 	}
 	newest := "9.9.9"
+	var checkedIn []string // as which version, with this machine's token
 	path := setUpOn(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/device" && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			checkedIn = append(checkedIn, r.Method+" "+r.Header.Get("X-Ccopy-App"))
+		}
 		if r.URL.Path == "/api/status" {
 			answer(w, http.StatusOK, map[string]any{"apps": map[string]string{"cli": newest}})
 		}
@@ -234,10 +238,17 @@ func TestUpdateToTheServersVersion(t *testing.T) {
 	if got, _ := os.ReadFile(self); !bytes.Equal(got, newBin) || !strings.Contains(out.String(), "→ 9.9.9.") {
 		t.Fatalf("not updated to the server's version: %q %q", got, out.String())
 	}
+	// The device list says so at once, not after the next push or pull.
+	if len(checkedIn) != 1 || checkedIn[0] != "GET cli/9.9.9" {
+		t.Fatalf("checked in as %q", checkedIn)
+	}
 	// The server names this version: up to date, whatever GitHub's latest is.
 	newest = version
 	if code := run(fakeReleasesAt(t, "v10.0.0", "v9.9.9", newBin, "")); code != 0 || out.String() != "ccopy "+version+" is up to date.\n" {
 		t.Fatalf("up to date: exit %d: %q %s", code, out.String(), errOut.String())
+	}
+	if len(checkedIn) != 1 {
+		t.Fatalf("checked in without an update: %q", checkedIn)
 	}
 	// It names none (or not a version): GitHub's latest.
 	newest = "+9.+0.+0"

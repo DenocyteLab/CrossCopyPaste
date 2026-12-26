@@ -43,6 +43,16 @@ step() {
 git fetch --quiet origin master --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || { echo "master isn't the same as GitHub's: pull or push first." >&2; exit 1; }
 
+# Only while the repo is public: in a private one, GitHub's free plan ignores
+# the release environment and its signing secrets, and nobody can download the
+# release without signing in. Checked before the tag, which can't be taken back.
+visibility=$(gh repo view "$repo" --json visibility --jq .visibility 2>/dev/null) || visibility=
+if [ "$visibility" != PUBLIC ]; then
+	if [ -n "$visibility" ]; then echo "$repo is private: make it public to release." >&2
+	else echo "Can't see whether $repo is public: it's private, or GitHub can't be reached. Nothing done." >&2; fi
+	exit 1
+fi
+
 # The version: the one given, or the newest release's next patch. It must be
 # newer than every release, since a pushed tag can't be taken back (the
 # repository's tag rules).

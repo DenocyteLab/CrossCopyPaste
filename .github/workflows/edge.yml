@@ -1,6 +1,7 @@
 # Every push to master that changes the server or the web UI publishes it as
 # ghcr.io/<owner>/crosscopypaste:edge, to try changes on a real server before
-# a release. :latest only ever comes from a release.
+# a release. :latest only ever comes from a release. Skipped while the repo is
+# private: its minutes are limited then, and nobody runs :edge.
 name: Edge image
 
 on:
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

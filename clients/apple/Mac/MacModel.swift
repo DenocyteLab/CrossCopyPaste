@@ -18,7 +18,7 @@ final class MacModel {
     var shortcutProblem: String?
     /// A shortcut box is waiting for keys: the shortcuts are off meanwhile.
     private(set) var recordingShortcut = false
-    private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
+    private(set) var opensAtLogin = LoginItem.isOn
     private(set) var keystrokesAllowed = Keystrokes.allowed
     /// A newer version, from the website's disk image (Updater).
     let updater = Updater()
@@ -367,7 +367,8 @@ final class MacModel {
         keystrokesAllowed = Keystrokes.allowed
         if keystrokesAllowed { return true }
         Keystrokes.askToAllow()
-        notify("Allow Cross Copy Paste in System Settings", "It copies and pastes in the app you're using for this shortcut. Turn it on in Privacy & Security, then press it again.", problem: true)
+        let how = Keystrokes.macOSAsks ? "Turn it on in Privacy & Security, then press it again." : "The steps are in this app's Settings."
+        notify("Allow Cross Copy Paste in System Settings", "It copies and pastes in the app you're using for this shortcut. \(how)", problem: true)
         return false
     }
 
@@ -471,11 +472,15 @@ final class MacModel {
 
     func setOpensAtLogin(_ on: Bool) {
         do {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            if on { try LoginItem.turnOn() } else { try LoginItem.turnOff() }
+            if on, LoginItem.switchedOff {
+                SMAppService.openSystemSettingsLoginItems()
+                notify("Allow Cross Copy Paste to open at login", "It's switched off in System Settings, under General, Login Items. Turn it on there.", problem: true)
+            }
         } catch {
             notify("Couldn't change Open at login", error.localizedDescription, problem: true)
         }
-        opensAtLogin = SMAppService.mainApp.status == .enabled
+        opensAtLogin = LoginItem.isOn
     }
 
     /// While a shortcut box waits for keys, the shortcuts are off, so pressing
@@ -487,7 +492,7 @@ final class MacModel {
 
     func refreshPermissions() {
         keystrokesAllowed = Keystrokes.allowed
-        opensAtLogin = SMAppService.mainApp.status == .enabled
+        opensAtLogin = LoginItem.isOn
     }
 
     /// While Settings says copying and pasting isn't allowed yet: macOS

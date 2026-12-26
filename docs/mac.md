@@ -55,13 +55,14 @@ Downloads folder).
   but doesn't count for the new one. In **System
   Settings › Privacy & Security**, select **Cross Copy Paste** in the list
   (see [Keyboard shortcuts](#keyboard-shortcuts)), click **−**, then allow it
-  again when the app asks.
+  again as described there.
 - **Uninstalling:** quit it (its menu › Quit), and drag it from Applications
   to the Trash. To remove its settings too:
 
   ```sh
   security delete-generic-password -s CrossCopyPaste -a state
   defaults delete com.crosscopypaste
+  rm -f ~/Library/LaunchAgents/com.crosscopypaste.login.plist
   ```
 
 ### Build it yourself
@@ -200,10 +201,16 @@ click the × to turn it off.
 
 Send selection and Receive and paste copy and paste in the app you're using,
 which macOS allows once you turn on **Cross Copy Paste** in **System Settings ›
-Privacy & Security**, under **Accessibility** (up to macOS 26) or **Device
-Control and Data Access** (macOS 27). The app asks the first time;
+Privacy & Security**, under **Accessibility** (up to macOS 26), **Device
+Control and Data Access** (macOS 27) or **System & App Protection Override**
+(macOS 27.3 and later). The app asks the first time;
 **Settings › Allow in System Settings…** gets you there too. The other two
 shortcuts don't need it.
+
+macOS 27.3 doesn't add the app to the list itself: click **+**, choose **Cross
+Copy Paste** in Applications, then **Override System Protections** (with
+**Choose Apps**, the shortcuts work only in the apps you pick). Then quit Cross
+Copy Paste and open it again.
 
 ### Settings
 
@@ -211,7 +218,7 @@ shortcuts don't need it.
 |---|---|
 | Notify after sending and receiving | A notification after each one. Problems always show. |
 | Hide notifications after | 2, 3, 5 or 10 seconds. |
-| Open at login | Starts with your Mac. |
+| Open at login | Starts with your Mac. If macOS refuses the app as a login item, as it does after a copy signed by someone else, the app adds a launch agent instead (`~/Library/LaunchAgents/com.crosscopypaste.login.plist`). |
 | Let clipboard managers keep received clips | Off by default: received clips are marked private, so clipboard managers skip them, and they don't sync to your other Apple devices through Universal Clipboard. |
 | Clear the clipboard after receiving | Never, or after 30 seconds to 10 minutes, if the clip is still on it. |
 

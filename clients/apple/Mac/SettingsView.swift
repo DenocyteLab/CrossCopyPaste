@@ -106,11 +106,19 @@ struct SettingsView: View {
         !model.keystrokesAllowed && ShortcutAction.allCases.contains { $0.pressesKeys && model.settings.shortcuts[$0] != nil }
     }
 
+    /// A permission given to a copy signed by someone else stays on the list
+    /// but doesn't count, and macOS 27.3 may tell only a freshly opened app.
+    private static var howToAllow: String {
+        Keystrokes.macOSAsks
+            ? "macOS asks you to allow that once, in Privacy & Security."
+            : "To allow it, add Cross Copy Paste with + in System Settings and choose Override System Protections, then quit this app and open it again. On the list already? Remove it with − first."
+    }
+
     private var accessibilityNotice: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.brandWarn)
             VStack(alignment: .leading, spacing: 8) {
-                Text("Send selection copies what you’ve selected, and Receive and paste pastes, in the app you’re using. macOS asks you to allow that once, in Privacy & Security.")
+                Text("Send selection copies what you’ve selected, and Receive and paste pastes, in the app you’re using. \(Self.howToAllow)")
                     .font(.system(size: 12.5))
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Allow in System Settings…") { Keystrokes.openSettings() }

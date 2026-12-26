@@ -152,30 +152,47 @@ final class HotKeys {
 /// Copy and paste in the app in front, for Send selection and Receive and
 /// paste: macOS allows this once the person turns Cross Copy Paste on in
 /// Privacy & Security. The page's name depends on the macOS: Accessibility
-/// up to macOS 26, Device Control and Data Access in macOS 27, and split
-/// again from 27.3; the settings link opens whichever it is.
+/// up to macOS 26, Device Control and Data Access in macOS 27, and System &
+/// App Protection Override from 27.3; the settings link opens whichever it is.
 enum Keystrokes {
     static var allowed: Bool { AXIsProcessTrusted() }
+
+    /// Whether macOS shows a prompt when an app asks. From 27.3 it doesn't, nor
+    /// puts the app on the page's list: the person adds it there with +.
+    static var macOSAsks: Bool {
+        if #available(macOS 27.3, *) { return false }
+        return true
+    }
 
     /// Whether macOS's own prompt has come up. It puts the app on the page's
     /// list, and macOS shows it once, so after that the button opens the page.
     private static let askedKey = "askedToPressKeys"
 
     /// Shows macOS's own prompt, which puts the app on the list and offers to
-    /// open System Settings.
+    /// open System Settings. Where there's none, opens the page, once: a
+    /// shortcut shouldn't bring System Settings up each time it's pressed.
     static func askToAllow() {
+        let asked = UserDefaults.standard.bool(forKey: askedKey)
         UserDefaults.standard.set(true, forKey: askedKey)
+        guard macOSAsks else {
+            if !asked { openPage() }
+            return
+        }
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
     /// The first time, macOS's own prompt, with its Open System Settings;
     /// after that, the page itself. Never both: the prompt would come up over
-    /// the page it offers to open.
+    /// the page it offers to open. Where there's no prompt, always the page.
     static func openSettings() {
-        guard UserDefaults.standard.bool(forKey: askedKey) else {
+        guard !macOSAsks || UserDefaults.standard.bool(forKey: askedKey) else {
             askToAllow()
             return
         }
+        openPage()
+    }
+
+    private static func openPage() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
